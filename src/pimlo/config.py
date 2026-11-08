@@ -1,0 +1,54 @@
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+DEFAULT_DATA_DIR = Path("~/.local/share/pimlo").expanduser()
+DEFAULT_SECRETS_PATH = Path("~/.config/pimlo/secrets.env").expanduser()
+
+
+@dataclass(frozen=True)
+class Settings:
+    game: str = "PokemonRed-GameBoy"
+    data_dir: Path = DEFAULT_DATA_DIR
+    rom_path: Path = DEFAULT_DATA_DIR / "roms/pokemon_red.gb"
+    planner_url: str = "http://aspen.local.example.com:8080"
+    planner_timeout_s: float = 180.0
+    laya_bundle: str = "aac6fef/laya-multilingual-coreml-ane"
+    bonsai_server_api_key: str | None = None
+    twitch_stream_key: str | None = None
+
+
+def _read_secrets(path: Path) -> dict[str, str]:
+    if not path.exists():
+        return {}
+    values = {}
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        values[key.strip()] = value
+    return values
+
+
+def load_settings(
+    env: Mapping[str, str] = os.environ,
+    secrets_path: Path = DEFAULT_SECRETS_PATH,
+) -> Settings:
+    secrets = _read_secrets(secrets_path)
+
+    def secret(name: str) -> str | None:
+        return env.get(name) or secrets.get(name) or None
+
+    data_dir = Path(env.get("PIMLO_DATA_DIR", DEFAULT_DATA_DIR)).expanduser()
+    return Settings(
+        game=env.get("PIMLO_GAME", Settings.game),
+        data_dir=data_dir,
+        rom_path=Path(env.get("PIMLO_ROM_PATH", data_dir / "roms/pokemon_red.gb")).expanduser(),
+        planner_url=env.get("PIMLO_PLANNER_URL", Settings.planner_url),
+        planner_timeout_s=float(env.get("PIMLO_PLANNER_TIMEOUT_S", Settings.planner_timeout_s)),
+        laya_bundle=env.get("PIMLO_LAYA_BUNDLE", Settings.laya_bundle),
+        bonsai_server_api_key=secret("BONSAI_SERVER_API_KEY"),
+        twitch_stream_key=secret("TWITCH_STREAM_KEY"),
+    )

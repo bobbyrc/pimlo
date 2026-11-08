@@ -1,0 +1,21 @@
+[project]
+name = "pimlo"
+version = "0.1.0"
+requires-python = "==3.12.*"
+dependencies = ["stable-retro", "laya-coreml", "numpy", "pillow"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "rom: needs the ROM file",
+    "laya: needs the Laya bundle",
+    "aspen: needs the live Bonsai server",
+]
+addopts = "-m 'not rom and not laya and not aspen'"
