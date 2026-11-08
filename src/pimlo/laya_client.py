@@ -27,6 +27,8 @@ def parse_choice(result: dict, key: str) -> tuple[str, dict[str, float], bool, i
 
 class Decider:
     def __init__(self, bundle: str, min_confidence: float = 0.6, local_files_only: bool = False):
+        if not 0.0 <= min_confidence <= 1.0:
+            raise ValueError(f"min_confidence must be in [0, 1], got {min_confidence!r}")
         self._agent = laya.load(bundle, local_files_only=local_files_only)
         self._min_confidence = min_confidence
 
@@ -35,7 +37,10 @@ class Decider:
         t0 = time.perf_counter()
         try:
             result = self._agent.predict(state, q, min_confidence=self._min_confidence)
-        except ValueError as e:  # the library signals oversize options with a plain ValueError
+        except ValueError as e:
+            # shortcut: the library has no budget exception class (runtime.py raises a bare ValueError), so match its message; revisit on laya-coreml upgrade
+            if "option markers fit in max_len" not in str(e):
+                raise
             raise LayaBudgetError(str(e)) from e
         ms = (time.perf_counter() - t0) * 1000
         choice, probs, low, tokens = parse_choice(result, "q")

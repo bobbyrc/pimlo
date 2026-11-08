@@ -32,3 +32,16 @@ def test_oversized_question_raises_budget_error():
     opts = {f"option{i}": "a long description " * 10 for i in range(8)}
     with pytest.raises(LayaBudgetError):
         d.choose("x", "Pick one", opts)
+
+
+def test_bad_min_confidence_rejected_before_loading():
+    with pytest.raises(ValueError):
+        Decider("nonexistent/bundle", min_confidence=1.5)
+
+
+@pytest.mark.laya
+def test_schema_invalid_question_is_not_budget_error():
+    d = Decider("aac6fef/laya-multilingual-coreml-ane")
+    with pytest.raises(Exception) as ei:
+        d.choose("x", "Pick one", {})
+    assert not isinstance(ei.value, LayaBudgetError)
