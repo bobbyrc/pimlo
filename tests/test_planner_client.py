@@ -21,6 +21,7 @@ class FakeServer:
         self._body = DEFAULT_BODY
         self._status = 200
         self._delay_s = 0.0
+        self._raw = None
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -31,10 +32,17 @@ class FakeServer:
                 )
                 if fake._delay_s:
                     time.sleep(fake._delay_s)
-                body = fake._body
-                payload = body if isinstance(body, (str, bytes)) else json.dumps(body)
-                payload = payload.encode() if isinstance(payload, str) else payload
                 try:
+                    if fake._raw is not None:  # verbatim bytes, paused between writes
+                        chunks, interval_s = fake._raw
+                        for chunk in chunks:
+                            self.wfile.write(chunk)
+                            self.wfile.flush()
+                            time.sleep(interval_s)
+                        return
+                    body = fake._body
+                    payload = body if isinstance(body, (str, bytes)) else json.dumps(body)
+                    payload = payload.encode() if isinstance(payload, str) else payload
                     self.send_response(fake._status)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(payload)))
@@ -55,7 +63,11 @@ class FakeServer:
         ).start()
 
     def reply(self, body, status=200, delay_s=0.0):
-        self._body, self._status, self._delay_s = body, status, delay_s
+        self._body, self._status, self._delay_s, self._raw = body, status, delay_s, None
+
+    def reply_raw(self, chunks, interval_s=0.0):
+        """Write these byte chunks verbatim, pausing interval_s between them, then close."""
+        self._raw = (chunks, interval_s)
 
     def close(self):
         self._server.shutdown()
@@ -180,3 +192,26 @@ def test_connection_refused():
         port = s.getsockname()[1]  # bound then closed: nothing listens on it
     with pytest.raises(PlannerError):
         PlannerClient(f"http://127.0.0.1:{port}", None, 5).complete_json("s", "u", None, {})
+
+
+def test_dribbled_body_respects_total_deadline(fake_server):
+    # Headers, then one byte every 0.1 s for ~2 s: each read arrives well inside timeout_s,
+    # so only a total deadline can stop it.
+    head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n"
+    fake_server.reply_raw([head] + [b"x"] * 20, interval_s=0.1)
+    start = time.monotonic()
+    with pytest.raises(PlannerError):
+        PlannerClient(fake_server.url, None, 0.5).complete_json("s", "u", None, {})
+    assert time.monotonic() - start < 1.5
+
+
+def test_connection_closed_mid_response_raises(fake_server):
+    fake_server.reply_raw([b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n", b'{"choices"'])
+    with pytest.raises(PlannerError):
+        PlannerClient(fake_server.url, None, 5).complete_json("s", "u", None, {})
+
+
+def test_malformed_status_line_raises(fake_server):
+    fake_server.reply_raw([b"NOT HTTP AT ALL\r\n\r\n"])
+    with pytest.raises(PlannerError):
+        PlannerClient(fake_server.url, None, 5).complete_json("s", "u", None, {})

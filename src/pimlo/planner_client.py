@@ -1,13 +1,20 @@
 import base64
+import http.client
 import json
 import time
-import urllib.error
-import urllib.request
+import urllib.parse
 from dataclasses import dataclass
 
 
 class PlannerError(Exception):
     """The planner was unreachable, too slow, or returned no usable JSON plan."""
+
+
+def _remaining(deadline: float) -> float:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise PlannerError("planner did not respond within timeout")
+    return left
 
 
 @dataclass(frozen=True)
@@ -27,6 +34,33 @@ class PlannerClient:
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.timeout_s = timeout_s
+
+    def _post(self, payload: bytes, headers: dict, deadline: float) -> bytes:
+        """POST and return the 200 body. deadline (monotonic) bounds connect, headers and body together."""
+        url = urllib.parse.urlsplit(self.base_url)
+        conn = http.client.HTTPConnection(url.hostname, url.port, timeout=_remaining(deadline))
+        try:
+            conn.connect()
+            sock = conn.sock  # kept: the response still reads from it after conn.close()
+            sock.settimeout(_remaining(deadline))
+            conn.request("POST", url.path + "/v1/chat/completions", body=payload, headers=headers)
+            resp = conn.getresponse()
+            if resp.status != 200:
+                raise PlannerError(f"planner returned HTTP {resp.status}")
+            chunks = []
+            while not resp.isclosed():  # reading the last byte closes the socket
+                sock.settimeout(_remaining(deadline))  # each recv waits at most the time left
+                chunk = resp.read1(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            if resp.length:  # server closed before sending the declared Content-Length
+                raise PlannerError("planner response was truncated")
+            return b"".join(chunks)
+        except (OSError, http.client.HTTPException) as e:  # refused, reset, timeout, bad status line
+            raise PlannerError(f"planner request failed: {e}") from e
+        finally:
+            conn.close()
 
     def complete_json(
         self,
@@ -61,23 +95,9 @@ class PlannerClient:
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        req = urllib.request.Request(
-            self.base_url + "/v1/chat/completions",
-            data=json.dumps(body).encode(),
-            headers=headers,
-            method="POST",
-        )
 
         start = time.monotonic()
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-                if resp.status != 200:
-                    raise PlannerError(f"planner returned HTTP {resp.status}")
-                raw = resp.read()
-        except urllib.error.HTTPError as e:
-            raise PlannerError(f"planner returned HTTP {e.code}") from e
-        except OSError as e:  # connection refused, DNS, timeouts
-            raise PlannerError(f"planner request failed: {e}") from e
+        raw = self._post(json.dumps(body).encode(), headers, start + self.timeout_s)
         latency_s = time.monotonic() - start
 
         try:
