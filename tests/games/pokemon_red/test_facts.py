@@ -45,5 +45,7 @@ def test_position_and_map():
 @pytest.mark.rom
 def test_party_hp_is_plausible(emu_at_start_state):
     f = read_facts(emu_at_start_state.ram)
+    if not f.party:
+        pytest.xfail("no party in start.state; verified in Plan 2 after starter")
     for m in f.party:
         assert 0 <= m.hp <= m.max_hp <= 999 and 1 <= m.level <= 100
