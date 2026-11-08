@@ -215,3 +215,13 @@ def test_malformed_status_line_raises(fake_server):
     fake_server.reply_raw([b"NOT HTTP AT ALL\r\n\r\n"])
     with pytest.raises(PlannerError):
         PlannerClient(fake_server.url, None, 5).complete_json("s", "u", None, {})
+
+
+def test_dribbled_headers_respect_total_deadline(fake_server):
+    # Status line, then one header byte every 0.1 s and no blank line: getresponse() keeps
+    # reading, and no single read waits longer than timeout_s.
+    fake_server.reply_raw([b"HTTP/1.1 200 OK\r\n", b"X-Pad: "] + [b"a"] * 20, interval_s=0.1)
+    start = time.monotonic()
+    with pytest.raises(PlannerError, match="exceeded timeout_s"):
+        PlannerClient(fake_server.url, None, 0.5).complete_json("s", "u", None, {})
+    assert time.monotonic() - start < 1.5

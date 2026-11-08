@@ -1,6 +1,8 @@
 import base64
 import http.client
 import json
+import socket
+import threading
 import time
 import urllib.parse
 from dataclasses import dataclass
@@ -36,30 +38,40 @@ class PlannerClient:
         self.timeout_s = timeout_s
 
     def _post(self, payload: bytes, headers: dict, deadline: float) -> bytes:
-        """POST and return the 200 body. deadline (monotonic) bounds connect, headers and body together."""
+        """POST and return the 200 body. deadline (monotonic) bounds the whole call."""
         url = urllib.parse.urlsplit(self.base_url)
         conn = http.client.HTTPConnection(url.hostname, url.port, timeout=_remaining(deadline))
+        timed_out = threading.Event()
+        timer = None
         try:
             conn.connect()
             sock = conn.sock  # kept: the response still reads from it after conn.close()
-            sock.settimeout(_remaining(deadline))
+
+            def expire():
+                # A per-read timeout never fires on a slow drip, so cut the socket at the deadline.
+                timed_out.set()
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass  # already finished or closed
+
+            timer = threading.Timer(_remaining(deadline), expire)
+            timer.start()
             conn.request("POST", url.path + "/v1/chat/completions", body=payload, headers=headers)
             resp = conn.getresponse()
             if resp.status != 200:
                 raise PlannerError(f"planner returned HTTP {resp.status}")
-            chunks = []
-            while not resp.isclosed():  # reading the last byte closes the socket
-                sock.settimeout(_remaining(deadline))  # each recv waits at most the time left
-                chunk = resp.read1(65536)
-                if not chunk:
-                    break
-                chunks.append(chunk)
-            if resp.length:  # server closed before sending the declared Content-Length
-                raise PlannerError("planner response was truncated")
-            return b"".join(chunks)
-        except (OSError, http.client.HTTPException) as e:  # refused, reset, timeout, bad status line
+            body = resp.read()  # IncompleteRead if the server closes before Content-Length
+            if timed_out.is_set():  # shutdown ended a read that returned partial data
+                raise PlannerError("planner call exceeded timeout_s")
+            return body
+        except (OSError, http.client.HTTPException) as e:  # refused, reset, bad status line
+            if timed_out.is_set():
+                raise PlannerError("planner call exceeded timeout_s") from e
             raise PlannerError(f"planner request failed: {e}") from e
         finally:
+            if timer is not None:
+                timer.cancel()
             conn.close()
 
     def complete_json(
