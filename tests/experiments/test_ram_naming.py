@@ -28,3 +28,14 @@ def test_masked_prompt_hides_addresses(tiny_recording):
     text = build_prompt(tiny_recording, labels=masks)
     assert set(masks) == {0xC000, 0xC001}
     assert "0xC0" not in text and all(m in text for m in masks.values())
+
+
+def test_cli_defaults_and_overrides():
+    from types import SimpleNamespace
+    from pathlib import Path
+    from pimlo.experiments.ram_naming import build_parser
+    s = SimpleNamespace(data_dir=Path("/d"), planner_model="m-default")
+    a = build_parser(s).parse_args([])
+    assert (a.model, a.reasoning) == ("m-default", "off")
+    a = build_parser(s).parse_args(["--model", "x", "--reasoning", "on"])
+    assert (a.model, a.reasoning) == ("x", "on")

@@ -103,15 +103,21 @@ def truth_from_data() -> dict[str, int]:
     return {"x": d["player_x"]["address"], "y": d["player_y"]["address"]}
 
 
-def main(argv: list[str] | None = None) -> None:
-    s = load_settings()
+def build_parser(s) -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="pimlo.experiments.ram_naming")
     ap.add_argument("--recording", type=Path, default=s.data_dir / "experiments" / "recording.json")
     ap.add_argument("--trials", type=int, default=3)
-    a = ap.parse_args(argv)
+    ap.add_argument("--model", default=s.planner_model)
+    ap.add_argument("--reasoning", choices=["on", "off"], default="off")
+    return ap
+
+
+def main(argv: list[str] | None = None) -> None:
+    s = load_settings()
+    a = build_parser(s).parse_args(argv)
     rec = Recording.load(a.recording)
     truth = truth_from_data()
-    client = PlannerClient(s.planner_url, s.planner_model, s.bonsai_server_api_key, 1800.0)
+    client = PlannerClient(s.planner_url, a.model, s.bonsai_server_api_key, 600.0)
     n_rows = len(press_rows(press_steps(rec), noise_filter(rec)))
     print("table lines:", n_rows, "cut by cap:", max(0, n_rows - CAP))
     masks = make_masks(prompt_addresses(rec))
@@ -120,17 +126,17 @@ def main(argv: list[str] | None = None) -> None:
         prompt = build_prompt(rec, labels)
         token_map = {v: k for k, v in masks.items()} if labels else {}
         for n in range(a.trials):
-            rec_out: dict = {"variant": variant, "trial": n}
+            rec_out: dict = {"model": a.model, "reasoning": a.reasoning, "variant": variant, "trial": n}
             try:
-                r = client.complete_json(SYSTEM, prompt, None, SCHEMA, max_tokens=32768)
+                r = client.complete_json(SYSTEM, prompt, None, SCHEMA, max_tokens=32768, reasoning=a.reasoning)
                 hyps = r.data.get("hypotheses", [])
                 rec_out |= {"hypotheses": hyps, "hits": score(hyps, truth, token_map),
                             "latency_s": r.latency_s, "prompt_tokens": r.prompt_tokens,
                             "completion_tokens": r.completion_tokens}
             except PlannerError as e:
                 rec_out |= {"error": str(e), "hits": {k: False for k in truth}}
-            (out_dir / f"ram_naming-{variant}-{n}.json").write_text(json.dumps(rec_out, indent=1))
-            print(variant, n, rec_out.get("hits"), rec_out.get("error", ""), rec_out.get("prompt_tokens"), rec_out.get("latency_s"))
+            (out_dir / f"ram_naming-{a.model}-{variant}-{n}.json").write_text(json.dumps(rec_out, indent=1))
+            print(a.model, variant, n, rec_out.get("hits"), rec_out.get("error", ""), rec_out.get("prompt_tokens"), rec_out.get("latency_s"))
 
 
 if __name__ == "__main__":
