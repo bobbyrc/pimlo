@@ -1,6 +1,11 @@
 import json
+import os
+import subprocess
+import sys
+import textwrap
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -467,4 +472,64 @@ def test_look_png_failure_is_not_fatal(tmp_path, monkeypatch):
     wait_until(lambda: (tmp_path / "events.jsonl").exists() and "look" in kinds(tmp_path))
     stop_join(bot, t)
     assert kinds(tmp_path).count("look_png_failed") >= 1
+    assert "fatal" not in kinds(tmp_path)
+
+
+def test_look_runs_on_daemon_thread_and_does_not_hold_exit(tmp_path):
+    # a look that is still running (30 s) must not delay the process exit
+    script = textwrap.dedent(f"""
+        import sys, threading
+        sys.path.insert(0, {os.path.dirname(__file__)!r})
+        from test_bot import FakeBrain, FakeEmu
+        from pimlo.bot import Bot
+
+        started = threading.Event()
+
+        class Brain(FakeBrain):
+            def look(self, inp, escalate):
+                print("daemon", threading.current_thread().daemon, flush=True)
+                started.set()
+                return super().look(inp, escalate)
+
+        bot = Bot(FakeEmu(), Brain(delay=30), None, {str(tmp_path)!r}, realtime=False)
+        t = threading.Thread(target=bot.run, args=(None,))
+        t.start()
+        assert started.wait(5)  # the look is in flight when the bot stops
+        bot.stop()
+        t.join(5)
+        print("run returned", not t.is_alive(), flush=True)
+    """)
+    t0 = time.monotonic()
+    out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=20)
+    assert out.returncode == 0, out.stderr
+    assert "daemon True" in out.stdout and "run returned True" in out.stdout
+    assert time.monotonic() - t0 < 15  # the look sleeps 30 s; exit must not wait for it
+
+
+class OpsBrain(FakeBrain):
+    def look(self, inp, escalate):
+        self.calls.append(escalate)
+        op = {"op": "add", "kind": "belief", "text": "pressing A opens the menu", "evidence": "look 1"}
+        return SlowDecision("t", [], [op], [], [], "m", 0.0, None, None)
+
+
+def test_notebook_saved_after_look_that_changes_it(tmp_path):
+    bot = Bot(FakeEmu(), OpsBrain(), None, tmp_path, realtime=False, snapshot_every_s=1e9)
+    t = run_bg(bot)
+    nb = tmp_path / "notebook.json"
+    wait_until(lambda: nb.exists() and json.loads(nb.read_text())["entries"])
+    assert not list(tmp_path.glob("snapshot-*.state"))  # saved by the look, not by a snapshot
+    stop_join(bot, t)
+
+
+def test_notebook_save_failure_is_logged_not_fatal(tmp_path, monkeypatch):
+    bot = Bot(FakeEmu(), OpsBrain(), None, tmp_path, realtime=False, snapshot_every_s=1e9)
+
+    def boom(path):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(bot.notebook, "save", boom)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "notebook_save_failed" in kinds(tmp_path))
+    stop_join(bot, t)
     assert "fatal" not in kinds(tmp_path)

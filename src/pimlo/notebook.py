@@ -17,6 +17,9 @@ from pimlo.memory import REGIONS
 BUTTONS = ("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT")
 KINDS = {"belief": "b", "lesson": "l", "place": "p"}
 MAX_PRESSES = 12
+MAX_ROUTINES = 8  # a new name past this drops the oldest; enforce_cap cannot trim these
+MAX_NAMED = 24
+GOAL_MAX = 200
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
 
 
@@ -115,17 +118,22 @@ class Notebook:
             if self.entries.pop(_str(op, "id"), None) is None:
                 raise ValueError(f"no entry {op.get('id')!r}")
         elif kind == "goal":
-            self.goal = _str(op, "text")
+            self.goal = _str(op, "text")[:GOAL_MAX]
         elif kind == "routine":
             name, presses = _str(op, "name"), op.get("presses")
             if not isinstance(presses, list) or not 1 <= len(presses) <= MAX_PRESSES:
                 raise ValueError(f"presses must be a list of 1-{MAX_PRESSES}")
+            if name not in self.routines and len(self.routines) >= MAX_ROUTINES:
+                del self.routines[next(iter(self.routines))]  # dict order: the oldest
             self.routines[name] = [_press(p) for p in presses]
         elif kind == "name":
             name = _str(op, "name")
             if not _NAME.fullmatch(name):
                 raise ValueError(f"name {name!r} must be lowercase letters, digits, underscores")
-            self.named[name] = parse_address(op.get("address"))
+            addr = parse_address(op.get("address"))
+            if name not in self.named and len(self.named) >= MAX_NAMED:
+                del self.named[next(iter(self.named))]
+            self.named[name] = addr
         elif kind == "fast":
             q, options = _str(op, "question"), op.get("options")
             if not isinstance(options, dict) or not options:
@@ -142,10 +150,10 @@ class Notebook:
         else:
             raise ValueError(f"unknown op {kind!r}")
 
-    def _full(self) -> str:
+    def _full(self, with_entries: bool = True) -> str:
         lines = [f"Goal: {self.goal or '(none)'}"]
         for k in KINDS:
-            es = [e for e in self.entries.values() if e.kind == k]
+            es = [e for e in self.entries.values() if with_entries and e.kind == k]
             if es:
                 lines.append(f"{k.capitalize()}s:")
                 lines += [f"{e.id} [{e.votes}] {e.text} ({e.evidence})" for e in es]
@@ -164,6 +172,8 @@ class Notebook:
 
     def enforce_cap(self) -> list[str]:
         dropped = []
+        if len(self._full(with_entries=False)) > self.cap_chars:
+            return dropped  # only the bounded non-entry parts are over: deleting entries cannot help
         while self.entries and len(self._full()) > self.cap_chars:
             worst = min(self.entries.values(), key=lambda e: (e.votes, e.created))
             del self.entries[worst.id]

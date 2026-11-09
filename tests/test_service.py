@@ -1,5 +1,9 @@
 import json
+import signal
+import struct
+import subprocess
 import sys
+import textwrap
 import threading
 import time
 import urllib.request
@@ -92,3 +96,62 @@ def test_monitor_restarts_stalled_streamer(tmp_path, monkeypatch):
 def test_list_models_empty_on_error():
     svc = service.Service(None, Settings(planner_url="http://127.0.0.1:1"), None, "libx264")
     assert svc.list_models() == []
+
+
+def test_bot_stall_exits_with_code_3(tmp_path, monkeypatch):
+    (tmp_path / "frame.bin").write_bytes(struct.pack("<Q", 7) + bytes(8))  # seq never changes
+    monkeypatch.setattr(service, "BOT_CHECK_S", 0.02)
+    monkeypatch.setattr(service, "BOT_STALL_GRACE_S", 0.05)
+    monkeypatch.setattr(service, "BOT_STALL_AFTER_S", 0.05)
+    codes = []
+    monkeypatch.setattr(service, "_EXIT", codes.append)
+    t = threading.Thread(target=service._watch_bot, args=(tmp_path, time.monotonic(), threading.Event()), daemon=True)
+    t.start()
+    t.join(5)
+    assert not t.is_alive() and codes == [3]
+
+
+def test_advancing_frame_seq_does_not_exit(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "BOT_CHECK_S", 0.02)
+    monkeypatch.setattr(service, "BOT_STALL_GRACE_S", 0.05)
+    monkeypatch.setattr(service, "BOT_STALL_AFTER_S", 0.05)
+    codes = []
+    monkeypatch.setattr(service, "_EXIT", codes.append)
+    stop = threading.Event()
+    t = threading.Thread(target=service._watch_bot, args=(tmp_path, time.monotonic(), stop), daemon=True)
+    t.start()
+    for i in range(30):
+        (tmp_path / "frame.bin").write_bytes(struct.pack("<Q", i) + bytes(8))
+        time.sleep(0.01)
+    stop.set()
+    t.join(5)
+    assert codes == [] and not t.is_alive()
+
+
+CHILD_IGNORES_TERM_FOR_1S = textwrap.dedent("""
+    import os, signal, time
+    def on_term(*_):
+        time.sleep(1)
+        os._exit(0)
+    signal.signal(signal.SIGTERM, on_term)
+    print("ready", flush=True)
+    time.sleep(60)
+""")
+
+
+def _spawn_child():
+    p = subprocess.Popen([sys.executable, "-c", CHILD_IGNORES_TERM_FOR_1S], stdout=subprocess.PIPE)
+    assert p.stdout.readline().strip() == b"ready"
+    return p
+
+
+def test_terminate_uses_terminate_wait_constant(monkeypatch):
+    assert service.TERMINATE_WAIT_S == 12
+    monkeypatch.setattr(service, "TERMINATE_WAIT_S", 0.3)  # shorter than the child's 1 s: SIGKILL lands
+    p = _spawn_child()
+    service._terminate(p)
+    assert p.returncode == -signal.SIGKILL
+    monkeypatch.setattr(service, "TERMINATE_WAIT_S", 3)  # longer than 1 s: the child exits on its own
+    p = _spawn_child()
+    service._terminate(p)
+    assert p.returncode == 0

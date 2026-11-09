@@ -7,7 +7,9 @@ import argparse
 import dataclasses
 import json
 import logging
+import os
 import signal
+import struct
 import subprocess
 import sys
 import threading
@@ -26,6 +28,11 @@ BACKOFF_START_S, BACKOFF_MAX_S = 2.0, 60.0
 # A healthy streamer rewrites stream.jpg every 2 s. Restart a child that has run past
 # STALL_GRACE_S while stream.jpg is missing or older than STALL_AFTER_S (checked every STALL_CHECK_S).
 STALL_CHECK_S, STALL_GRACE_S, STALL_AFTER_S = 5.0, 60.0, 30.0
+# The bot is healthy while frame.bin's sequence counter keeps advancing. If it stops for
+# BOT_STALL_AFTER_S (after BOT_STALL_GRACE_S from start), exit so the watchdog restarts the service.
+BOT_CHECK_S, BOT_STALL_GRACE_S, BOT_STALL_AFTER_S = 5.0, 120.0, 30.0
+TERMINATE_WAIT_S = 12  # longer than the streamer's own 5 s wait for ffmpeg, so ffmpeg is not orphaned
+_EXIT = os._exit
 
 
 def STREAMER_CMD(run_dir: Path, encoder: str) -> list[str]:
@@ -125,10 +132,34 @@ class Service:
 def _terminate(p: subprocess.Popen) -> None:
     p.terminate()
     try:
-        p.wait(5)
+        p.wait(TERMINATE_WAIT_S)
     except subprocess.TimeoutExpired:
         p.kill()
         p.wait()
+
+
+def _frame_seq(run_dir: Path) -> int | None:
+    try:
+        with open(run_dir / "frame.bin", "rb") as f:
+            head = f.read(8)
+    except OSError:
+        return None
+    return struct.unpack("<Q", head)[0] if len(head) == 8 else None
+
+
+def _watch_bot(run_dir: Path, started: float, stop: threading.Event) -> None:
+    """Exit the process if the bot stops publishing frames; the watchdog shell loop restarts it."""
+    last_seq, last_change = _frame_seq(run_dir), time.monotonic()
+    while not stop.wait(BOT_CHECK_S):
+        now = time.monotonic()
+        seq = _frame_seq(run_dir)
+        if seq != last_seq:
+            last_seq, last_change = seq, now
+        stalled_for = now - last_change
+        if now - started > BOT_STALL_GRACE_S and stalled_for >= BOT_STALL_AFTER_S:
+            log.error("bot stalled: no new frames for %ds; exiting for restart", stalled_for)
+            _EXIT(3)
+            return
 
 
 def main(argv: list[str] | None = None, ready: Callable[[Service, object], None] | None = None) -> None:
@@ -162,6 +193,8 @@ def main(argv: list[str] | None = None, ready: Callable[[Service, object], None]
     server = admin.serve(svc, "0.0.0.0", args.port)
     if not args.no_stream:
         svc.start_monitor()
+    watch_stop = threading.Event()
+    threading.Thread(target=_watch_bot, args=(run_dir, time.monotonic(), watch_stop), daemon=True).start()
     signal.signal(signal.SIGTERM, signal.default_int_handler)  # like Ctrl-C: finally cleans up
     if ready:
         ready(svc, server)
@@ -173,6 +206,7 @@ def main(argv: list[str] | None = None, ready: Callable[[Service, object], None]
     except KeyboardInterrupt:
         pass
     finally:
+        watch_stop.set()
         svc.stop_stream()
         server.shutdown()
         server.server_close()

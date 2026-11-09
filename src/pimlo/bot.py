@@ -18,7 +18,7 @@ import threading
 import time
 import traceback
 from collections import deque
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from collections.abc import Callable
 from pathlib import Path
 
@@ -37,6 +37,21 @@ BACKOFF_START_S, BACKOFF_MAX_S = 5.0, 60.0
 
 def _fmt(press, source: str) -> str:
     return f"{'+'.join(sorted(press.buttons))} hold {press.hold} wait {press.wait} ({source})"
+
+
+def _submit_daemon(fn, *args) -> Future:
+    """Run fn(*args) on a daemon thread. A daemon thread does not hold the process open at exit,
+    so a look still running when the service stops cannot delay the exit."""
+    fut: Future = Future()
+
+    def run() -> None:
+        try:
+            fut.set_result(fn(*args))
+        except BaseException as e:  # never leave the future unresolved
+            fut.set_exception(e)
+
+    threading.Thread(target=run, name="pimlo-look", daemon=True).start()
+    return fut
 
 
 class Bot:
@@ -58,7 +73,6 @@ class Bot:
         self._stop = threading.Event()
         self._started = False
         # look state
-        self._pool = ThreadPoolExecutor(max_workers=1)
         self._look: Future | None = None
         self._look_escalated = False
         self._discard_look = False  # a look that was in flight at pause is dropped when it finishes
@@ -129,7 +143,6 @@ class Bot:
             self._stop.set()
             if self._started and not died and self.loop.alive():
                 self._snapshot()
-            self._pool.shutdown(wait=False, cancel_futures=True)  # a hung look must not block exit
             try:
                 self.notebook.save(self.run_dir / "notebook.json")
             except OSError:
@@ -337,7 +350,7 @@ class Bot:
         self._last_look_sig, self._prev_look_memory = self._last_sig, memory
         self._recent.append(memory)
         self._reads, self._feedback = [], []
-        self._look = self._pool.submit(self.slow_brain.look, inp, escalate)
+        self._look = _submit_daemon(self.slow_brain.look, inp, escalate)
 
     def _finish_look(self, obs) -> None:
         fut, self._look = self._look, None
@@ -359,6 +372,11 @@ class Bot:
         dropped = self.notebook.enforce_cap()
         if dropped:
             self._event("notebook_drop", ids=dropped)
+        if d.ops:
+            try:
+                self.notebook.save(self.run_dir / "notebook.json")
+            except OSError as e:
+                self._event_quiet("notebook_save_failed", error=repr(e))
         self._feedback = d.problems + errors
         self._reads = d.reads
         if d.presses:

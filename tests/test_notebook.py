@@ -113,3 +113,50 @@ def test_apply_never_raises_on_junk_fields(bad):
     n = Notebook(); n.apply([{"op": "add", "kind": "belief", "text": "t", "evidence": "e"}], 1.0)
     before = _snapshot(n)
     assert len(n.apply([bad], 2.0)) == 1 and _snapshot(n) == before
+
+
+def test_routines_bounded_to_eight_oldest_dropped():
+    n = Notebook()
+    for i in range(9):
+        assert n.apply([{"op": "routine", "name": f"r{i}", "presses": [{"buttons": ["A"]}]}], float(i)) == []
+    assert list(n.routines) == [f"r{i}" for i in range(1, 9)]
+
+
+def test_replacing_routine_keeps_its_slot():
+    n = Notebook()
+    n.apply([{"op": "routine", "name": f"r{i}", "presses": [{"buttons": ["A"]}]} for i in range(8)], 1.0)
+    n.apply([{"op": "routine", "name": "r0", "presses": [{"buttons": ["B"]}]}], 2.0)
+    assert list(n.routines) == [f"r{i}" for i in range(8)]
+    assert n.routines["r0"] == [Press(frozenset({"B"}), 8, 0)]
+
+
+def test_named_bounded_to_24_oldest_dropped():
+    n = Notebook()
+    for i in range(25):
+        assert n.apply([{"op": "name", "name": f"n{i}", "address": 0xC000 + i}], 1.0) == []
+    assert len(n.named) == 24 and "n0" not in n.named and "n24" in n.named
+
+
+def test_goal_truncated_to_200():
+    n = Notebook()
+    n.apply([{"op": "goal", "text": "g" * 300}], 1.0)
+    assert n.goal == "g" * 200
+
+
+def test_enforce_cap_keeps_lessons_when_routines_are_full():
+    n = Notebook()
+    for i in range(40):
+        n.apply([{"op": "routine", "name": f"r{i}", "presses": [{"buttons": ["A", "B"], "hold": 8, "wait": 0}] * 12}], 1.0)
+    for i in range(5):
+        n.apply([{"op": "add", "kind": "lesson", "text": f"lesson {i}", "evidence": "e"}], 1.0)
+    assert n.enforce_cap() == []
+    assert sum(e.kind == "lesson" for e in n.entries.values()) == 5
+
+
+def test_enforce_cap_never_deletes_entries_for_non_entry_overflow():
+    n = Notebook(cap_chars=100)
+    n.apply([{"op": "goal", "text": "x" * 200}, {"op": "add", "kind": "lesson", "text": "keep me", "evidence": "e"}], 1.0)
+    assert n.enforce_cap() == [] and len(n.entries) == 1
+    empty = Notebook(cap_chars=10)
+    empty.apply([{"op": "goal", "text": "x" * 50}], 1.0)
+    assert empty.enforce_cap() == []  # no entries and still over the cap: stops at once

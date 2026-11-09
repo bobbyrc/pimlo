@@ -89,3 +89,9 @@ def test_slow_brain_system_prompt():
     rec = Recorder()
     SlowBrain(rec, Settings(), system="X").look(_look_input(), False)
     assert rec.systems == ["X"]
+
+
+def test_notebook_brief_states_the_bounds():
+    text = player_brief(BUTTONS, FPS)
+    assert "You can keep up to 8 routines; saving a 9th replaces the oldest." in text
+    assert "You can name up to 24 bytes; naming a 25th replaces the oldest." in text

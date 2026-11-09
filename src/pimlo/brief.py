@@ -19,8 +19,8 @@ Your notebook is your only memory between turns. Keep it short and truthful. Cha
 {"op": "vote", "id": "b3", "delta": 1} when an entry holds again, or "delta": -1 when it fails. An entry at 0 votes is deleted.
 {"op": "forget", "id": "b3"} deletes an entry.
 {"op": "goal", "text": "..."} sets your current goal.
-{"op": "routine", "name": "...", "presses": [...]} saves a sequence of presses you use often.
-{"op": "name", "name": "lowercase_name", "address": "C0F3"} names a memory byte once you have tested what it means.
+{"op": "routine", "name": "...", "presses": [...]} saves a sequence of presses you use often. You can keep up to 8 routines; saving a 9th replaces the oldest.
+{"op": "name", "name": "lowercase_name", "address": "C0F3"} names a memory byte once you have tested what it means. You can name up to 24 bytes; naming a 25th replaces the oldest.
 {"op": "fast", "question": "...", "options": {"UP": "...", "DOWN": "..."}} hands a simple, repeated decision to a fast helper that runs many times a second. It reads your named bytes: write {name} or {name+1} in the question or options to insert a named byte's value. It presses the button whose option best answers the question, and hands control back to you when it is unsure or when nothing changes. {"op": "clear_fast"} stops it.
 
 MEMORY
