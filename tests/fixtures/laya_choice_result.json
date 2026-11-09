@@ -1,0 +1,29 @@
+{
+  "model": "laya-rl-agent",
+  "answers": {
+    "q": {
+      "type": "choice",
+      "choice": "Growl",
+      "probabilities": {
+        "Scratch": 0.4985,
+        "Growl": 0.5015
+      },
+      "confidence": 0.0,
+      "answer_confidence": 0.5015,
+      "action": {
+        "act_probability": 1.0
+      },
+      "low_confidence": true,
+      "abstention": "abstained",
+      "abstention_threshold": 0.6
+    }
+  },
+  "usage": {
+    "input_tokens": 58,
+    "output_tokens": 0,
+    "state_tokens": 25,
+    "state_tokens_dropped": 0,
+    "truncated": false,
+    "truncated_questions": []
+  }
+}

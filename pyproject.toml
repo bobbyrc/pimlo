@@ -1,0 +1,31 @@
+[project]
+name = "pimlo"
+version = "0.1.0"
+requires-python = "==3.12.*"
+dependencies = ["stable-retro", "laya-coreml", "numpy", "pillow"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "rom: needs the ROM file",
+    "laya: needs the Laya bundle",
+    "aspen: needs the live Bonsai server",
+]
+addopts = "-m 'not rom and not laya and not aspen'"
+
+# Source build of stable-retro (the PyPI wheel has no Game Boy core); lean: skip slow unused cores.
+[tool.uv.sources]
+stable-retro = { git = "https://github.com/Farama-Foundation/stable-retro", rev = "089f3fd1aa99c0704fa2b135cfdf824180c3c715" }
+
+[tool.uv.extra-build-dependencies]
+stable-retro = ["cmake"]
+
+[tool.uv.extra-build-variables]
+stable-retro = { CMAKE_ARGS = "-DBUILD_FBNEO=OFF -DBUILD_N64=OFF -DBUILD_TESTS=OFF" }
