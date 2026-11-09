@@ -7,22 +7,16 @@ back in `problems` (fed into the next prompt); a failed call yields an empty dec
 import copy
 from dataclasses import dataclass
 
+from pimlo.brief import player_brief
 from pimlo.buttons import Press
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook, _press, parse_address
 from pimlo.planner_client import PlannerClient, PlannerError
+from pimlo.runtime import FPS
 from pimlo.screen import grid_png
 
 MAX_READ_BYTES = 2048
-SYSTEM = (
-    "You are playing an unknown video game on a handheld console. Nobody has told you anything about "
-    "it; you learn only by playing and by keeping your own notebook. Rules: whenever the game asks "
-    "for your name, use pimlo. Save your progress in the game regularly. Your mistakes stand; there "
-    "are no do-overs. Keep your notebook truthful: write a belief only after you have tested it, vote "
-    "it up when it holds again and down when it fails. To learn what a memory byte means, press one "
-    "button, see which bytes changed, then press the opposite button and check they change back. "
-    "Reply in JSON."
-)
+SYSTEM = player_brief("Game Boy", BUTTONS, FPS)
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -168,8 +162,8 @@ def serve_reads(memory: dict[int, int], reads: list[tuple[int, int]]) -> str:
 
 
 class SlowBrain:
-    def __init__(self, client: PlannerClient, settings) -> None:
-        self.client, self.settings = client, settings
+    def __init__(self, client: PlannerClient, settings, system: str = SYSTEM) -> None:
+        self.client, self.settings, self.system = client, settings, system
 
     def look(self, inp: LookInput, escalate: bool) -> SlowDecision:
         model = self.settings.escalation_model if escalate else self.settings.slow_model
@@ -177,7 +171,7 @@ class SlowBrain:
         client.model = model
         text, png = build_prompt(inp)
         try:
-            res = client.complete_json(SYSTEM, text, png, SCHEMA, reasoning="off")
+            res = client.complete_json(self.system, text, png, SCHEMA, reasoning="off")
         except PlannerError as e:
             return SlowDecision("", [], [], [], [f"planner call failed: {e}"], model, 0.0, None)
         d = parse(res.data, inp.notebook, BUTTONS)
