@@ -1,6 +1,6 @@
 # Bonsai 2 27B on aspen (LM Studio)
 
-Status: model installed and verified; API token for the LAN endpoint NOT yet created (see below).
+Status: working end to end (verified from hyperion with `uv run pytest -m aspen -v`: 2 passed).
 
 ## Steps done (on aspen, `L=~/.lmstudio/bin/lms`)
 1. Engine: `$L runtime ls` selects `llama.cpp-mac-arm64-apple-metal-advsimd@2.68.0` = llama.cpp b12059
@@ -15,10 +15,23 @@ Status: model installed and verified; API token for the LAN endpoint NOT yet cre
 5. Server: already on port 1234, bound to 0.0.0.0, `autoStartOnLaunch: true`
    (`~/.lmstudio/.internal/http-server-config.json`). It already answers 401 without a token.
 
-## Open
-- API token: LM Studio keeps tokens (hashed) in `~/.lmstudio/.internal/permissions-store.json`; the CLI has no
-  command to create one. Create it in the LM Studio app (Developer > Server Settings > API tokens), then put it
-  in `~/.config/pimlo/secrets.env` as `BONSAI_SERVER_API_KEY=sk-lm-...` (mode 600) on hyperion and aspen.
-- Reboot survival: depends on LM Studio launching at login on aspen (not verified); JIT loading is enabled so
-  the model reloads on first request, but then at the default context, not 65536.
-- Image check and latency/tokens-per-second numbers over HTTP: pending the token.
+## API token (auth)
+The server returns 401 without a token. The owner creates it in the LM Studio app on aspen
+(Developer > Server Settings > API tokens). It goes in `~/.config/pimlo/secrets.env` (mode 600) as
+`BONSAI_SERVER_API_KEY=sk-lm-...` on each client machine (hyperion, and any other machine that runs pimlo).
+The `lms` CLI cannot create tokens.
+
+## Coming back after an aspen restart
+- Per-model default load config (same file the LM Studio GUI writes), so a JIT/auto load uses 65536:
+  `~/.lmstudio/.internal/user-concrete-model-default-config/prism-ml/Ternary-Bonsai-2-27B-gguf/Ternary-Bonsai-2-27B-Q2_0.gguf.json`
+  containing `{"preset":"","operation":{"fields":[]},"load":{"fields":[{"key":"llm.load.contextLength","value":65536}]}}`.
+- Verified without rebooting: unloaded the model, then the first live request JIT-loaded it and `lms ps` showed
+  context 65536 (TTL 1 h, from `jitModelTTL`; it reloads the same way after idling out).
+- Server: `http-server-config.json` has `autoStartOnLaunch: true`, port 1234, interface 0.0.0.0, JIT loading on.
+- NOT verified: that LM Studio itself launches at login (no LaunchAgent/Daemon exists for it; the login-items
+  query timed out). Check in LM Studio settings that "Launch on login" is on. The owner will test a reboot.
+
+## Measured (from hyperion over the LAN, image + JSON schema, 313 prompt tokens, 140-262 completion tokens)
+- Image round trips: 6.7 s, 5.9 s, 10.0 s.
+- Text only (`lms chat` on aspen): 36 tokens, 27 tok/s, first token 1.1 s.
+- LM Studio returns no `timings`, so `PlanResult.tokens_per_s` is None (completion tokens / latency gives ~25-30 tok/s).
