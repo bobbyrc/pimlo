@@ -1,4 +1,4 @@
-/* pimlo admin page: main script (header, chat, latest look, models, workbench tabs).
+/* pimlo admin page: main script (header, chat, latest turn, models, workbench tabs).
    Plain browser JavaScript. Server text only ever reaches the DOM through textContent. */
 (function () {
   "use strict";
@@ -8,9 +8,9 @@
   const TAB_KEY = "pimlo.tab";
   const CHAT_MAX = 1000;
   const EVENT_ROWS = 200;
-  const LOOK_KINDS = ["look", "look_start", "look_discarded", "fast", "handback"];
+  const TURN_KINDS = ["turn", "turn_start", "turn_discarded", "fast", "handback"];
   const GROUPS = {
-    looks: ["look_start", "look", "look_failed", "escalate", "look_discarded", "fast", "handback"],
+    turns: ["turn_start", "turn", "turn_failed", "escalate", "turn_discarded", "fast", "handback"],
     operator: ["operator", "reply", "operator_dropped", "operator_undeliverable"],
     stuck: ["stuck", "notebook_drop"],
     lifecycle: ["start", "resume", "snapshot", "fatal", "command", "command_failed",
@@ -259,7 +259,7 @@
 
   // ---------- header ----------
   let status = null;
-  let latestStart = null; // newest look_start event, for the model name in the header
+  let latestStart = null; // newest turn_start event, for the model name in the header
 
   async function pollStatus() {
     let st;
@@ -301,15 +301,15 @@
       clear(el);
       el.append(icon(paused ? "play" : "pause"), h("span", "lbl", paused ? "Resume" : "Pause"));
     });
-    $("btn-look").disabled = paused;
-    $("menu-look").disabled = paused;
+    $("btn-turn").disabled = paused;
+    $("menu-turn").disabled = paused;
 
-    const look = $("pill-look");
-    look.hidden = !st.look_in_flight;
-    if (st.look_in_flight) {
+    const turn = $("pill-turn");
+    turn.hidden = !st.turn_in_flight;
+    if (st.turn_in_flight) {
       const label = ["Taking a turn", latestStart ? shortModel(latestStart.model) : ""]
         .filter(Boolean).join(" · ");
-      paint(look, label, (el) => {
+      paint(turn, label, (el) => {
         el.className = "pill think";
         clear(el);
         el.append(spinner(11), document.createTextNode(label));
@@ -344,8 +344,8 @@
     $("btn-menu").setAttribute("aria-expanded", String(open));
   }
 
-  async function lookNow() {
-    const res = await command("look_now", {}, "Take a turn now");
+  async function turnNow() {
+    const res = await command("turn_now", {}, "Take a turn now");
     if (res.ok) toast("Turn requested — runs after the current one");
   }
 
@@ -450,7 +450,7 @@
     const queued = $("chat-queued");
     queued.hidden = pending === 0;
     queued.textContent = pending + " queued";
-    const typing = !!st.look_in_flight && pending > (st.operator_pending || 0);
+    const typing = !!st.turn_in_flight && pending > (st.operator_pending || 0);
 
     const sig = JSON.stringify([chatItems, chatLocals, typing]);
     if (sig === chatSig) return;
@@ -531,13 +531,13 @@
     $("chat-send").disabled = !ta.value.trim();
   }
 
-  // ---------- latest look (from /events) ----------
+  // ---------- latest turn (from /events) ----------
   let events = [];
   let evText = null;
   let evFilter = "all";
   let evSig = null;
-  let lookSig = null;
-  let flight = null; // { t, model, operator } while a look is running
+  let turnSig = null;
+  let flight = null; // { t, model, operator } while a turn is running
 
   async function pollEvents() {
     let text;
@@ -552,22 +552,22 @@
     if (!Array.isArray(list)) return;
     evText = text;
     events = list.slice().sort((a, b) => (a.t || 0) - (b.t || 0));
-    renderLook();
+    renderTurn();
     renderEvents(false);
   }
 
-  function renderLook() {
-    const look = findLast(events, (e) => e.kind === "look");
-    const start = findLast(events, (e) => e.kind === "look_start");
-    const fail = findLast(events, (e) => e.kind === "look_failed");
+  function renderTurn() {
+    const turn = findLast(events, (e) => e.kind === "turn");
+    const start = findLast(events, (e) => e.kind === "turn_start");
+    const fail = findLast(events, (e) => e.kind === "turn_failed");
     const opEsc = findLast(events, (e) => e.kind === "escalate" && e.reason === "operator");
     latestStart = start;
-    const settled = Math.max(look ? look.t : -Infinity, fail ? fail.t : -Infinity);
+    const settled = Math.max(turn ? turn.t : -Infinity, fail ? fail.t : -Infinity);
     const inFlight = !!start && start.t > settled;
     const operator = inFlight && !!opEsc && opEsc.t > start.t;
     flight = inFlight ? { t: start.t, model: start.model || "", operator } : null;
 
-    const fl = $("look-flight");
+    const fl = $("turn-flight");
     fl.hidden = !inFlight;
     if (inFlight) {
       paint(fl, "on", (el) => {
@@ -578,17 +578,17 @@
     }
     updateFlight();
 
-    const age = $("look-age");
-    const model = $("look-model");
-    const lat = $("look-latency");
-    if (look) {
-      age.dataset.ago = String(look.t);
-      age.textContent = ago(look.t);
-      model.hidden = !look.model;
-      model.textContent = look.model || "";
-      const hasLat = typeof look.latency_s === "number";
+    const age = $("turn-age");
+    const model = $("turn-model");
+    const lat = $("turn-latency");
+    if (turn) {
+      age.dataset.ago = String(turn.t);
+      age.textContent = ago(turn.t);
+      model.hidden = !turn.model;
+      model.textContent = turn.model || "";
+      const hasLat = typeof turn.latency_s === "number";
       lat.hidden = !hasLat;
-      lat.textContent = hasLat ? look.latency_s.toFixed(1) + " s" : "";
+      lat.textContent = hasLat ? turn.latency_s.toFixed(1) + " s" : "";
     } else {
       delete age.dataset.ago;
       age.textContent = "";
@@ -596,41 +596,41 @@
       lat.hidden = true;
     }
 
-    const sig = JSON.stringify([look || null, fail || null, inFlight]);
-    if (sig !== lookSig) {
-      lookSig = sig;
-      buildLookBody(look, fail, inFlight);
+    const sig = JSON.stringify([turn || null, fail || null, inFlight]);
+    if (sig !== turnSig) {
+      turnSig = sig;
+      buildTurnBody(turn, fail, inFlight);
     }
     renderHeader();
   }
 
   function updateFlight() {
     if (!flight) return;
-    const ftxt = $("look-flight").querySelector(".ftxt");
+    const ftxt = $("turn-flight").querySelector(".ftxt");
     if (!ftxt) return;
     const secs = Math.max(0, Math.round(Date.now() / 1000 - flight.t));
     ftxt.textContent = ["Taking a turn", shortModel(flight.model), flight.operator ? "operator" : "",
       secs + " s"].filter(Boolean).join(" · ");
   }
 
-  function buildLookBody(look, fail, inFlight) {
-    const body = clear($("look-body"));
-    if (!look) {
+  function buildTurnBody(turn, fail, inFlight) {
+    const body = clear($("turn-body"));
+    if (!turn) {
       body.appendChild(emptyBlock("eye", "No turn yet", "pimlo's first turn shows up here."));
       return;
     }
-    if (fail && fail.t > look.t && !inFlight) {
+    if (fail && fail.t > turn.t && !inFlight) {
       const err = h("div", "err");
       err.appendChild(icon("warn"));
       err.appendChild(document.createTextNode("Last turn failed: " + (fail.error || "")));
       body.appendChild(err);
     }
-    body.appendChild(h("p", "thought", "“" + (look.thought || "") + "”"));
+    body.appendChild(h("p", "thought", "“" + (turn.thought || "") + "”"));
 
     const dl = h("dl", "kv");
     dl.appendChild(h("dt", "", "Pressed"));
     const pressed = h("dd", "presses");
-    const buttons = Array.isArray(look.buttons) ? look.buttons : [];
+    const buttons = Array.isArray(turn.buttons) ? turn.buttons : [];
     if (!buttons.length) pressed.appendChild(h("span", "muted", "nothing"));
     buttons.forEach((b, i) => {
       if (i) pressed.appendChild(h("span", "arrow", "→"));
@@ -639,20 +639,20 @@
     dl.appendChild(pressed);
 
     dl.appendChild(h("dt", "", "Expects"));
-    dl.appendChild(h("dd", "", look.expect || ""));
+    dl.appendChild(h("dd", "", turn.expect || ""));
     dl.appendChild(h("dt", "", "Goal"));
     const goal = h("dd", "");
-    if (look.goal) goal.textContent = look.goal;
+    if (turn.goal) goal.textContent = turn.goal;
     else goal.appendChild(h("span", "muted", "(none)"));
     dl.appendChild(goal);
-    const ops = Array.isArray(look.notebook_ops) ? look.notebook_ops : [];
+    const ops = Array.isArray(turn.notebook_ops) ? turn.notebook_ops : [];
     if (ops.length) {
       dl.appendChild(h("dt", "", "Notebook"));
       dl.appendChild(h("dd", "mono", ops.join(" · ")));
     }
     body.appendChild(dl);
 
-    const problems = Array.isArray(look.problems) ? look.problems : [];
+    const problems = Array.isArray(turn.problems) ? turn.problems : [];
     if (problems.length) {
       const box = h("div", "problems");
       for (const p of problems) {
@@ -667,7 +667,7 @@
 
   // ---------- events tab ----------
   function eventClass(kind) {
-    if (LOOK_KINDS.includes(kind)) return "look";
+    if (TURN_KINDS.includes(kind)) return "turn";
     if (kind === "fatal" || kind === "operator_dropped" || kind === "operator_undeliverable" ||
         /_failed$/.test(kind)) return "fail";
     if (kind === "operator" || kind === "escalate") return "op";
@@ -681,7 +681,7 @@
     if (f === "problems") {
       return /_failed$/.test(e.kind) || e.kind === "fatal" || e.kind === "operator_dropped" ||
         e.kind === "operator_undeliverable" ||
-        (e.kind === "look" && Array.isArray(e.problems) && e.problems.length > 0);
+        (e.kind === "turn" && Array.isArray(e.problems) && e.problems.length > 0);
     }
     return (GROUPS[f] || []).includes(e.kind);
   }
@@ -692,7 +692,7 @@
     row.appendChild(h("span", "k " + eventClass(e.kind), e.kind));
     const sum = h("span", "sum");
     switch (e.kind) {
-      case "look": {
+      case "turn": {
         const buttons = Array.isArray(e.buttons) ? e.buttons.join(", ") : "";
         sum.textContent = buttons + " — “" + trunc(e.thought || "", 140) + "”";
         const latency = typeof e.latency_s === "number" ? e.latency_s.toFixed(1) + " s" : "";
@@ -700,11 +700,11 @@
         if (meta) sum.appendChild(h("span", "muted", " " + meta));
         break;
       }
-      case "look_start":
+      case "turn_start":
         sum.className = "sum muted";
         sum.textContent = e.model || "";
         break;
-      case "look_failed":
+      case "turn_failed":
         sum.textContent = (e.error || "") +
           (e.retry_in_s ? " · retry in " + e.retry_in_s + " s" : "");
         break;
@@ -992,8 +992,6 @@
   }
 
   // ---------- progress ----------
-  // progress v1 field names; v2 renames them to turns / turn_failures.
-  const PF = { turns: "looks", turnFailures: "look_failures" };
   let pgText = null, pgDoc = null, pgHist = [], pgAll = false, pgSessions = null;
   // Malformed server data: keep only the entries that are objects.
   const objs = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
@@ -1023,7 +1021,8 @@
     if (text !== pgText) {
       let doc = null;
       try { doc = JSON.parse(text); } catch (e) { doc = null; }
-      if (!doc || typeof doc !== "object" || doc.version !== 1) {
+      // the server upgrades v1 files before sending, so only v2 arrives here
+      if (!doc || typeof doc !== "object" || doc.version !== 2) {
         pgDoc = null;
         showProgressEmpty();
       } else {
@@ -1139,7 +1138,7 @@
     } else {
       right.appendChild(h("div", "mgroup", "Reached"));
       const recent = reached.slice().sort((a, b) =>
-        (b.reached[PF.turns] || 0) - (a.reached[PF.turns] || 0) ||
+        (b.reached["turns"] || 0) - (a.reached["turns"] || 0) ||
         (b.reached.t || 0) - (a.reached.t || 0));
       right.appendChild(msList(recent.length ? recent.map((m) => msLi(m)) :
         [msLi({ label: "None yet", kind: null, reached: null })]));
@@ -1171,10 +1170,10 @@
     const tiles = [
       ["Play time", fmtDur(t.wall_s),
         "emulated " + fmtDur(t.emulated_s) + (t.emulated_estimated ? " (est.)" : "")],
-      ["Turns", num(t[PF.turns]), num(t.escalations) + " escalated"],
+      ["Turns", num(t["turns"]), num(t.escalations) + " escalated"],
       ["Presses", num(t.presses), num(t.fast_presses) + " fast"],
       ["Steps", num(t.steps), "in-game moves"],
-      ["Stuck", num(t.stuck), plural(t[PF.turnFailures] || 0, "turn failure", "turn failures")],
+      ["Stuck", num(t.stuck), plural(t["turn_failures"] || 0, "turn failure", "turn failures")],
       ["Sessions", num(t.sessions), "service starts"],
     ];
     const wrap = h("div", "stats");
@@ -1208,7 +1207,7 @@
     }
     li.appendChild(nm);
     li.appendChild(h("span", "when", done ?
-      "turn " + num(m.reached[PF.turns]) + " · " + fmtDur(m.reached.wall_s) : ""));
+      "turn " + num(m.reached["turns"]) + " · " + fmtDur(m.reached.wall_s) : ""));
     return li;
   }
 
@@ -1216,7 +1215,7 @@
     const target = $("pg-chart-svg");
     if (!target) return;
     clear(target);
-    const samples = pgHist.filter((s) => s && typeof s[PF.turns] === "number" &&
+    const samples = pgHist.filter((s) => s && typeof s["turns"] === "number" &&
       typeof s.milestones === "number");
     if (samples.length < 2) {
       target.appendChild(h("span", "muted", "The chart starts after two samples (one a minute)."));
@@ -1225,8 +1224,8 @@
     const W = Math.max(200, target.clientWidth), H = 140;
     const x0 = 32, x1 = W - 8, y0 = 116, y1 = 12;
     const s0 = samples[0];
-    const lmin = s0[PF.turns];
-    const lmax = samples[samples.length - 1][PF.turns];
+    const lmin = s0["turns"];
+    const lmax = samples[samples.length - 1]["turns"];
     const span = Math.max(1, lmax - lmin);
     const ymax = Math.max(1, ...samples.map((s) => s.milestones));
     const X = (l) => x0 + ((l - lmin) / span) * (x1 - x0);
@@ -1247,11 +1246,11 @@
       "aria-label": "Milestones reached against turns taken" });
     svg.appendChild(attr(document.createElementNS(NS, "line"), { class: "grid", x1: x0, y1: y0, x2: x1, y2: y0 }));
     svg.appendChild(attr(document.createElementNS(NS, "line"), { class: "grid", x1: x0, y1: y1, x2: x1, y2: y1 }));
-    let d = "M" + X(s0[PF.turns]) + "," + Y(s0.milestones);
-    for (const s of samples.slice(1)) d += " H" + X(s[PF.turns]) + " V" + Y(s.milestones);
-    d += " H" + x1; // a stalled bot (same looks every sample) still gets a visible line
+    let d = "M" + X(s0["turns"]) + "," + Y(s0.milestones);
+    for (const s of samples.slice(1)) d += " H" + X(s["turns"]) + " V" + Y(s.milestones);
+    d += " H" + x1; // a stalled bot (same turns every sample) still gets a visible line
     svg.appendChild(attr(document.createElementNS(NS, "path"),
-      { class: "ar", d: d + " V" + y0 + " H" + X(s0[PF.turns]) + " Z" }));
+      { class: "ar", d: d + " V" + y0 + " H" + X(s0["turns"]) + " Z" }));
     svg.appendChild(attr(document.createElementNS(NS, "path"), { class: "ln", d }));
     svg.appendChild(text(26, y0 + 4, "end", "0", "ax"));
     svg.appendChild(text(26, y1 + 4, "end", String(ymax), "ax"));
@@ -1657,7 +1656,7 @@
       shownTurn = lt.t;
       const img = $("lt-img");
       img.hidden = false;
-      img.src = "/look.png?t=" + encodeURIComponent(lt.t);
+      img.src = "/turn.png?t=" + encodeURIComponent(lt.t);
     }
   }
 
@@ -1775,7 +1774,7 @@
         run("status", true);
       }
     });
-    on($("btn-look"), "click", () => lookNow());
+    on($("btn-turn"), "click", () => turnNow());
 
     const btnMenu = $("btn-menu");
     on(btnMenu, "click", (e) => {
@@ -1789,9 +1788,9 @@
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") setMenu(false);
     });
-    on($("menu-look"), "click", () => {
+    on($("menu-turn"), "click", () => {
       setMenu(false);
-      return lookNow();
+      return turnNow();
     });
     on($("menu-restart"), "click", async () => {
       setMenu(false);

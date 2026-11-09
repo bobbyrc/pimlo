@@ -12,7 +12,7 @@ Spec: docs/superpowers/specs/2026-11-08-pimlo-emulator-bot-design.md (revision 2
 ## Open going into Plan 2
 - [x] **Laya question style decided:** batched yes/no per option (18/20 valid moves, ~31 ms, high confidence); multiple-choice styles were near chance. See docs/measurements/2026-11-laya-styles.md and spec section 5.
 - [x] apple can reach Bonsai with its token (`pytest -m aspen` 2 passed on apple, 2026-11-08).
-- [x] Slow-brain latency measured: 9B ~2–14 s/look, 27B ~8–33 s, thinking off (LM Studio needs reasoning_effort "none").
+- [x] Slow-brain latency measured: 9B ~2–14 s/turn, 27B ~8–33 s, thinking off (LM Studio needs reasoning_effort "none").
 - [ ] Verify Gen 1 HP values against a real party once the bot has a starter (test currently xfails).
 
 ## Deferred minors (final review: "can wait")
@@ -52,12 +52,15 @@ Delivered: settings/secrets, read-only emulator adapter with raw memory reads (s
 - [ ] **Owner:** merge PR #5. Consider the 27B as slow brain or earlier escalation (the 9B's reasoning is now the limit).
 - [ ] Other consoles: generalise the button set (`notebook.BUTTONS`) and memory regions (`REGIONS["GameBoy"]`) so non-Game Boy games can be enabled in the catalog.
 - [x] Game audio on stream: the game loop writes samples to `runs/<id>/audio.bin`; the streamer writes exactly rate/fps samples per video frame through a writer thread. Silent when the file is absent. Test: `test_game_audio_run_is_audible_and_locked_to_video`.
-- [ ] Parked: collapse repeated fast entries in the action log; lessons sub-label; follower loses the old file's tail on rotation; latched look_now bypasses backoff; flaky test_streamer::test_killed_ffmpeg_is_restarted under load.
+- [ ] Parked: collapse repeated fast entries in the action log; lessons sub-label; follower loses the old file's tail on rotation; latched turn_now bypasses backoff; flaky test_streamer::test_killed_ffmpeg_is_restarted under load.
 
 ## Session 2026-11-09 afternoon
 - [x] Admin redesign (PR #8) and Prompts & context panel (PR #11).
 - [x] Prompt registry + anti-superstition turn prompt (PR #9,
   docs/measurements/2026-11-turn-prompt.md).
+- [x] Renamed look → turn in data and code: event kinds `turn_start`/`turn`/`turn_failed`,
+  progress format v2 (`turns`), admin `turn_now` (`look_now` still accepted); old runs are read
+  unchanged.
 - [ ] Watch #9 over hours of open play: fewer superstitions? any `name`/`fast` notebook ops
   (Laya still never called)?
 - [ ] Issue #10: emulator hang holding the GIL defeats the in-process watchdog.

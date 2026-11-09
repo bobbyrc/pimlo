@@ -9,9 +9,9 @@ to be game-agnostic so fighters, racers and other consoles can follow.
   are thinking.
 - **Admin page (LAN):** http://apple.local.example.com:8787. It offers:
   - live game video at the game's frame rate with its sound (muted by default; volume and mute remembered per browser), and an on-air preview;
-  - status, pause/resume, look now; restart stream and reset emulator in the ⋯ menu;
+  - status, pause/resume, take a turn now; restart stream and reset emulator in the ⋯ menu;
   - operator chat to steer pimlo, with sending / queued / delivered state per message;
-  - the latest look, the notebook, and filterable recent events;
+  - the latest turn, the notebook, and filterable recent events;
   - model hot-swap per role, with a refresh of LM Studio's model list;
   - runs (switch games, saves and everything learned); new runs list only games whose ROM is in the ROMs folder, with a Rescan button.
   - access control: no login; requests are refused (403) unless the Host is an IP address, localhost, the machine's own name (and name.local), or a name in PIMLO_ADMIN_HOSTS (comma-separated; apple's LaunchAgent sets apple.local.example.com). This blocks DNS-rebinding pages; POSTs must also be same-origin JSON.
@@ -24,7 +24,7 @@ to be game-agnostic so fighters, racers and other consoles can follow.
  ┌─────────────────────────────────────────────────────────────────┐       ┌──────────────────────┐
  │ service process (python -m pimlo.service)                        │       │ LM Studio :1234      │
  │  ├─ game thread: stable-retro (gambatte core), 59.73 fps         │ HTTP  │  ternary-bonsai-2-9b │
- │  ├─ bot loop: stuck flag, slow brain looks ───────────────────────┼──────▶│  ternary-bonsai-2-27b│
+ │  ├─ bot loop: stuck flag, slow brain turns ───────────────────────┼──────▶│  ternary-bonsai-2-27b│
  │  │            fast loop (Laya on the Neural Engine)               │ key + │  (vision, thinking   │
  │  ├─ admin HTTP server :8787 (runs, operator chat, controls)      │ Tail- │   off)               │
  │  └─ writes runs/<id>/: frame.bin, events.jsonl, notebook.json …  │ scale └──────────────────────┘
@@ -35,9 +35,10 @@ to be game-agnostic so fighters, racers and other consoles can follow.
 
 **Two brains.**
 
-- **Slow brain** (`slow_brain.py`): a vision LLM "looks" at the game. It is Bonsai 2 9B by default;
-  the 27B handles looks when it is stuck twice in a row, and looks that carry a new operator message.
-  - **Each look gets:**
+- **Slow brain** (`slow_brain.py`): a vision LLM takes turns at the game: each turn it looks at the screen,
+  thinks, and presses buttons. It is Bonsai 2 9B by default;
+  the 27B handles turns when it is stuck twice in a row, and turns that carry a new operator message.
+  - **Each turn gets:**
     - a gridded screenshot;
     - the operator's messages, if any;
     - its notebook;
@@ -50,7 +51,7 @@ to be game-agnostic so fighters, racers and other consoles can follow.
     - notebook operations;
     - memory it wants to read next time;
     - a `reply` when the operator has written.
-  - **Timing:** about 5–7 s per look with the 9B.
+  - **Timing:** about 5–7 s per turn with the 9B.
 - **Fast brain** (`fast_loop.py`, `fast_brain.py`): Laya, a tiny on-device yes/no classifier
   (~5–30 ms). The slow brain hands it a *fast question* over memory bytes it has named
   (e.g. "Which button moves x toward 40?" with one option per button describing the state). Laya
@@ -91,11 +92,11 @@ guards the imports.
 | `screen.py` | gridded PNG for the model; did-the-screen-change check |
 | `notebook.py` | the bot's notebook: ops, caps, atomic save/load |
 | `brief.py` | system prompts: `player_brief`, `fast_brief`, `fast_user` |
-| `slow_brain.py` | builds a look's prompt, calls the planner, parses the reply (never raises) |
+| `slow_brain.py` | builds a turn's prompt, calls the planner, parses the reply (never raises) |
 | `planner_client.py` | OpenAI-compatible client for LM Studio with a hard total deadline |
 | `fast_brain.py`, `fast_loop.py`, `laya_client.py` | fast questions, Laya calls, hand-back rules |
 | `stuck.py` | trips on repeated presses / no change; escalates after 2 trips |
-| `bot.py` | the orchestrator: looks, fast steps, events, snapshots, resume, admin commands |
+| `bot.py` | the orchestrator: turns, fast steps, events, snapshots, resume, admin commands |
 | `framebus.py` | memory-mapped latest-frame file (seqlock) from bot to streamer |
 | `overlay.py` | Cockpit renderer: follows events.jsonl + notebook.json, draws 1920×1080 |
 | `streamer.py` | overlay + ffmpeg (VideoToolbox) → RTMP; restarts ffmpeg; exits if its parent dies |
@@ -167,9 +168,9 @@ launchctl bootout gui/$(id -u)/com.bcraig.pimlo.agent                           
 - Runs: `~/.local/share/pimlo/runs/<id>/`, one folder per run; `runs/current` names the playing run,
   and archived runs move to `runs/.archive/`. Each run folder (all bounded, ~5 MB after hours) holds:
   - `run.json` (id, name, game, created),
-  - `frame.bin` (latest frame, fixed 0.9 MB), `stream.jpg`, `look.png` (overwritten),
+  - `frame.bin` (latest frame, fixed 0.9 MB), `stream.jpg`, `turn.png` (overwritten),
   - `snapshot-*.state` (newest 3 kept, every 5 game-minutes, on shutdown and on a run switch),
-  - `notebook.json` (saved after every look that changes it), `models.json` (admin model overrides),
+  - `notebook.json` (saved after every turn that changes it), `models.json` (admin model overrides),
   - `events.jsonl` (rotates at 50 MB, one old copy kept).
 - Self-healing: the watchdog loop restarts the service; the service respawns a dead or stalled
   streamer (stall = no `stream.jpg` for 30 s); the service exits if the bot stops producing frames
@@ -198,7 +199,7 @@ server logs older than 7 days (they contain every screenshot as base64, ~100 MB/
     enabled until the button set is generalised.
 - **Controls:**
   - live game and stream preview, and status JSON;
-  - Pause / Resume / Look now / Restart stream / Reset emulator (reset isn't supported yet; see
+  - Pause / Resume / Take a turn now / Restart stream / Reset emulator (reset isn't supported yet; see
     Known issues);
   - model hot-swap per role: it lists the vision models LM Studio reports and persists the choice in
     `models.json`;
@@ -213,7 +214,7 @@ server logs older than 7 days (they contain every screenshot as base64, ~100 MB/
 | Plan 2a Exp 3 | 9B navigation from screenshots vs random | No (12–27 vs 43–51 tiles) |
 | Exp 4 (fast vision, prompt v1/v2) | Screenshot → button in ≤ 0.5 s, better than random? | Fast enough (2B 0.16 s, Qwen3.6-35B-A3B 0.33 s), never better than random (best 26 vs 32–37) |
 | Exp 5 (steered fast vision) | Same, with the slow brain setting a goal | No (Qwen3.6 33 vs 35 tiles; steering hurt the 2B) |
-| MVP live run | Does the whole system run unattended? | Yes: ~3–5 s looks, 0 failures, self-heals, survives reboot |
+| MVP live run | Does the whole system run unattended? | Yes: ~3–5 s turns, 0 failures, self-heals, survives reboot |
 | Memory tools (Plan 4) | Do better notebook tools stop repeated mistakes? | Tools work: errors back to baseline, 44/100 re-adds become votes, looping stopped; the 9B still holds superstitions |
 | Operator chat | Does steering improve play? | It fixes the objective (goal, talking to people), not navigation: the 9B can't execute directions and claims false success |
 

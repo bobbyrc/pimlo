@@ -24,7 +24,7 @@ disagree, the spec wins and this file should be fixed.
    and how long the goal has been held, approved 2026-11-09). Anything else that helps the bot
    needs the owner's approval.
 7. **Models:** Bonsai 2 9B is the default slow brain. The 27B is the escalation model, used when the
-   bot is stuck twice in a row and on every look that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
+   bot is stuck twice in a row and on every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
    The admin page hot-swaps models per role without a restart.
 8. **Operator steering is the owner's channel.** Guidance typed in the admin chat is the only
    sanctioned way game-specific help reaches the model, and it is shown on stream. Product code still
@@ -62,7 +62,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 
 - **Python 3.12, uv.** `uv run pytest -q` must stay green; add a test with every behaviour change
   (TDD is the norm here). Markers `rom`, `laya`, `aspen` are excluded by default.
-- **Never-raise boundaries:** `SlowBrain.look`, `FastLoop.step`, `Notebook.apply` turn bad model
+- **Never-raise boundaries:** `SlowBrain.take_turn`, `FastLoop.step`, `Notebook.apply` turn bad model
   output into feedback strings, never exceptions. Keep it that way; the bot runs unattended for 24 h.
 - **Crash = restart + resume.** Unexpected exceptions in the bot loop log a `fatal` event (with
   traceback) and exit; the watchdog restarts and the bot resumes from the newest snapshot. Don't add
@@ -71,15 +71,22 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   contract between bot, overlay and admin.
   - **Kinds:**
     - lifecycle: `start, resume, snapshot, fatal`;
-    - looks: `look_start, look, look_failed, escalate` (escalate has `reason` when it is `operator`);
+    - turns: `turn_start, turn, turn_failed, turn_discarded, escalate` (escalate has `reason` when it is `operator`);
     - fast layer: `fast, handback`;
     - stuck flag and notebook: `stuck, notebook_drop`;
     - admin commands: `command, command_failed, paused, resumed_play, run_switch, prompt_edit` (`prompt_edit` has `id` and `action` set|reset; logged only, never shown on stream);
     - operator chat: `operator, reply, operator_dropped, operator_undeliverable`.
-  - **`look` fields:** `thought, buttons, expect, notebook_ops, goal, model, latency_s, problems`.
-  - **`look_start` fields:** `model, escalated, screen_changed` (whether the screen changed since the previous look).
+  - Runs written before the look → turn rename (2026-11-09) use `look_start, look, look_failed,
+    look_discarded`; product readers map them with `progress.event_kind` (the standalone scripts in
+    `docs/measurements/` keep their own copy of the map), and old files are never rewritten.
+  - **`turn` fields:** `thought, buttons, expect, notebook_ops, goal, model, latency_s, problems`.
+  - **`turn_start` fields:** `model, escalated, screen_changed` (whether the screen changed since the previous turn).
   - If you add or rename a field, update `overlay.py`'s `EventFollower` and its tests in the same
     change.
+- **Progress format** (`progress.json`, `progress.jsonl`) is version 2: totals `turns`/`turn_failures`
+  and `turns` in reached stamps and history lines. Version 1 said `looks`/`look_failures`; readers go
+  through `progress.upgrade_progress`/`upgrade_sample`, and the collector rewrites a v1 progress.json
+  as v2 on startup with every total carried forward.
 - **Atomic files:** write temp + `os.replace` for anything another process reads.
 - **Branches and commits:** work on a feature branch, never directly on `main`; the owner decides
   when to merge. End commits with the co-author attribution your harness gives.
@@ -123,7 +130,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 - **Child processes:** the streamer exits when its parent changes (otherwise an orphan keeps the
   Twitch connection and the next ffmpeg exits 251 — Twitch allows one connection per key). The
   service waits 12 s before SIGKILL so the streamer can reap ffmpeg first.
-- **Threads at exit:** looks run on daemon threads and the planner deadline timer is a daemon;
+- **Threads at exit:** turns run on daemon threads and the planner deadline timer is a daemon;
   non-daemon threads held the process open for up to 180 s.
 - **LM Studio logs** every request with the screenshot inline (~100 MB/day); pruned after 7 days by
   `deploy/aspen/com.bcraig.lmstudio-log-cleanup.plist`.
@@ -139,8 +146,8 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 - **Operator chat:** messages live in `runs/<id>/operator.jsonl`.
   - `delivered` marker lines record what has reached the model, so pending messages survive
     restarts.
-  - Up to 5 messages go out per look, with 20 pending at most; a message is given up after 3
-    failed looks.
+  - Up to 5 messages go out per turn, with 20 pending at most; a message is given up after 3
+    failed turns.
   - A small model can invert an instruction: operator turns use the escalation model and must
     `reply`.
 - `apple.local` doesn't resolve from hyperion; use `apple.local.example.com`.
@@ -150,7 +157,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | Need | Look at |
 |---|---|
 | What the bot sees and may do | `src/pimlo/brief.py`, `slow_brain.py` (`build_prompt`, `SCHEMA`) |
-| Every prompt text, overrides, what the model got last | `src/pimlo/prompts.py` (registry; overrides in `<data_dir>/prompts/<id>.txt`, read every look), `runs/<id>/last_prompt.json` |
+| Every prompt text, overrides, what the model got last | `src/pimlo/prompts.py` (registry; overrides in `<data_dir>/prompts/<id>.txt`, read every turn), `runs/<id>/last_prompt.json` |
 | Why a decision was made | the spec ("Decided by the owner"), plan "Rulings", `tasks/lessons.md` |
 | What's left | `tasks/todo.md` |
 | Live behaviour | apple `~/.local/share/pimlo/runs/<id>/events.jsonl` (`runs/current` names the run), admin `/events` |

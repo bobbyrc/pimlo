@@ -68,13 +68,13 @@ class Turn:
     thought: str
     buttons: list[str]  # e.g. ["A", "B+UP"]
     expect: str
-    screen_changed: bool | None  # did the screen change before the next look? None = not known yet
+    screen_changed: bool | None  # did the screen change before the next turn? None = not known yet
     notebook: list[str]  # describe_op strings of the ops sent that turn
     goal: str = ""  # the notebook goal after this turn's ops
 
 
 @dataclass
-class LookInput:
+class TurnInput:
     obs: object  # anything with .frame and .memory (pimlo.runtime.Observation)
     previous_memory: dict[int, int] | None
     recent_memory: list[dict[int, int]]
@@ -87,7 +87,7 @@ class LookInput:
     recent_turns: list[Turn] = field(default_factory=list)
     operator_new: list[str] = field(default_factory=list)  # operator messages not yet answered, oldest first
     operator_history: list[tuple[str, str]] = field(default_factory=list)  # (who, text), oldest first
-    operator_latest: str = ""  # the newest operator message, shown on looks with no new message
+    operator_latest: str = ""  # the newest operator message, shown on turns with no new message
     run_dir: Path | None = None  # where last_prompt.json is written; None = don't write it
 
 
@@ -140,7 +140,7 @@ def _press_counts(turns: list[Turn]) -> str:
     return line
 
 
-def build_prompt(inp: LookInput, texts: dict[str, str] | None = None) -> tuple[str, bytes]:
+def build_prompt(inp: TurnInput, texts: dict[str, str] | None = None) -> tuple[str, bytes]:
     texts = prompts.defaults() if texts is None else texts
     parts = []
     latest = bool(inp.operator_latest) and not inp.operator_new  # shown above; its history entry is dropped
@@ -260,9 +260,9 @@ def _write_last_prompt(path: Path, record: dict) -> None:
 
 class SlowBrain:
     def __init__(self, client: PlannerClient, settings, system: str | None = None) -> None:
-        self.client, self.settings, self.system = client, settings, system  # None: registry text each look
+        self.client, self.settings, self.system = client, settings, system  # None: registry text each turn
 
-    def look(self, inp: LookInput, escalate: bool) -> SlowDecision:
+    def take_turn(self, inp: TurnInput, escalate: bool) -> SlowDecision:
         model = self.settings.escalation_model if escalate else self.settings.slow_model
         client = copy.copy(self.client)  # per-call model without mutating the shared client
         client.model = model
@@ -270,7 +270,7 @@ class SlowBrain:
         system = self.system if self.system is not None else prompts.fill(
             texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS))})
         text, png = build_prompt(inp, texts)
-        if inp.run_dir is not None:  # the exact prompt of the latest look, for the admin page
+        if inp.run_dir is not None:  # the exact prompt of the latest turn, for the admin page
             record = {"t": time.time(), "model": model, "system": system, "user": text}
             try:
                 _write_last_prompt(inp.run_dir / "last_prompt.json", record)

@@ -344,7 +344,7 @@ uv run python -m pimlo.benchmark report "$BEFORE"/first-run-20261109-070832 "$AF
 
 Turn-level behaviour before vs after (stuck trips, escalations, presses, goals, notebook ops), and
 the hourly table with stuck counts and the share of thoughts mentioning "robot" (the `w_robot`
-column against the `look` count):
+column against the `turn` count):
 
 ```
 uv run python docs/measurements/stuck_analysis.py loop "$AFTER"/first-run-20261109-070832/events.jsonl --since $((DEPLOY_T - 10800)) --until $DEPLOY_T

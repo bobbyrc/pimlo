@@ -225,7 +225,7 @@ to compare time-to-milestone directly.
 Each run folder `runs/<id>/` holds two files that the admin page, the overlay and the benchmark
 read. The bot process is the only writer, and every write is atomic (it writes a temp file, then
 renames it over the old one with `os.replace`). Readers never write either file. Field names still
-say looks (format v1); a later version renames them to turns.
+say turns (format v2); format v1 said looks, and readers map v1 names to v2.
 
 - `progress.json`: one JSON object with the current state. It is rewritten at most every 10 s of
   wall time while the bot plays, at once when a milestone is first reached, and at clean exit. It
@@ -237,7 +237,7 @@ say looks (format v1); a later version renames them to turns.
 
 ```
 {
- "version": 1,                     int; readers must check == 1
+ "version": 2,                     int; readers must check == 2 (v1 said 1 and used looks/look_failures)
  "updated": float,                 unix time of this write (use it to show staleness)
  "game_probe": bool,               false = game has no progress reader; only "totals" is meaningful
  "probe_error": str|null,          the game reader crashed and was disabled (totals keep updating)
@@ -246,7 +246,7 @@ say looks (format v1); a later version renames them to turns.
    "emulated_s": float,            emulated time = frames / 59.7275
    "emulated_estimated": bool,     true if sessions before the collector existed were estimated as wall time
    "frames": int,
-   "looks": int, "look_failures": int, "escalations": int,
+   "turns": int, "turn_failures": int, "escalations": int,
    "presses": int,                 slow + fast presses
    "fast_presses": int, "stuck": int, "sessions": int,
    "steps": int|null               in-game position changes; null without a game reader
@@ -257,10 +257,10 @@ say looks (format v1); a later version renames them to turns.
  "milestones": [{"id": str, "label": str, "kind": "story"|"area"|"badge"|"enemy"|"other", "reached": Reached|null}],  full curated list in game order (~60: towns, key dungeons, 8 badges, gym leaders, rivals, Elite Four, champion, starter, Pokedex...); reached null = not yet
  "areas": [{"id": str, "label": str, "reached": Reached}]  every distinct map visited, first-visit order (can be long: interiors count)
 }
-Reached = {"t": float unix, "wall_s": float, "emulated_s": float, "looks": int, "presses": int} at the moment it was first seen.
+Reached = {"t": float unix, "wall_s": float, "emulated_s": float, "turns": int, "presses": int} at the moment it was first seen.
 ```
 
-`progress.jsonl` line: `{"t", "wall_s", "emulated_s", "looks", "presses", "steps", "milestones": int count reached, "areas": int count, "state": {...}|null}`
+`progress.jsonl` line: `{"t", "wall_s", "emulated_s", "turns", "presses", "steps", "milestones": int count reached, "areas": int count, "state": {...}|null}` (v1 lines say `"looks"`)
 
 Reader rules:
 

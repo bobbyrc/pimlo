@@ -53,7 +53,7 @@ class FakeBrain:
         self.presses, self.delay = list(presses), delay
         self.calls = []
 
-    def look(self, inp, escalate):
+    def take_turn(self, inp, escalate):
         self.calls.append(escalate)
         time.sleep(self.delay)
         return SlowDecision("t", list(self.presses), [], [], [], "m", 0.0, None, None)
@@ -69,9 +69,9 @@ class FakeFast:
 
 
 class RecordingBrain(FakeBrain):
-    def look(self, inp, escalate):
+    def take_turn(self, inp, escalate):
         self.inputs = getattr(self, "inputs", []) + [inp]
-        return super().look(inp, escalate)
+        return super().take_turn(inp, escalate)
 
 
 def wait_until(pred, timeout=5):
@@ -104,17 +104,17 @@ def test_game_keeps_running_while_planner_hangs(tmp_path):
     assert not t.is_alive()
 
 
-def test_look_presses_reach_emulator(tmp_path):
+def test_turn_presses_reach_emulator(tmp_path):
     emu = FakeEmu()
     bot = Bot(emu, FakeBrain([Press(frozenset({"UP"}), 3, 0)]), None, tmp_path, realtime=False)
     t = run_bg(bot)
     wait_until(lambda: frozenset({"UP"}) in emu.steps)
     bot.stop()
     t.join(5)
-    assert any(e["kind"] == "look" for e in events(tmp_path))
+    assert any(e["kind"] == "turn" for e in events(tmp_path))
 
 
-def test_fast_presses_between_looks(tmp_path):
+def test_fast_presses_between_turns(tmp_path):
     emu, fast = FakeEmu(), FakeFast()
     bot = Bot(emu, FakeBrain(delay=2.0), fast, tmp_path, realtime=False)
     bot.notebook.fast = FastQuestion("q", {"B": "b"})
@@ -196,7 +196,7 @@ def test_fast_step_waits_for_queue_to_play(tmp_path):
     assert all(b - a >= 30 for a, b in zip(marks, marks[1:]))
 
 
-def test_second_look_gets_recent_memory(tmp_path):
+def test_second_turn_gets_recent_memory(tmp_path):
     brain = RecordingBrain([A])
     bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
     t = run_bg(bot)
@@ -208,14 +208,14 @@ def test_second_look_gets_recent_memory(tmp_path):
 
 
 class TurnBrain(RecordingBrain):
-    def look(self, inp, escalate):
-        super().look(inp, escalate)
-        return SlowDecision("look thought", list(self.presses),
+    def take_turn(self, inp, escalate):
+        super().take_turn(inp, escalate)
+        return SlowDecision("turn thought", list(self.presses),
                             [{"op": "add", "kind": "lesson", "text": "walls block"}],
                             [], [], "m", 0.0, None, None, expect="door opens")
 
 
-def test_second_look_gets_recent_turn(tmp_path):
+def test_second_turn_gets_recent_turn(tmp_path):
     brain = TurnBrain([Press(frozenset({"B", "UP"}), 1, 0)])
     bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
     t = run_bg(bot)
@@ -224,7 +224,7 @@ def test_second_look_gets_recent_turn(tmp_path):
     t.join(5)
     assert brain.inputs[0].recent_turns == []
     (turn,) = brain.inputs[1].recent_turns
-    assert turn.thought == "look thought"
+    assert turn.thought == "turn thought"
     assert turn.buttons == ["B+UP"]
     assert turn.expect == "door opens"
     assert turn.notebook == ["add lesson: walls block"]
@@ -253,26 +253,26 @@ def test_turn_records_notebook_goal(tmp_path):
     assert brain.inputs[1].recent_turns[0].goal == "reach the door"
 
 
-def test_look_gets_run_dir_and_look_start_reports_screen_changed(tmp_path):
+def test_turn_gets_run_dir_and_turn_start_reports_screen_changed(tmp_path):
     brain = RecordingBrain([A])
     bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
     t = run_bg(bot)
     wait_until(lambda: getattr(brain, "inputs", []))
     stop_join(bot, t)
     assert brain.inputs[0].run_dir == bot.run_dir
-    start = next(e for e in events(tmp_path) if e["kind"] == "look_start")
+    start = next(e for e in events(tmp_path) if e["kind"] == "turn_start")
     assert isinstance(start["screen_changed"], bool)
 
 
-def test_look_event_has_expect_and_notebook_ops(tmp_path):
+def test_turn_event_has_expect_and_notebook_ops(tmp_path):
     brain = TurnBrain([A])
     bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
     t = run_bg(bot)
-    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "look" in kinds(tmp_path))
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn" in kinds(tmp_path))
     stop_join(bot, t)
-    look = next(e for e in events(tmp_path) if e["kind"] == "look")
-    assert look["expect"] == "door opens"
-    assert look["notebook_ops"] == ["add lesson: walls block"]
+    turn = next(e for e in events(tmp_path) if e["kind"] == "turn")
+    assert turn["expect"] == "door opens"
+    assert turn["notebook_ops"] == ["add lesson: walls block"]
 
 
 def test_snapshot_failure_is_not_fatal(tmp_path, monkeypatch):
@@ -370,7 +370,7 @@ def test_bot_smoke_fast_mode(emu, tmp_path):
     bot = Bot(emu, brain, None, tmp_path, realtime=False)
     bot.run(duration_s=120)
     assert bot.loop.error is None
-    assert any(e["kind"] == "look" for e in events(tmp_path))
+    assert any(e["kind"] == "turn" for e in events(tmp_path))
 
 
 def stop_join(bot, t):
@@ -389,19 +389,29 @@ class SettingsBrain(FakeBrain):
         self.settings = Settings()
 
 
-def test_look_events_and_png(tmp_path):
+def test_turn_events_and_png(tmp_path):
     bot = Bot(FakeEmu(), SettingsBrain([Press(frozenset({"B", "UP"}), 1, 0)]), None, tmp_path, realtime=False)
     t = run_bg(bot)
-    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "look" in kinds(tmp_path))
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn" in kinds(tmp_path))
     stop_join(bot, t)
     ev = events(tmp_path)
-    assert (tmp_path / "look.png").read_bytes()[:4] == b"\x89PNG"
-    start = next(e for e in ev if e["kind"] == "look_start")
+    assert (tmp_path / "turn.png").read_bytes()[:4] == b"\x89PNG"
+    start = next(e for e in ev if e["kind"] == "turn_start")
     assert start["model"] == bot.slow_brain.settings.slow_model and start["escalated"] is False
-    look = next(e for e in ev if e["kind"] == "look")
-    assert look["buttons"] == ["B+UP"] and look["goal"] is None
-    assert look["prompt_tokens"] is None and look["completion_tokens"] is None
+    turn = next(e for e in ev if e["kind"] == "turn")
+    assert turn["buttons"] == ["B+UP"] and turn["goal"] is None
+    assert turn["prompt_tokens"] is None and turn["completion_tokens"] is None
 
+
+def test_turn_writes_only_turn_event_kinds(tmp_path, monkeypatch):
+    monkeypatch.setattr("pimlo.bot.BACKOFF_START_S", 0.0)  # retry the failed turn at once
+    bot = Bot(FakeEmu(), ChatBrain(fail_first=True), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and {"turn", "turn_failed"} <= set(kinds(tmp_path)))
+    stop_join(bot, t)
+    ks = kinds(tmp_path)
+    assert {"turn_start", "turn_failed", "turn"} <= set(ks)
+    assert not [k for k in ks if "look" in k]
 
 def test_frame_sink_disabled_on_error(tmp_path):
     calls = []
@@ -426,34 +436,34 @@ def test_frame_sink_receives_frames(tmp_path):
     stop_join(bot, t)
 
 
-def test_pause_resume_look_now(tmp_path):
+def test_pause_resume_turn_now(tmp_path):
     brain = FakeBrain(presses=[Press(frozenset({"A"}), 1, 0)])
-    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False, look_every_s=1e9)
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False, turn_every_s=1e9)
     t = run_bg(bot)
     wait_until(lambda: len(brain.calls) >= 1)
     bot.command("pause")
     wait_until(lambda: bot.status()["paused"])
     n = len(brain.calls)
-    bot.command("look_now")
+    bot.command("turn_now")
     time.sleep(0.2)
-    assert len(brain.calls) == n  # paused: no looks
+    assert len(brain.calls) == n  # paused: no turns
     bot.command("resume")
     wait_until(lambda: len(brain.calls) > n)
     stop_join(bot, t)
     k = kinds(tmp_path)
     assert "paused" in k and "resumed_play" in k
     cmds = [e for e in events(tmp_path) if e["kind"] == "command"]
-    assert [c["name"] for c in cmds][:2] == ["pause", "look_now"]
+    assert [c["name"] for c in cmds][:2] == ["pause", "turn_now"]
 
 
-def test_look_now_triggers_look(tmp_path):
+def test_turn_now_triggers_turn(tmp_path):
     brain = FakeBrain(presses=[Press(frozenset({"A"}), 1, 0)])
-    bot = Bot(FakeEmu(), brain, FakeFast(), tmp_path, realtime=False, look_every_s=1e9)
+    bot = Bot(FakeEmu(), brain, FakeFast(), tmp_path, realtime=False, turn_every_s=1e9)
     bot.notebook.fast = FastQuestion("q", {"B": "b"})
     t = run_bg(bot)
     wait_until(lambda: len(brain.calls) >= 1)
     n = len(brain.calls)
-    bot.command("look_now")
+    bot.command("turn_now")
     wait_until(lambda: len(brain.calls) > n)
     stop_join(bot, t)
 
@@ -498,12 +508,12 @@ def test_failing_command_is_logged_and_bot_keeps_ticking(tmp_path):
     assert "fatal" not in kinds(tmp_path)
 
 
-def test_look_in_flight_at_pause_is_discarded(tmp_path):
+def test_turn_in_flight_at_pause_is_discarded(tmp_path):
     gate = threading.Event()
 
     class GatedBrain(FakeBrain):
-        # only the first look is held open and carries presses; later looks are empty
-        def look(self, inp, escalate):
+        # only the first turn is held open and carries presses; later turns are empty
+        def take_turn(self, inp, escalate):
             self.calls.append(escalate)
             if len(self.calls) == 1:
                 gate.wait(5)
@@ -514,38 +524,38 @@ def test_look_in_flight_at_pause_is_discarded(tmp_path):
 
     emu = FakeEmu()
     brain = GatedBrain()
-    bot = Bot(emu, brain, None, tmp_path, realtime=False, look_every_s=1e9)
+    bot = Bot(emu, brain, None, tmp_path, realtime=False, turn_every_s=1e9)
     t = run_bg(bot)
     wait_until(lambda: len(brain.calls) == 1)
     bot.command("pause")
     wait_until(lambda: bot.status()["paused"])
     gate.set()
-    time.sleep(0.2)  # the look finishes while paused; nothing may be applied yet
+    time.sleep(0.2)  # the turn finishes while paused; nothing may be applied yet
     bot.command("resume")
-    wait_until(lambda: "look_discarded" in kinds(tmp_path))
+    wait_until(lambda: "turn_discarded" in kinds(tmp_path))
     wait_until(lambda: len(brain.calls) >= 2)
     stop_join(bot, t)
     assert frozenset({"UP"}) not in emu.steps
-    assert all(e["presses"] == 0 for e in events(tmp_path) if e["kind"] == "look")
-    d = next(e for e in events(tmp_path) if e["kind"] == "look_discarded")
+    assert all(e["presses"] == 0 for e in events(tmp_path) if e["kind"] == "turn")
+    d = next(e for e in events(tmp_path) if e["kind"] == "turn_discarded")
     assert d["reason"] == "paused"
 
 
-def test_look_png_failure_is_not_fatal(tmp_path, monkeypatch):
+def test_turn_png_failure_is_not_fatal(tmp_path, monkeypatch):
     def boom(frame):
         raise ValueError("odd frame")
 
     monkeypatch.setattr("pimlo.bot.grid_png", boom)
     bot = Bot(FakeEmu(), FakeBrain([A]), None, tmp_path, realtime=False)
     t = run_bg(bot)
-    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "look" in kinds(tmp_path))
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn" in kinds(tmp_path))
     stop_join(bot, t)
-    assert kinds(tmp_path).count("look_png_failed") >= 1
+    assert kinds(tmp_path).count("turn_png_failed") >= 1
     assert "fatal" not in kinds(tmp_path)
 
 
-def test_look_runs_on_daemon_thread_and_does_not_hold_exit(tmp_path):
-    # a look that is still running (30 s) must not delay the process exit
+def test_turn_runs_on_daemon_thread_and_does_not_hold_exit(tmp_path):
+    # a turn that is still running (30 s) must not delay the process exit
     script = textwrap.dedent(f"""
         import sys, threading
         sys.path.insert(0, {os.path.dirname(__file__)!r})
@@ -555,15 +565,15 @@ def test_look_runs_on_daemon_thread_and_does_not_hold_exit(tmp_path):
         started = threading.Event()
 
         class Brain(FakeBrain):
-            def look(self, inp, escalate):
+            def take_turn(self, inp, escalate):
                 print("daemon", threading.current_thread().daemon, flush=True)
                 started.set()
-                return super().look(inp, escalate)
+                return super().take_turn(inp, escalate)
 
         bot = Bot(FakeEmu(), Brain(delay=30), None, {str(tmp_path)!r}, realtime=False)
         t = threading.Thread(target=bot.run, args=(None,))
         t.start()
-        assert started.wait(5)  # the look is in flight when the bot stops
+        assert started.wait(5)  # the turn is in flight when the bot stops
         bot.stop()
         t.join(5)
         print("run returned", not t.is_alive(), flush=True)
@@ -572,22 +582,22 @@ def test_look_runs_on_daemon_thread_and_does_not_hold_exit(tmp_path):
     out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=20)
     assert out.returncode == 0, out.stderr
     assert "daemon True" in out.stdout and "run returned True" in out.stdout
-    assert time.monotonic() - t0 < 15  # the look sleeps 30 s; exit must not wait for it
+    assert time.monotonic() - t0 < 15  # the turn sleeps 30 s; exit must not wait for it
 
 
 class OpsBrain(FakeBrain):
-    def look(self, inp, escalate):
+    def take_turn(self, inp, escalate):
         self.calls.append(escalate)
-        op = {"op": "add", "kind": "belief", "text": "pressing A opens the menu", "evidence": "look 1"}
+        op = {"op": "add", "kind": "belief", "text": "pressing A opens the menu", "evidence": "turn 1"}
         return SlowDecision("t", [], [op], [], [], "m", 0.0, None, None)
 
 
-def test_notebook_saved_after_look_that_changes_it(tmp_path):
+def test_notebook_saved_after_turn_that_changes_it(tmp_path):
     bot = Bot(FakeEmu(), OpsBrain(), None, tmp_path, realtime=False, snapshot_every_s=1e9)
     t = run_bg(bot)
     nb = tmp_path / "notebook.json"
     wait_until(lambda: nb.exists() and json.loads(nb.read_text())["entries"])
-    assert not list(tmp_path.glob("snapshot-*.state"))  # saved by the look, not by a snapshot
+    assert not list(tmp_path.glob("snapshot-*.state"))  # saved by the turn, not by a snapshot
     stop_join(bot, t)
 
 
@@ -605,12 +615,12 @@ def test_notebook_save_failure_is_logged_not_fatal(tmp_path, monkeypatch):
 
 
 class ChatBrain:
-    """Records every look's input; answers only a new operator message. Fails the first look if asked."""
+    """Records every turn's input; answers only a new operator message. Fails the first turn if asked."""
 
     def __init__(self, fail_first=False):
         self.inputs, self.fail_first = [], fail_first
 
-    def look(self, inp, escalate):
+    def take_turn(self, inp, escalate):
         self.inputs.append(inp)
         if self.fail_first and len(self.inputs) == 1:
             return SlowDecision("", [], [], [], ["planner call failed: boom"], "m", 0.0, None, None)
@@ -640,7 +650,7 @@ def test_say_is_delivered_once_and_reply_appended(tmp_path):
     assert any(e["kind"] == "operator" and e["text"] == "hello" for e in events(tmp_path))
 
 
-def test_failed_look_requeues_operator_message(tmp_path, monkeypatch):
+def test_failed_turn_requeues_operator_message(tmp_path, monkeypatch):
     monkeypatch.setattr("pimlo.bot.BACKOFF_START_S", 0.0)  # retry at once
     brain = ChatBrain(fail_first=True)
     bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
@@ -649,7 +659,7 @@ def test_failed_look_requeues_operator_message(tmp_path, monkeypatch):
     wait_until(lambda: len(brain.inputs) >= 2 and "ok" in [c["text"] for c in chat_lines(tmp_path)])
     stop_join(bot, t)
     assert brain.inputs[0].operator_new == ["hi"] and brain.inputs[1].operator_new == ["hi"]
-    assert "look_failed" in kinds(tmp_path)
+    assert "turn_failed" in kinds(tmp_path)
     assert [c["text"] for c in chat_lines(tmp_path)].count("hi") == 1
 
 
@@ -688,14 +698,14 @@ def test_chat_loads_last_50_lines_and_skips_bad_ones(tmp_path):
 
 
 class AlwaysFailBrain(ChatBrain):
-    def look(self, inp, escalate):
+    def take_turn(self, inp, escalate):
         self.inputs.append(inp)
         return SlowDecision("", [], [], [], ["planner call failed: boom"], "m", 0.0, None, None)
 
 
 def test_undelivered_say_survives_restart_then_is_history(tmp_path):
     bot1 = Bot(FakeEmu(), ChatBrain(), None, tmp_path, realtime=False)
-    bot1.command("pause")  # no look may start before the message is recorded
+    bot1.command("pause")  # no turn may start before the message is recorded
     bot1.command("say", text="go to the gym")
     t1 = run_bg(bot1)
     wait_until(lambda: bot1.status()["operator_pending"] == 1)
@@ -728,9 +738,9 @@ class EscalationRecordingBrain(ChatBrain):
         super().__init__()
         self.escalated = []
 
-    def look(self, inp, escalate):
+    def take_turn(self, inp, escalate):
         self.escalated.append(escalate)
-        return super().look(inp, escalate)
+        return super().take_turn(inp, escalate)
 
 
 def test_operator_turn_uses_escalation_model_and_logs_why(tmp_path):
@@ -758,7 +768,7 @@ def test_latest_operator_message_is_passed_until_a_new_one_arrives(tmp_path):
     assert all(i.operator_latest in ("", "stay in the gym") for i in brain.inputs)
 
 
-def test_one_look_carries_at_most_five_operator_messages(tmp_path):
+def test_one_turn_carries_at_most_five_operator_messages(tmp_path):
     brain = ChatBrain()
     bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
     for i in range(7):
@@ -776,14 +786,14 @@ def test_pending_queue_is_capped_at_20_and_drops_the_oldest(tmp_path):
     for i in range(25):
         bot.command("say", text=f"m{i}")
     t = run_bg(bot)
-    wait_until(lambda: len(brain.inputs) >= 4, timeout=30)  # 20 kept, 5 per look
+    wait_until(lambda: len(brain.inputs) >= 4, timeout=30)  # 20 kept, 5 per turn
     stop_join(bot, t)
     carried = [x for i in brain.inputs for x in i.operator_new]
     assert carried == [f"m{i}" for i in range(5, 25)]
     assert [e["text"] for e in events(tmp_path) if e["kind"] == "operator_dropped"] == [f"m{i}" for i in range(5)]
 
 
-def test_message_moves_to_history_after_three_failed_looks(tmp_path, monkeypatch):
+def test_message_moves_to_history_after_three_failed_turns(tmp_path, monkeypatch):
     monkeypatch.setattr("pimlo.bot.BACKOFF_START_S", 0.0)  # retry at once
     brain = AlwaysFailBrain()
     bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
@@ -796,28 +806,28 @@ def test_message_moves_to_history_after_three_failed_looks(tmp_path, monkeypatch
     assert [e["text"] for e in events(tmp_path) if e["kind"] == "operator_undeliverable"] == ["poison"]
 
 
-def test_look_now_does_not_bypass_failure_backoff(tmp_path, monkeypatch):
+def test_turn_now_does_not_bypass_failure_backoff(tmp_path, monkeypatch):
     monkeypatch.setattr("pimlo.bot.BACKOFF_START_S", 60.0)
     brain = ChatBrain(fail_first=True)
     bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
     t = run_bg(bot)
-    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "look_failed" in kinds(tmp_path))
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn_failed" in kinds(tmp_path))
     bot.command("say", text="hi")
     wait_until(lambda: bot.status()["operator_pending"] == 1)
     stop_join(bot, t)
-    assert kinds(tmp_path).count("look_start") == 1  # the say did not start a look during the backoff
+    assert kinds(tmp_path).count("turn_start") == 1  # the say did not start a turn during the backoff
     assert len(brain.inputs) == 1
 
 
 def test_blank_reply_is_not_stored(tmp_path):
     class BlankReplyBrain(FakeBrain):
-        def look(self, inp, escalate):
+        def take_turn(self, inp, escalate):
             return SlowDecision("t", [], [], [], [], "m", 0.0, None, None, reply="   ")
 
     bot = Bot(FakeEmu(), BlankReplyBrain(), None, tmp_path, realtime=False)
     bot.command("say", text="hi")
     t = run_bg(bot)
-    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "look" in kinds(tmp_path))
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn" in kinds(tmp_path))
     stop_join(bot, t)
     assert [c["from"] for c in chat_lines(tmp_path)] == ["operator"]
     assert "reply" not in kinds(tmp_path)
@@ -847,10 +857,10 @@ def _add_lessons(bot, votes):
         e.votes = v
 
 
-def _start_one_look(bot):
+def _start_one_turn(bot):
     obs = SimpleNamespace(frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
-    bot._start_look(obs, time.monotonic())
-    bot._look.result(5)
+    bot._start_turn(obs, time.monotonic())
+    bot._turn_future.result(5)
 
 
 def test_stuck_escalation_halves_notebook_votes(tmp_path):
@@ -858,7 +868,7 @@ def test_stuck_escalation_halves_notebook_votes(tmp_path):
     _add_lessons(bot, [20, 3, 1, 7, 8, 9, 10, 11])
     bot.stuck.escalate = lambda: True
     bot._stuck_pending = True
-    _start_one_look(bot)
+    _start_one_turn(bot)
     assert [e.votes for e in sorted(bot.notebook.entries.values(), key=lambda e: e.created)] == \
         [10, 1, 1, 7, 8, 9, 10, 11]
 
@@ -868,7 +878,7 @@ def test_stuck_without_escalation_leaves_votes(tmp_path):
     _add_lessons(bot, [20, 3, 1, 7, 8, 9, 10, 11])
     bot.stuck.escalate = lambda: False
     bot._stuck_pending = True
-    _start_one_look(bot)
+    _start_one_turn(bot)
     assert [e.votes for e in sorted(bot.notebook.entries.values(), key=lambda e: e.created)] == \
         [20, 3, 1, 7, 8, 9, 10, 11]
 
@@ -877,7 +887,7 @@ def test_operator_escalation_does_not_halve_votes(tmp_path):
     bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
     _add_lessons(bot, [20, 3, 1, 7, 8, 9, 10, 11])
     bot._operator_pending.append(bot._record("operator", "go left"))
-    _start_one_look(bot)
+    _start_one_turn(bot)
     assert [e.votes for e in sorted(bot.notebook.entries.values(), key=lambda e: e.created)] == \
         [20, 3, 1, 7, 8, 9, 10, 11]
 
@@ -938,7 +948,7 @@ def test_progress_file_written_without_probe(tmp_path):
     t.join(5)
     doc = json.loads((tmp_path / "progress.json").read_text())  # final flush at exit
     assert doc["game_probe"] is False
-    assert doc["totals"]["looks"] >= 1
+    assert doc["totals"]["turns"] >= 1
     assert doc["totals"]["steps"] is None
 
 

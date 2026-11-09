@@ -11,7 +11,7 @@ from pimlo.config import Settings
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
 from pimlo.planner_client import PlanResult
 from pimlo.runtime import FPS
-from pimlo.slow_brain import MAX_READ_BYTES, SlowBrain, LookInput
+from pimlo.slow_brain import MAX_READ_BYTES, SlowBrain, TurnInput
 
 GAME_WORDS = ["pokemon", "pokémon", "pallet", "oak", "trainer", "battle", "level"]
 
@@ -97,19 +97,19 @@ class Recorder:
         return PlanResult({"thought": "x", "presses": []}, None, 1.5, 7, None, None)
 
 
-def _look_input():
+def _turn_input():
     obs = SimpleNamespace(frame=np.zeros((144, 160, 3), np.uint8), memory={})
-    return LookInput(obs=obs, previous_memory=None, recent_memory=[], notebook=Notebook(), actions=[],
+    return TurnInput(obs=obs, previous_memory=None, recent_memory=[], notebook=Notebook(), actions=[],
                      screen_changed=True, stuck=False, read_results="", feedback=[])
 
 
 def test_slow_brain_system_prompt(tmp_path):
     assert slow_brain.SYSTEM == player_brief(BUTTONS, FPS)
     rec = Recorder()
-    SlowBrain(rec, Settings(data_dir=tmp_path)).look(_look_input(), False)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_turn_input(), False)
     assert rec.systems == [slow_brain.SYSTEM]
     rec = Recorder()
-    SlowBrain(rec, Settings(data_dir=tmp_path), system="X").look(_look_input(), False)
+    SlowBrain(rec, Settings(data_dir=tmp_path), system="X").take_turn(_turn_input(), False)
     assert rec.systems == ["X"]
 
 

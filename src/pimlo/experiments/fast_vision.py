@@ -21,7 +21,7 @@ from pimlo.brief import fast_brief, fast_user, player_brief
 from pimlo.memory import REGIONS, snapshot_memory
 from pimlo.notebook import Notebook
 from pimlo.runtime import FPS
-from pimlo.slow_brain import LookInput, SlowBrain
+from pimlo.slow_brain import TurnInput, SlowBrain
 from pimlo.buttons import Press, apply_press
 from pimlo.config import load_settings
 from pimlo.experiments.screen_nav import BUTTONS, label, score
@@ -75,9 +75,9 @@ def run_trial(emu, client: PlannerClient | None, steps: int, scale: int, seed: i
               steer: int = 0, brain: SlowBrain | None = None) -> dict:
     """One press per decision (hold 16, wait 0). client=None is the seeded random baseline.
 
-    steer=K>0: every K decisions the slow brain looks; only its notebook ops are applied (its presses are discarded)."""
+    steer=K>0: every K decisions the slow brain takes a turn; only its notebook ops are applied (its presses are discarded)."""
     rng = random.Random(seed)
-    out = {"steps": [], "visited": [label(emu)], "first_map_change": None, "looks": []}
+    out = {"steps": [], "visited": [label(emu)], "first_map_change": None, "turns": []}
     history: list[tuple[str, bool | None]] = []
     nb, prev_mem, last_frame, feedback = Notebook(), None, None, []
     for i in range(steps):
@@ -85,12 +85,12 @@ def run_trial(emu, client: PlannerClient | None, steps: int, scale: int, seed: i
         t0 = time.monotonic()
         if steer and i % steer == 0:
             frame, mem = emu.frame(), snapshot_memory(emu.read_memory, REGIONS["GameBoy"])
-            inp = LookInput(SimpleNamespace(frame=frame, memory=mem), prev_mem, [], nb, [b for b, _ in history[-10:]],
+            inp = TurnInput(SimpleNamespace(frame=frame, memory=mem), prev_mem, [], nb, [b for b, _ in history[-10:]],
                             True if last_frame is None else changed(last_frame, frame), False, "", feedback)
-            d = brain.look(inp, escalate=False)
+            d = brain.take_turn(inp, escalate=False)
             feedback = d.problems + nb.apply(d.ops, time.time())
             prev_mem, last_frame = mem, frame
-            out["looks"].append({"latency_s": d.latency_s, "goal_set": any(o.get("op") == "goal" for o in d.ops)
+            out["turns"].append({"latency_s": d.latency_s, "goal_set": any(o.get("op") == "goal" for o in d.ops)
                                  and bool(nb.goal), "goal": nb.goal, "problems": d.problems})
         if client is None:
             button = rng.choice(BUTTONS[:6])
@@ -178,13 +178,13 @@ def main(argv: list[str] | None = None) -> None:
                     settle(emu, a.settle)
                     t = run_trial(emu, client, a.steps, a.scale, seed=n, steer=a.steer, brain=brain)
                     calls = [x["call_s"] for x in t["steps"] if "call_s" in x]
-                    looks = t["looks"]
+                    turns = t["turns"]
                     t["summary"] = score(t) | {
                         "buttons": _dist(t), "fast_p50": statistics.median(calls) if calls else None,
-                        "fast_errors": sum("error" in x for x in t["steps"]), "looks": len(looks),
-                        "look_p50": statistics.median(x["latency_s"] for x in looks) if looks else None,
-                        "goals_set": sum(x["goal_set"] for x in looks),
-                        "first_goals": [x["goal"] for x in looks[:5]]}
+                        "fast_errors": sum("error" in x for x in t["steps"]), "turns": len(turns),
+                        "turn_p50": statistics.median(x["latency_s"] for x in turns) if turns else None,
+                        "goals_set": sum(x["goal_set"] for x in turns),
+                        "first_goals": [x["goal"] for x in turns[:5]]}
                     tag = f"{a.model.replace('/', '_')}-k{a.steer}-t{n}"
                     (out_dir / f"fast_vision-e5-{tag}.json").write_text(json.dumps(t))
                     print(tag, t["summary"], flush=True)

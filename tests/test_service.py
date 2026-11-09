@@ -46,7 +46,7 @@ class FakeEmu:
 def _run(tmp_path, monkeypatch, argv):
     monkeypatch.setattr(service, "load_settings", lambda: Settings(data_dir=tmp_path))
     monkeypatch.setattr(botmod, "build_parts", lambda s, no_laya, integration_dir=None: (FakeEmu(), SlowBrain(None, s), None))
-    monkeypatch.setattr(SlowBrain, "look",
+    monkeypatch.setattr(SlowBrain, "take_turn",
                         lambda self, inp, esc: SlowDecision("t", [], [], [], [], "m", 0.0, None, None))
     out = {}
 
@@ -176,7 +176,7 @@ def _runs_env(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "_games", lambda s: list_games(s.rom_path.parent, [root]))
     monkeypatch.setattr(service, "load_settings", lambda: Settings(data_dir=tmp_path, game="Foo-GameBoy", rom_path=tmp_path / "roms" / "a.gb"))
     monkeypatch.setattr(botmod, "build_parts", lambda s, no_laya, integration_dir=None: (FakeEmu(), SlowBrain(None, s), None))
-    monkeypatch.setattr(SlowBrain, "look",
+    monkeypatch.setattr(SlowBrain, "take_turn",
                         lambda self, inp, esc: SlowDecision("t", [], [], [], [], "m", 0.0, None, None))
 
 

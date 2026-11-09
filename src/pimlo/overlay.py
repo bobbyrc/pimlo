@@ -14,6 +14,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from pimlo.progress import EV_TURN, EV_TURN_FAILED, EV_TURN_START, F_TURNS, event_kind, upgrade_progress
+
 W, H = 1920, 1080
 GAME_BOX = (32, 36, 1120, 1008)  # x, y, w, h: game scaled to the largest integer factor, centred
 BEZEL = (24, 28, 1159, 1051)     # inclusive box drawn around GAME_BOX
@@ -35,10 +37,7 @@ ON_TEAL, TEAL_KEY_LINE, BANNER_KICKER, MARK_INK = "#0b1f1d", "#3fa89a", "#1f4c47
 FAST_WINDOW_S, STUCK_WINDOW_S, RESET_S = 60, 600, 10
 REPLY_SHOW_S = 20  # how long pimlo's reply replaces its thought on stream
 STUCK_SHOW_S, CHAT_SHOW_S, MILESTONE_SHOW_S = 60, 90, 8
-PROGRESS_POLL_S, PROGRESS_STALE_S, PROGRESS_VERSION = 2.0, 30, 1  # progress.json: re-check, stale, format
-# Data names (a later rename stream switches these to turn_start / turn / turn_failed and progress v2 "turns").
-EV_LOOK_START, EV_LOOK, EV_LOOK_FAILED = "look_start", "look", "look_failed"
-PROGRESS_LOOKS = "looks"
+PROGRESS_POLL_S, PROGRESS_STALE_S = 2.0, 30  # progress.json: re-check, stale
 REVEAL_S, KEY_STEP_S, KEY_HOLD_S = 1.5, 0.25, 0.4                     # per-frame motion, see animate()
 SWEEP_PERIOD_S, BANNER_S, RUN_S, RUN_LEN = 1.6, 0.3, 1.2, 320
 RUN_COLOR = "#b4f0e8"
@@ -104,14 +103,14 @@ class ProgressView:
     as_of: float | None                        # `updated` when the file is stale, else None
     splits: list[tuple[str, float, float]]     # (label, reached.wall_s, reached.t), latest reached.t first
     display: list[tuple[str, str]]             # (label, value) from `display`, file order
-    looks: int
+    turns: int
     presses: int
 
 
 @dataclass
 class OverlayState:
     slow_model: str | None = None; goal: str | None = None; thought: str = ""
-    thinking_since: float | None = None   # t of the open look_start, None when idle
+    thinking_since: float | None = None   # t of the open turn_start, None when idle
     last_latency_s: float | None = None; prompt_tokens: int | None = None; tok_per_s: float | None = None
     escalated: bool = False
     fast_question: str | None = None; fast_probs: dict[str, float] = field(default_factory=dict)
@@ -126,14 +125,14 @@ class OverlayState:
     run_name: str | None = None                                    # from run.json; None when absent
     operator_msg: str | None = None                                # latest operator chat message
     pimlo_reply: str | None = None                                 # pimlo's reply, while it is recent
-    looks: int = 0                                                 # look events seen
-    expect: str = ""                                               # latest look's "expect"
-    buttons: list[str] = field(default_factory=list)               # latest look's "buttons"
-    notebook_ops: list[str] = field(default_factory=list)          # latest look's "notebook_ops" (str only)
-    problems: int = 0                                              # len(latest look's "problems")
-    look_t: float | None = None                                    # t of the latest look event
+    turns: int = 0                                                 # turn events seen
+    expect: str = ""                                               # latest turn's "expect"
+    buttons: list[str] = field(default_factory=list)               # latest turn's "buttons"
+    notebook_ops: list[str] = field(default_factory=list)          # latest turn's "notebook_ops" (str only)
+    problems: int = 0                                              # len(latest turn's "problems")
+    turn_t: float | None = None                                    # t of the latest turn event
     escalate_reason: str | None = None                             # "operator" | "stuck" while escalated
-    look_error: str | None = None                                  # latest look_failed error, until next look
+    turn_error: str | None = None                                  # latest turn_failed error, until next turn
     stuck_since: float | None = None                               # t of the latest stuck, while recent
     operator_t: float | None = None                                # t of the latest operator message
     chat_active: bool = False                                      # operator exchange should be on screen
@@ -173,7 +172,7 @@ def _progress_view(doc: dict, reached: list, now: float) -> ProgressView:
         splits=[(label, w, t) for _, label, w, t in sorted(reached, key=lambda r: -r[3])],
         display=[(str(d["label"])[:80], str(d["value"])[:200]) for d in display
                  if isinstance(d, dict) and "label" in d and "value" in d][:24],
-        looks=int(_bounded(totals.get(PROGRESS_LOOKS) or 0, 1e12)),
+        turns=int(_bounded(totals.get(F_TURNS) or 0, 1e12)),
         presses=int(_bounded(totals.get("presses") or 0, 1e12)),
     )
 
@@ -200,7 +199,7 @@ class EventFollower:
         self._lat: deque[float] = deque(maxlen=30)
         self._fast_t: deque[float] = deque()
         self._fast_total = 0
-        self._look_buttons = 0
+        self._turn_buttons = 0
         self._stuck_t: deque[float] = deque()
         self._actions: deque[str] = deque(maxlen=12)
         self._paused = False
@@ -219,10 +218,10 @@ class EventFollower:
         self._buttons: list[str] = []
         self._notebook_ops: list[str] = []
         self._problems = 0
-        self._look_t: float | None = None
-        self._looks = 0
+        self._turn_t: float | None = None
+        self._turns = 0
         self._esc_reason: str | None = None
-        self._look_error: str | None = None
+        self._turn_error: str | None = None
         self._last_stuck: float | None = None
         self._operator_t: float | None = None
         self._prog_checked: float | None = None
@@ -241,7 +240,7 @@ class EventFollower:
             self._fast_t.popleft()
         while self._stuck_t and self._stuck_t[0] < now - STUCK_WINDOW_S:
             self._stuck_t.popleft()
-        decisions = self._fast_total + self._look_buttons
+        decisions = self._fast_total + self._turn_buttons
         if self._paused:
             status = "paused"
         elif now < self._resetting_until:
@@ -279,14 +278,14 @@ class EventFollower:
             run_name=self._run_name,
             operator_msg=self._operator_msg,
             pimlo_reply=self._reply if self._reply and now - self._reply_t < REPLY_SHOW_S else None,
-            looks=self._looks,
+            turns=self._turns,
             expect=self._expect,
             buttons=list(self._buttons),
             notebook_ops=list(self._notebook_ops),
             problems=self._problems,
-            look_t=self._look_t,
+            turn_t=self._turn_t,
             escalate_reason=self._esc_reason if self._escalated else None,
-            look_error=self._look_error,
+            turn_error=self._turn_error,
             stuck_since=(self._last_stuck
                          if self._last_stuck is not None and now - self._last_stuck < STUCK_SHOW_S else None),
             operator_t=self._operator_t,
@@ -314,8 +313,8 @@ class EventFollower:
             return
         self._prog_mtime, self._prog_doc = mtime, None
         try:
-            doc = json.loads(path.read_text())
-            if not isinstance(doc, dict) or doc.get("version") != PROGRESS_VERSION:
+            doc = upgrade_progress(json.loads(path.read_text()))
+            if doc is None:
                 return
             reached = _reached(doc)
             _progress_view(doc, reached, now)  # raises on malformed fields: no progress data
@@ -362,22 +361,22 @@ class EventFollower:
 
     def _apply(self, ev: dict) -> None:
         try:
-            self._fold(ev.get("kind"), ev, float(ev.get("t")))
+            self._fold(event_kind(ev.get("kind")), ev, float(ev.get("t")))
         except (TypeError, ValueError, AttributeError, ArithmeticError):
             pass  # a malformed event is skipped, never fatal
 
     def _fold(self, kind: str, ev: dict, t: float) -> None:
         if kind == "start":
             self._start_t = t
-        elif kind == EV_LOOK_START:
+        elif kind == EV_TURN_START:
             self._thinking_since = t
             self._slow_model = _text(ev.get("model"), 200) or None
             self._escalated = bool(ev.get("escalated"))
             if not self._escalated:
                 self._esc_reason = None
-            elif self._esc_reason is None:  # the bot emits "escalate" before every escalated look
+            elif self._esc_reason is None:  # the bot emits "escalate" before every escalated turn
                 self._esc_reason = "stuck"
-        elif kind == EV_LOOK:
+        elif kind == EV_TURN:
             self._thinking_since = None
             self._thought = _text(ev.get("thought"))
             self._goal = _text(ev.get("goal")) or None
@@ -391,20 +390,20 @@ class EventFollower:
                 else None
             )
             buttons = _buttons(ev)
-            self._look_buttons += len(buttons)
+            self._turn_buttons += len(buttons)
             self._actions.extend(f"{b} (slow)" for b in buttons)
             self._expect = _text(ev.get("expect"))
             self._buttons = buttons
             self._notebook_ops = [_text(s, 500) for s in _items(ev.get("notebook_ops")) if isinstance(s, str)][:20]
             self._problems = len(_items(ev.get("problems")))
-            self._look_t = t
-            self._looks += 1
-            self._look_error = None
+            self._turn_t = t
+            self._turns += 1
+            self._turn_error = None
         elif kind == "escalate":
             self._esc_reason = "operator" if ev.get("reason") == "operator" else "stuck"
-        elif kind == EV_LOOK_FAILED:
+        elif kind == EV_TURN_FAILED:
             self._thinking_since = None
-            self._look_error = _text(ev.get("error")) or "turn failed"
+            self._turn_error = _text(ev.get("error")) or "turn failed"
         elif kind == "fast":
             self._fast_total += 1
             self._fast_t.append(t)
@@ -660,7 +659,7 @@ def _status(s: OverlayState) -> tuple[str, str, str, str]:
         return ("Paused", AMBER, AMBER_BG, AMBER_LINE)
     if s.status == "resetting":
         return ("Resetting", AMBER, AMBER_BG, AMBER_LINE)
-    if s.look_error:
+    if s.turn_error:
         return ("Turn failed", RED, RED_BG, RED_LINE)
     if s.stuck_since is not None:
         return ("Stuck", AMBER, AMBER_BG, AMBER_LINE)
@@ -734,12 +733,12 @@ def _thought(img, y: int, s: OverlayState, now: float, layer: Layer, dim: bool) 
         if lines[-1].endswith("”"):
             end = CX0 + d.textlength(lines[-1], font=f_body) - d.textlength("”", font=f_body)
             d.text((end, y + 14 + (len(lines) - 1) * 38), "”", font=f_body, fill=TEAL, anchor="la")
-    if not dim and s.look_t is not None and 0 <= now - s.look_t < 3:
+    if not dim and s.turn_t is not None and 0 <= now - s.turn_t < 3:
         for i, line in enumerate(lines):
             ly = y + 14 + i * 38
             layer.reveal_lines.append((CX0, ly, CX0 + math.ceil(d.textlength(line, font=f_body)) + 2, ly + 38))
         layer.reveal_bg = _rgb(SURFACE)
-        layer.reveal_t0 = s.look_t
+        layer.reveal_t0 = s.turn_t
     y += 14 + len(lines) * 38
     if s.buttons and y + 56 <= MIND_Y1:
         y = _pressed(img, y, s, now, layer)
@@ -777,8 +776,8 @@ def _pressed(img, y: int, s: OverlayState, now: float, layer: Layer) -> int:
         layer.keys.append((x, y, x + w, y + 40))
         layer.keys_lit.append(_lit_key(b, w))
         x += w
-    if layer.keys and s.look_t is not None and 0 <= now - s.look_t < 5:
-        layer.keys_t0 = s.look_t
+    if layer.keys and s.turn_t is not None and 0 <= now - s.turn_t < 5:
+        layer.keys_t0 = s.turn_t
     return y + 40
 
 
@@ -887,8 +886,8 @@ def _draw_mind(img, s: OverlayState, now: float, layer: Layer) -> None:
         d.text((VAL_X, y + 2), _fit(d, model, f_mono, 512), font=f_mono, fill=TEXT2, anchor="la")
         y += 32
     # body
-    if s.look_error:
-        y = _notice(img, y, RED, RED_BG, RED_LINE, "x", "Turn failed", s.look_error)
+    if s.turn_error:
+        y = _notice(img, y, RED, RED_BG, RED_LINE, "x", "Turn failed", s.turn_error)
         _previous(img, y, s, now, layer)
     elif s.chat_active:
         _chat(img, y, s, now, layer)
@@ -969,12 +968,12 @@ def _draw_progress(img, s: OverlayState, now: float) -> None:
                        fill=TEAL if fresh else TEXT2, anchor="lm")
         else:
             d.text((CX0, y0 + 76), "No milestones yet", font=font("regular", 24), fill=MUTED, anchor="lm")
-        items = p.display + [("Turns", f"{p.looks:,}"), ("Presses", f"{p.presses:,}")]
+        items = p.display + [("Turns", f"{p.turns:,}"), ("Presses", f"{p.presses:,}")]
         y_items = y0 + 148
     else:
         d.text((CX0, y0 + 76), "No progress data for this run yet.", font=font("regular", 24), fill=MUTED,
                anchor="lm")
-        items = [("Turns", f"{s.looks:,}"), ("Presses", f"{s.decisions:,}")]
+        items = [("Turns", f"{s.turns:,}"), ("Presses", f"{s.decisions:,}")]
         if s.run_name:
             items.append(("Run", s.run_name))
         y_items = y0 + 108
@@ -1006,8 +1005,8 @@ def render_layer(state: OverlayState, now: float) -> Layer:
     return layer
 
 
-def render_panels(state: OverlayState, now: float, look_png: bytes | None = None) -> np.ndarray:
-    return render_layer(state, now).img  # look_png is ignored: the thumbnail is gone
+def render_panels(state: OverlayState, now: float, turn_png: bytes | None = None) -> np.ndarray:
+    return render_layer(state, now).img  # turn_png is ignored: the thumbnail is gone
 
 
 def compose(panels: np.ndarray, frame: np.ndarray | None) -> np.ndarray:

@@ -20,7 +20,7 @@ def test_press_defaults_hold_and_wait():
 
 
 def test_add_vote_delete():
-    n = Notebook(); n.apply([{"op": "add", "kind": "belief", "text": "byte 0xC000 moves with RIGHT", "evidence": "look 3"}], 1.0)
+    n = Notebook(); n.apply([{"op": "add", "kind": "belief", "text": "byte 0xC000 moves with RIGHT", "evidence": "turn 3"}], 1.0)
     (bid,) = n.entries; assert n.entries[bid].votes == 2
     n.apply([{"op": "vote", "id": bid, "delta": -1}, {"op": "vote", "id": bid, "delta": -1}], 2.0)
     assert bid not in n.entries
@@ -210,9 +210,9 @@ def test_edit_replaces_text_keeps_votes_and_confirms():
     n = Notebook()
     _lessons(n, "wall blocks the way north")
     n.apply([{"op": "vote", "id": "l1", "delta": 1}], 2.0)
-    assert n.apply([{"op": "edit", "id": "l1", "text": "wall blocks north", "evidence": "look 9"}], 5.0) == []
+    assert n.apply([{"op": "edit", "id": "l1", "text": "wall blocks north", "evidence": "turn 9"}], 5.0) == []
     e = n.entries["l1"]
-    assert (e.text, e.evidence, e.votes, e.confirmed) == ("wall blocks north", "look 9", 3, 5.0)
+    assert (e.text, e.evidence, e.votes, e.confirmed) == ("wall blocks north", "turn 9", 3, 5.0)
 
 
 def test_edit_missing_id_lists_current_ids_and_changes_nothing():
@@ -228,11 +228,11 @@ def test_merge_sums_votes_keeps_first_id_and_deletes_the_rest():
     n = Notebook()
     _lessons(n, "wall blocks the way north", "rapid button presses fix menus", "menu text needs confirm")
     n.apply([{"op": "vote", "id": "l2", "delta": 1}], 2.0)
-    errs = n.apply([{"op": "merge", "ids": ["l2", "l1", "l3"], "text": "menus and walls", "evidence": "looks"}], 3.0)
+    errs = n.apply([{"op": "merge", "ids": ["l2", "l1", "l3"], "text": "menus and walls", "evidence": "turns"}], 3.0)
     assert errs == []
     assert list(n.entries) == ["l2"]
     e = n.entries["l2"]
-    assert (e.text, e.evidence, e.votes, e.confirmed) == ("menus and walls", "looks", 7, 3.0)
+    assert (e.text, e.evidence, e.votes, e.confirmed) == ("menus and walls", "turns", 7, 3.0)
 
 
 def test_merge_caps_summed_votes_at_20():

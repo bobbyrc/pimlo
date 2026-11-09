@@ -146,7 +146,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;heigh
 .send:disabled{opacity:.4;cursor:not-allowed}
 .send svg{width:16px;height:16px}
 
-/* ---------- latest look ---------- */
+/* ---------- latest turn ---------- */
 .thought{font-size:15.5px;line-height:1.5;color:var(--text);margin:0 0 var(--s4);text-wrap:pretty}
 .kv{display:grid;grid-template-columns:88px minmax(0,1fr);gap:10px 14px;font-size:13.5px;margin:0}
 .kv dt{color:var(--muted)} .kv dd{margin:0;color:var(--text-2);min-width:0;overflow-wrap:anywhere}
@@ -206,7 +206,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;heigh
 .ev .tm{font-family:var(--mono);font-size:12px;color:var(--muted)}
 .ev .k{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere}
 .ev .sum{min-width:0;overflow-wrap:anywhere}
-.k.look{color:var(--text-2)} .k.fail{color:var(--red)} .k.op{color:var(--violet)} .k.reply{color:var(--teal)} .k.stuck{color:var(--amber)} .k.life{color:var(--green)}
+.k.turn{color:var(--text-2)} .k.fail{color:var(--red)} .k.op{color:var(--violet)} .k.reply{color:var(--teal)} .k.stuck{color:var(--amber)} .k.life{color:var(--green)}
 
 /* runs */
 .table-wrap{overflow-x:auto}
@@ -349,7 +349,7 @@ details.blk pre{margin:0;padding:0 12px 12px;font:12px/1.55 var(--mono);color:va
   .goal{flex-direction:column;gap:8px}
   .feedbar .hint-desk{display:none}
   #feed .card-h .meta{display:none}
-  #look .card-h .spacer{display:none}
+  #turn .card-h .spacer{display:none}
   .card-b,.chat .msgs{padding-left:var(--s3);padding-right:var(--s3)}
   .composer{padding:10px var(--s3) var(--s3)}
   .chat{height:520px}

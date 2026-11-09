@@ -2,6 +2,8 @@ import io
 import itertools
 import json
 import os
+import shutil
+from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -32,16 +34,16 @@ def test_follower_computes_every_field(tmp_path):
     _ev(
         ev,
         {"t": 1000.0, "kind": "start", "resumed": False, "fast": True},
-        {"t": 1010.0, "kind": "look_start", "model": "big-1", "escalated": True},
-        {"t": 1015.0, "kind": "look", "thought": "go left", "presses": 2, "ops": 1,
+        {"t": 1010.0, "kind": "turn_start", "model": "big-1", "escalated": True},
+        {"t": 1015.0, "kind": "turn", "thought": "go left", "presses": 2, "ops": 1,
          "buttons": ["A", "B+UP"], "model": "big-1", "latency_s": 4.0, "prompt_tokens": 900,
          "completion_tokens": 200, "problems": [], "escalated": True, "goal": "reach the door"},
-        {"t": 1016.0, "kind": "look_start", "model": "big-1", "escalated": False},
+        {"t": 1016.0, "kind": "turn_start", "model": "big-1", "escalated": False},
         {"t": 1017.0, "kind": "fast", "buttons": ["UP"], "probs": {"UP": 0.8, "DOWN": 0.2}, "latency_ms": 12.0},
         {"t": 1018.0, "kind": "fast", "buttons": ["A", "B"], "probs": {"UP": 0.1}, "latency_ms": 20.0},
         {"t": 1019.0, "kind": "stuck"},
         {"t": 1020.0, "kind": "command", "name": "reset", "args": {}},
-        {"t": 1025.0, "kind": "look_failed", "error": "boom", "retry_in_s": 5},
+        {"t": 1025.0, "kind": "turn_failed", "error": "boom", "retry_in_s": 5},
     )
     _notebook(
         tmp_path,
@@ -59,7 +61,7 @@ def test_follower_computes_every_field(tmp_path):
     assert s.escalated is False
     assert s.goal == "reach the door"
     assert s.thought == "go left"
-    assert s.thinking_since is None  # look_failed at 1025 closed the open look_start
+    assert s.thinking_since is None  # turn_failed at 1025 closed the open turn_start
     assert s.last_latency_s == 4.0 and s.prompt_tokens == 900
     assert s.tok_per_s == 50.0
     assert s.fast_question == "is it dark?"
@@ -70,7 +72,7 @@ def test_follower_computes_every_field(tmp_path):
     assert s.named == {"hp": 0xC0F3}
     assert s.lessons == ["lesson one", "lesson two"]
     assert s.uptime_s == 100.0
-    assert s.decisions == 4  # 2 look buttons + 2 fast events
+    assert s.decisions == 4  # 2 turn buttons + 2 fast events
     assert s.fast_share == 0.5
     assert s.notebook_entries == 3
     assert s.stuck_recent == 1
@@ -134,7 +136,7 @@ def test_shrink_reopens_from_start(tmp_path):
 
 
 def test_render_shape_and_empty_state_does_not_raise():
-    panels = render_panels(OverlayState(), now=0.0, look_png=None)
+    panels = render_panels(OverlayState(), now=0.0, turn_png=None)
     assert panels.shape == (H, W, 3) and panels.dtype == np.uint8
 
 
@@ -147,7 +149,7 @@ def test_render_full_state_with_thumbnail():
         lessons=["x" * 300] * 3, uptime_s=90061.0, decisions=5, fast_share=0.5,
         notebook_entries=3, stuck_recent=1, status="paused",
     )
-    panels = render_panels(s, now=30.0, look_png=_png(160, 144))
+    panels = render_panels(s, now=30.0, turn_png=_png(160, 144))
     assert panels.shape == (H, W, 3)
 
 
@@ -261,17 +263,17 @@ def test_wrap_caps_operator_line_at_two_lines_with_ellipsis():
 def test_operator_exchange_is_violet_in_mind():
     violet = np.array(_rgb(VIOLET), np.uint8)
     chat = render_panels(OverlayState(chat_active=True, operator_msg="please go up", operator_t=0.0),
-                         now=1.0, look_png=None)
+                         now=1.0, turn_png=None)
     assert np.any(np.all(chat[MIND_Y0:MIND_Y1, CX0:CX1] == violet, axis=-1))
-    plain = render_panels(OverlayState(), now=1.0, look_png=None)
+    plain = render_panels(OverlayState(), now=1.0, turn_png=None)
     assert not np.any(np.all(plain[MIND_Y0:MIND_Y1, CX0:CX1] == violet, axis=-1))
 
 
 def test_prompt_edit_events_are_ignored(tmp_path):
     normal = [
         {"t": 1000.0, "kind": "start", "resumed": False, "fast": True},
-        {"t": 1010.0, "kind": "look_start", "model": "big-1", "escalated": True},
-        {"t": 1015.0, "kind": "look", "thought": "go left", "presses": 2, "ops": 1,
+        {"t": 1010.0, "kind": "turn_start", "model": "big-1", "escalated": True},
+        {"t": 1015.0, "kind": "turn", "thought": "go left", "presses": 2, "ops": 1,
          "buttons": ["A", "B+UP"], "model": "big-1", "latency_s": 4.0, "prompt_tokens": 900,
          "completion_tokens": 200, "problems": [], "escalated": True, "goal": "reach the door"},
         {"t": 1019.0, "kind": "stuck"},
@@ -284,3 +286,62 @@ def test_prompt_edit_events_are_ignored(tmp_path):
     _ev(plain / "events.jsonl", *normal)
     _ev(with_edits / "events.jsonl", normal[0], normal[1], edits[0], normal[2], normal[3], edits[1])
     assert EventFollower(with_edits).poll(now=1100.0) == EventFollower(plain).poll(now=1100.0)
+
+
+MIXED = Path(__file__).parent / "data" / "events_mixed.jsonl"
+PROGRESS_V1 = Path(__file__).parent / "data" / "progress_v1_live.json"
+
+
+def test_follower_reads_mixed_old_and_new_kinds(tmp_path):
+    shutil.copy(MIXED, tmp_path / "events.jsonl")
+    s = EventFollower(tmp_path).poll(now=2010.0)
+    assert s.turns == 3
+    assert s.thought == "latest thought" and s.buttons == ["LEFT"]
+    assert s.turn_error is None and s.thinking_since is None
+    assert s.slow_model == "m-new" and s.last_latency_s == 3.0 and s.goal == "go left"
+
+
+def test_follower_old_kinds_only(tmp_path):
+    lines = MIXED.read_text().splitlines(keepends=True)[:7]
+    (tmp_path / "events.jsonl").write_text("".join(lines))
+    s = EventFollower(tmp_path).poll(now=1010.0)
+    assert s.turns == 1 and s.turn_error == "old failure" and s.thought == "old thought"
+
+
+def test_follower_old_then_new_appended(tmp_path):
+    lines = MIXED.read_text().splitlines(keepends=True)
+    ev = tmp_path / "events.jsonl"
+    ev.write_text("".join(lines[:7]))
+    f = EventFollower(tmp_path)
+    f.poll(now=1010.0)
+    _ev(ev, *[json.loads(line) for line in lines[7:]])
+    s = f.poll(now=2010.0)
+    assert s.turns == 3
+    assert s.thought == "latest thought" and s.buttons == ["LEFT"]
+    assert s.turn_error is None and s.thinking_since is None
+    assert s.slow_model == "m-new" and s.last_latency_s == 3.0 and s.goal == "go left"
+
+
+def test_progress_v1_doc_is_read(tmp_path):
+    shutil.copy(PROGRESS_V1, tmp_path / "progress.json")
+    old = json.loads(PROGRESS_V1.read_text())
+    p = EventFollower(tmp_path).poll(now=old["updated"]).progress
+    assert p.turns == old["totals"]["looks"] and p.presses == old["totals"]["presses"]
+    labels = [label for label, _wall, _t in p.splits]
+    assert "Chose a first Pokémon" in labels and "Fought the rival in Oak's lab" in labels
+
+
+def test_progress_v2_doc_is_read(tmp_path):
+    old = json.loads(PROGRESS_V1.read_text())
+    text = json.dumps(old).replace('"looks"', '"turns"').replace('"look_failures"', '"turn_failures"')
+    (tmp_path / "progress.json").write_text(json.dumps({**json.loads(text), "version": 2}))
+    p = EventFollower(tmp_path).poll(now=old["updated"]).progress
+    assert p.turns == old["totals"]["looks"] and p.presses == old["totals"]["presses"]
+    labels = [label for label, _wall, _t in p.splits]
+    assert "Chose a first Pokémon" in labels and "Fought the rival in Oak's lab" in labels
+
+
+def test_progress_unknown_version_ignored(tmp_path):
+    old = json.loads(PROGRESS_V1.read_text())
+    (tmp_path / "progress.json").write_text(json.dumps({**old, "version": 3}))
+    assert EventFollower(tmp_path).poll(now=old["updated"]).progress is None
