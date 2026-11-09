@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from pimlo.buttons import Press
-from pimlo.runtime import GameLoop
+from pimlo.runtime import GameLoop, GameLoopError
 
 
 class FakeEmu:
@@ -125,3 +125,71 @@ def test_real_emulator_runs_and_publishes_memory(emu):
     obs = g.latest()
     assert len(obs.memory) == 0x2000 + 0x7F
     assert obs.frame.ndim == 3
+
+
+def test_thread_death_surfaces_and_fails_pending_futures():
+    gate = threading.Event()
+
+    class Boom(FakeEmu):
+        def step(self, pressed=frozenset()):
+            gate.wait(2)
+            raise RuntimeError("boom")
+
+    g = GameLoop(Boom(), realtime=False)
+    g.start()
+    fut = g.request_snapshot()
+    gate.set()
+    with pytest.raises(RuntimeError, match="boom"):
+        fut.result(timeout=1)
+    t0 = time.monotonic()
+    with pytest.raises(GameLoopError):
+        g.latest()
+    assert time.monotonic() - t0 < 1
+    wait_until(lambda: not g.alive())
+
+
+def test_start_raises_when_first_frame_fails():
+    class Boom(FakeEmu):
+        def frame(self):
+            raise RuntimeError("no frame")
+
+    with pytest.raises(GameLoopError):
+        GameLoop(Boom(), realtime=False).start()
+
+
+def test_requests_after_stop_raise_and_racing_requests_resolve():
+    g = GameLoop(FakeEmu(), realtime=False)
+    g.start()
+    futs = []
+
+    def spam():
+        for _ in range(200):
+            try:
+                futs.append(g.request_snapshot())
+            except RuntimeError:
+                return
+
+    t = threading.Thread(target=spam)
+    t.start()
+    g.stop()
+    t.join()
+    for f in futs:
+        f.exception(timeout=1)  # resolved either way; a hang raises TimeoutError
+    with pytest.raises(RuntimeError, match="not running"):
+        g.request_snapshot()
+    with pytest.raises(RuntimeError, match="not running"):
+        g.request_restore(b"x")
+
+
+def test_observations_are_immutable_copies():
+    g = GameLoop(FakeEmu(), realtime=False)
+    g.start()
+    a = g.latest()
+    wait_until(lambda: g.latest().frame_no > a.frame_no)
+    b = g.latest()
+    g.stop()
+    with pytest.raises(ValueError):
+        b.frame[0, 0, 0] = 1
+    assert a.memory is not b.memory
+    with pytest.raises(TypeError):
+        b.memory[0xC000] = 1
