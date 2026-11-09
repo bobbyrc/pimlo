@@ -386,6 +386,23 @@ class Bot:
             self._event("handback", reason=out.handback)
 
 
+def build_parts(s, no_laya: bool, integration_dir: Path | None = None):
+    """Emulator, slow brain and (unless no_laya) fast loop; shared by bot.main and service.main."""
+    from pimlo.emulator import RetroEmulator
+    from pimlo.planner_client import PlannerClient
+    from pimlo.slow_brain import SlowBrain
+
+    integration = integration_dir or Path(__file__).parent / "games" / "pokemon_red" / "integration" / s.game
+    emu = RetroEmulator(s.game, integration, s.rom_path, s.data_dir / "work")
+    client = PlannerClient(s.planner_url, s.slow_model, s.bonsai_server_api_key, s.planner_timeout_s)
+    fast_loop = None
+    if not no_laya:
+        from pimlo.fast_loop import FastLoop
+        from pimlo.laya_client import Decider
+        fast_loop = FastLoop(Decider(s.laya_bundle))
+    return emu, SlowBrain(client, s), fast_loop
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="pimlo.bot")
     ap.add_argument("--minutes", type=float, default=None, help="game minutes to play (default: forever)")
@@ -396,20 +413,10 @@ def main(argv: list[str] | None = None) -> None:
     args = ap.parse_args(argv)
 
     from pimlo.config import load_settings
-    from pimlo.emulator import RetroEmulator
-    from pimlo.planner_client import PlannerClient
-    from pimlo.slow_brain import SlowBrain
 
     s = load_settings()
-    integration = args.integration_dir or Path(__file__).parent / "games" / "pokemon_red" / "integration" / s.game
-    emu = RetroEmulator(s.game, integration, s.rom_path, s.data_dir / "work")
-    client = PlannerClient(s.planner_url, s.slow_model, s.bonsai_server_api_key, s.planner_timeout_s)
-    fast_loop = None
-    if not args.no_laya:
-        from pimlo.fast_loop import FastLoop
-        from pimlo.laya_client import Decider
-        fast_loop = FastLoop(Decider(s.laya_bundle))
-    bot = Bot(emu, SlowBrain(client, s), fast_loop, args.run_dir or s.data_dir / "run", realtime=not args.fast)
+    emu, brain, fast_loop = build_parts(s, args.no_laya, args.integration_dir)
+    bot = Bot(emu, brain, fast_loop, args.run_dir or s.data_dir / "run", realtime=not args.fast)
     signal.signal(signal.SIGTERM, signal.default_int_handler)  # like Ctrl-C: run's finally cleans up
     try:
         bot.run(args.minutes * 60 if args.minutes else None)
