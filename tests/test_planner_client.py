@@ -217,6 +217,24 @@ def test_malformed_status_line_raises(fake_server):
         PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
 
 
+def test_reasoning_off_uses_none_and_instruct_sampling(fake_server):
+    c = PlannerClient(fake_server.url, "m", None, 5)
+    c.complete_json("s", "u", None, {})
+    body = fake_server.last.json
+    assert body["reasoning_effort"] == "medium" and "presence_penalty" not in body
+    c.complete_json("s", "u", None, {}, reasoning="off")
+    body = fake_server.last.json
+    # LM Studio maps "none" to its model-level reasoning=off ("off" itself is HTTP 400).
+    assert body["reasoning_effort"] == "none"
+    assert (body["temperature"], body["top_p"], body["top_k"], body["min_p"]) == (0.7, 0.8, 20, 0.0)
+    assert body["presence_penalty"] == 1.5
+
+
+def test_reasoning_rejects_unknown_value(fake_server):
+    with pytest.raises(ValueError):
+        PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {}, reasoning="low")
+
+
 def test_dribbled_headers_respect_total_deadline(fake_server):
     # Status line, then one header byte every 0.1 s and no blank line: getresponse() keeps
     # reading, and no single read waits longer than timeout_s.
