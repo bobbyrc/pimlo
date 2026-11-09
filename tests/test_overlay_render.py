@@ -5,6 +5,7 @@ import time
 
 import numpy as np
 import pytest
+from PIL import Image, ImageDraw
 
 from pimlo import overlay as ov
 from pimlo.overlay import EventFollower, OverlayState, ProgressView
@@ -477,3 +478,149 @@ def test_animate_on_a_composed_frame_leaves_the_cached_layer_alone():
     ov.animate(out, layer, NOW)
     assert not np.array_equal(out, before)
     assert np.array_equal(layer.img, cached)
+
+
+# -- review fixes (Unit R): compose speed, long text, odd numbers --------------------------------
+
+LONG_N = 20_000  # the planned size; the red run used 3 000 to show the stall without a long wait
+
+
+def _time_mean(fn, calls):
+    t0 = time.perf_counter()
+    for _ in range(calls):
+        fn()
+    return (time.perf_counter() - t0) / calls
+
+
+@pytest.mark.parametrize("fh, fw, k", [(144, 160, 7), (224, 256, 4)])
+def test_compose_integer_scale_is_pixel_identical_to_repeat(fh, fw, k):
+    frame = np.random.default_rng(fh).integers(0, 256, (fh, fw, 3), dtype=np.uint8)
+    out = ov.compose(np.zeros((ov.H, ov.W, 3), np.uint8), frame)
+    ref = np.repeat(np.repeat(frame, k, axis=0), k, axis=1)
+    gh, gw = ref.shape[:2]
+    x, y, w, h = ov.GAME_BOX
+    ox, oy = x + (w - gw) // 2, y + (h - gh) // 2
+    assert np.array_equal(out[oy:oy + gh, ox:ox + gw], ref)
+
+
+def test_compose_160x144_is_fast():
+    panels = np.zeros((ov.H, ov.W, 3), np.uint8)
+    frame = np.random.default_rng(3).integers(0, 256, (144, 160, 3), dtype=np.uint8)
+    ov.compose(panels, frame)
+    best = min(_time_mean(lambda: ov.compose(panels, frame), 100) for _ in range(3))
+    assert best < 0.0025, f"compose took {best * 1000:.2f} ms per call"
+
+
+def _old_ellipsize(draw, text, font, width):
+    """The character-at-a-time loop _ellipsize used to be: the reference for the bisection."""
+    while text and draw.textlength(text + "…", font=font) > width:
+        text = text[:-1]
+    return text.rstrip() + "…"
+
+
+def test_ellipsize_bisection_matches_the_old_loop():
+    draw = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    fnt = ov.font("regular", 24)
+    rng = np.random.default_rng(7)
+    alphabet = "abcdefghijklmnopqrstuvwxyz  ABCDEFG.,0123456789éW"
+    for _ in range(200):
+        text = "".join(alphabet[i] for i in rng.integers(0, len(alphabet), int(rng.integers(0, 80))))
+        width = float(rng.uniform(0, 500))
+        assert ov._ellipsize(draw, text, fnt, width) == _old_ellipsize(draw, text, fnt, width), (text, width)
+
+
+def _unbroken(n):
+    return ("abcdefgh" * (n // 8 + 1))[:n]
+
+
+def test_unbroken_long_text_does_not_stall_poll_or_render(tmp_path):
+    tok, model = _unbroken(LONG_N), "m" * 5000
+    _ev(tmp_path / "events.jsonl",
+        {"t": 10.0, "kind": "look_start", "model": model, "escalated": False},
+        {"t": 11.0, "kind": "look", "thought": tok, "goal": tok, "expect": tok, "buttons": [tok],
+         "notebook_ops": [tok, tok]},
+        {"t": 12.0, "kind": "operator", "text": tok},
+        {"t": 13.0, "kind": "reply", "text": tok},
+        {"t": 14.0, "kind": "look_failed", "error": tok})
+    ov.render_layer(OverlayState(), 15.0)  # warm-up
+    t0 = time.perf_counter()
+    s = EventFollower(tmp_path).poll(now=15.0)
+    ov.render_layer(s, 15.0)
+    assert time.perf_counter() - t0 < 0.5
+    assert len(s.thought) == ov.TEXT_CAP and len(s.goal) == ov.TEXT_CAP and len(s.expect) == ov.TEXT_CAP
+    assert s.look_error and s.chat_reply and s.operator_msg
+    assert len(s.slow_model) == 200
+
+
+def test_notebook_text_is_capped(tmp_path):
+    tok = _unbroken(LONG_N)
+    (tmp_path / "notebook.json").write_text(json.dumps(
+        {"goal": tok, "fast": {"question": tok}, "entries": [{"kind": "lesson", "text": tok}]}))
+    s = EventFollower(tmp_path).poll(now=1.0)
+    assert len(s.goal) == ov.TEXT_CAP and len(s.fast_question) == ov.TEXT_CAP
+    assert len(s.lessons[0]) == ov.TEXT_CAP
+
+
+def test_look_lists_are_capped_and_typed(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 1.0, "kind": "look", "buttons": ["B" * 100] * 40,
+                                    "notebook_ops": ["n" * 1000] * 30})
+    s = EventFollower(tmp_path).poll(now=2.0)
+    assert len(s.buttons) == 30 and all(len(b) == 40 for b in s.buttons)
+    assert len(s.notebook_ops) == 20 and all(len(o) == 500 for o in s.notebook_ops)
+
+
+def test_wrong_types_never_raise(tmp_path):
+    _ev(tmp_path / "events.jsonl",
+        {"t": 1.0, "kind": "look_start", "model": 11, "escalated": False},
+        {"t": 2.0, "kind": "look", "thought": "x", "goal": 5, "expect": 7, "latency_s": "x",
+         "prompt_tokens": "y", "completion_tokens": 3, "buttons": [1, 2], "notebook_ops": ["a", 3],
+         "problems": 4},
+        {"t": 3.0, "kind": "operator", "text": 9},
+        {"t": 4.0, "kind": "reply", "text": 10},
+        {"t": 5.0, "kind": "fast", "probs": 3, "latency_ms": "z", "buttons": ["UP"]})
+    s = EventFollower(tmp_path).poll(now=6.0)
+    ov.render_layer(s, 6.0)
+    assert s.slow_model == "11" and s.goal == "5" and s.expect == "7"
+    assert s.last_latency_s is None and s.prompt_tokens is None and s.tok_per_s is None
+    assert s.buttons == ["1", "2"] and s.notebook_ops == ["a"]  # non-string notebook ops are dropped
+    assert s.operator_msg == "9" and s.chat_reply == "10"
+    assert s.fast_probs == {} and s.fast_latency_ms == []
+
+
+@pytest.mark.parametrize("doc", [
+    _doc(wall_s=float("inf")),
+    _doc(looks=float("nan")),
+    _doc(presses=1e20),
+    _doc(updated=-1e20),
+    _doc(updated=1e20),
+    _doc(milestones=[_ms("m1", "Odd", t=1100.0, wall_s=float("inf"))]),
+    _doc(milestones=[_ms("m1", "Odd", t=float("nan"), wall_s=1.0)]),
+], ids=["wall-inf", "looks-nan", "presses-huge", "updated-neg", "updated-huge", "reached-wall-inf",
+        "reached-t-nan"])
+def test_odd_progress_numbers_mean_no_progress(tmp_path, doc):
+    _progress(tmp_path, doc)
+    s = EventFollower(tmp_path).poll(now=1010.0)
+    assert s.progress is None
+    ov.render_layer(s, 1010.0)
+
+
+def test_progress_display_is_capped_and_huge_label_renders_fast(tmp_path):
+    display = [{"key": "k", "label": "L" * 100_000, "value": "v" * 100_000}]
+    display += [{"key": str(i), "label": f"Label {i}", "value": "x"} for i in range(40)]
+    _progress(tmp_path, _doc(display=display))
+    ov.render_layer(OverlayState(), 1010.0)  # warm-up
+    t0 = time.perf_counter()
+    s = EventFollower(tmp_path).poll(now=1010.0)
+    ov.render_layer(s, 1010.0)
+    assert time.perf_counter() - t0 < 0.3
+    assert len(s.progress.display) == 24
+    assert all(len(lab) <= 80 and len(val) <= 200 for lab, val in s.progress.display)
+
+
+def test_long_progress_label_never_draws_past_the_panel():
+    s = OverlayState(progress=ProgressView(clock_s=10, as_of=None, splits=[],
+                                           display=[("L" * 80, "v" * 300), ("Badges", "0/8")],
+                                           looks=1, presses=2))
+    img = ov.render_layer(s, now=100.0).img
+    # stops at 1039: rows 1040..1050 hold the panel's rounded bottom corner, which is BG
+    assert (img[ov.PROG_Y0:1039, 1866:1891] == np.array(ov._rgb(ov.SURFACE), np.uint8)).all()

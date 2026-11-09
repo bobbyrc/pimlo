@@ -1,4 +1,4 @@
-"""Cockpit overlay: the bot's event log and notebook drawn as panels around the game picture.
+"""Stream overlay: the game picture, pimlo's latest turn and its progress, drawn for viewers.
 
 Knows nothing about any game: every value shown is something the bot itself knows or does.
 """
@@ -32,7 +32,6 @@ TEAL, TEAL_BG, TEAL_LINE = "#5fd4c4", "#15272a", "#2b5a57"
 AMBER, AMBER_BG, AMBER_LINE = "#f5b84a", "#2a2318", "#6a5128"
 RED, RED_BG, RED_LINE = "#f87171", "#2b1a1e", "#6b3238"
 ON_TEAL, TEAL_KEY_LINE, BANNER_KICKER, MARK_INK = "#0b1f1d", "#3fa89a", "#1f4c47", "#14102a"
-FAST = TEAL  # kept only because tests/test_overlay.py imports it
 FAST_WINDOW_S, STUCK_WINDOW_S, RESET_S = 60, 600, 10
 REPLY_SHOW_S = 20  # how long pimlo's reply replaces its thought on stream
 STUCK_SHOW_S, CHAT_SHOW_S, MILESTONE_SHOW_S = 60, 90, 8
@@ -45,8 +44,42 @@ SWEEP_PERIOD_S, BANNER_S, RUN_S, RUN_LEN = 1.6, 0.3, 1.2, 320
 RUN_COLOR = "#b4f0e8"
 
 
+TEXT_CAP = 2000  # longest text kept from an event: longer ones only cost time, nothing shows them
+
+
 def _rgb(hex_: str) -> tuple[int, int, int]:
     return tuple(int(hex_[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def _text(x, cap: int = TEXT_CAP) -> str:
+    return "" if x is None else (x if isinstance(x, str) else str(x))[:cap]
+
+
+def _num(x) -> float | None:
+    """x as a finite float, or None for anything else (bools, strings, NaN, huge ints)."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return None
+    try:
+        v = float(x)
+    except OverflowError:
+        return None
+    return v if math.isfinite(v) else None
+
+
+def _bounded(x, hi: float) -> float:
+    """x as a float in [0, hi); raises ValueError for NaN, infinity, negatives and anything too big."""
+    v = float(x)
+    if not 0 <= v < hi:
+        raise ValueError(f"{x!r} is not in [0, {hi:g})")
+    return v
+
+
+def _items(x) -> list:
+    return x if isinstance(x, list) else []
+
+
+def _buttons(ev: dict) -> list[str]:
+    return [_text(b, 40) for b in _items(ev.get("buttons"))[:30]]
 
 
 FONT_DIR = Path(__file__).with_name("fonts")
@@ -117,15 +150,18 @@ def _reached(doc: dict) -> list[tuple[str, str, float, float]]:
     for m in milestones if isinstance(milestones, list) else []:
         if isinstance(m, dict) and isinstance(m.get("reached"), dict):
             r = m["reached"]
-            out.append((str(m.get("id")), str(m.get("label") or m.get("id")),
-                        float(r["wall_s"]), float(r["t"])))
+            t = float(r["t"])
+            if not math.isfinite(t):
+                raise ValueError("milestone time is not finite")
+            out.append((str(m.get("id")), str(m.get("label") or m.get("id"))[:200],
+                        _bounded(r["wall_s"], 1e9), t))
     return out
 
 
 def _progress_view(doc: dict, reached: list, now: float) -> ProgressView:
     """Build the view from a checked doc. Raises on malformed fields."""
     totals = doc["totals"]
-    updated, wall = float(doc["updated"]), float(totals["wall_s"])
+    updated, wall = _bounded(doc["updated"], 1e11), _bounded(totals["wall_s"], 1e9)
     age = now - updated
     if age <= PROGRESS_STALE_S:
         clock_s, as_of = int(wall + max(0.0, age)), None
@@ -135,9 +171,10 @@ def _progress_view(doc: dict, reached: list, now: float) -> ProgressView:
     return ProgressView(
         clock_s=clock_s, as_of=as_of,
         splits=[(label, w, t) for _, label, w, t in sorted(reached, key=lambda r: -r[3])],
-        display=[(str(d["label"]), str(d["value"])) for d in display
-                 if isinstance(d, dict) and "label" in d and "value" in d],
-        looks=int(totals.get(PROGRESS_LOOKS) or 0), presses=int(totals.get("presses") or 0),
+        display=[(str(d["label"])[:80], str(d["value"])[:200]) for d in display
+                 if isinstance(d, dict) and "label" in d and "value" in d][:24],
+        looks=int(_bounded(totals.get(PROGRESS_LOOKS) or 0, 1e12)),
+        presses=int(_bounded(totals.get("presses") or 0, 1e12)),
     )
 
 
@@ -282,7 +319,7 @@ class EventFollower:
                 return
             reached = _reached(doc)
             _progress_view(doc, reached, now)  # raises on malformed fields: no progress data
-        except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        except (OSError, ValueError, TypeError, AttributeError, KeyError, ArithmeticError):
             return
         self._prog_doc, self._prog_reached = doc, reached
         self._note_milestones(reached, now)
@@ -326,7 +363,7 @@ class EventFollower:
     def _apply(self, ev: dict) -> None:
         try:
             self._fold(ev.get("kind"), ev, float(ev.get("t")))
-        except (TypeError, ValueError, AttributeError):
+        except (TypeError, ValueError, AttributeError, ArithmeticError):
             pass  # a malformed event is skipped, never fatal
 
     def _fold(self, kind: str, ev: dict, t: float) -> None:
@@ -334,7 +371,7 @@ class EventFollower:
             self._start_t = t
         elif kind == EV_LOOK_START:
             self._thinking_since = t
-            self._slow_model = ev.get("model")
+            self._slow_model = _text(ev.get("model"), 200) or None
             self._escalated = bool(ev.get("escalated"))
             if not self._escalated:
                 self._esc_reason = None
@@ -342,23 +379,24 @@ class EventFollower:
                 self._esc_reason = "stuck"
         elif kind == EV_LOOK:
             self._thinking_since = None
-            self._thought = ev.get("thought") or ""
-            self._goal = ev.get("goal") or None
-            self._latency_s = ev.get("latency_s")
-            self._prompt_tokens = ev.get("prompt_tokens")
-            completion = ev.get("completion_tokens")
+            self._thought = _text(ev.get("thought"))
+            self._goal = _text(ev.get("goal")) or None
+            self._latency_s = _num(ev.get("latency_s"))
+            self._prompt_tokens = _num(ev.get("prompt_tokens"))
+            completion = _num(ev.get("completion_tokens"))
+            lat = self._latency_s
             self._tok_per_s = (
-                completion / self._latency_s
-                if completion is not None and self._latency_s
+                completion / lat
+                if completion is not None and lat is not None and lat > 0
                 else None
             )
-            buttons = ev.get("buttons") or []
+            buttons = _buttons(ev)
             self._look_buttons += len(buttons)
             self._actions.extend(f"{b} (slow)" for b in buttons)
-            self._expect = ev.get("expect") or ""
-            self._buttons = [str(b) for b in buttons]
-            self._notebook_ops = [s for s in ev.get("notebook_ops") or [] if isinstance(s, str)]
-            self._problems = len(ev.get("problems") or [])
+            self._expect = _text(ev.get("expect"))
+            self._buttons = buttons
+            self._notebook_ops = [_text(s, 500) for s in _items(ev.get("notebook_ops")) if isinstance(s, str)][:20]
+            self._problems = len(_items(ev.get("problems")))
             self._look_t = t
             self._looks += 1
             self._look_error = None
@@ -366,19 +404,21 @@ class EventFollower:
             self._esc_reason = "operator" if ev.get("reason") == "operator" else "stuck"
         elif kind == EV_LOOK_FAILED:
             self._thinking_since = None
-            self._look_error = str(ev.get("error") or "turn failed")
+            self._look_error = _text(ev.get("error")) or "turn failed"
         elif kind == "fast":
             self._fast_total += 1
             self._fast_t.append(t)
-            self._probs = ev.get("probs") or {}
-            if ev.get("latency_ms") is not None:
-                self._lat.append(float(ev["latency_ms"]))
-            self._actions.append(f"{'+'.join(ev.get('buttons') or [])} (fast)")
+            probs = ev.get("probs")
+            self._probs = probs if isinstance(probs, dict) else {}
+            lat = _num(ev.get("latency_ms"))
+            if lat is not None:
+                self._lat.append(lat)
+            self._actions.append(f"{'+'.join(_buttons(ev))} (fast)")
         elif kind == "operator":
-            self._operator_msg = ev.get("text") or None
+            self._operator_msg = _text(ev.get("text")) or None
             self._operator_t = t
         elif kind == "reply":
-            self._reply, self._reply_t = ev.get("text") or None, t
+            self._reply, self._reply_t = _text(ev.get("text")) or None, t
         elif kind == "stuck":
             self._stuck_t.append(t)
             self._last_stuck = t
@@ -390,8 +430,8 @@ class EventFollower:
             name, args = ev.get("name"), ev.get("args") or {}
             if name == "reset":
                 self._resetting_until = t + RESET_S
-            elif name == "set_models":
-                self._slow_model = args.get("slow", self._slow_model)
+            elif name == "set_models" and "slow" in args:
+                self._slow_model = _text(args["slow"], 200) or None
 
     def _reload_notebook(self) -> None:
         path = self.run_dir / "notebook.json"
@@ -402,9 +442,9 @@ class EventFollower:
             d = json.loads(path.read_text())
             fast = d.get("fast") or {}
             entries = d.get("entries") or []
-            lessons = [e["text"] for e in entries if e.get("kind") == "lesson"][-3:]
-            goal, named = d.get("goal") or None, d.get("named") or {}
-            question = fast.get("question")
+            lessons = [_text(e["text"]) for e in entries if e.get("kind") == "lesson"][-3:]
+            goal, named = _text(d.get("goal")) or None, d.get("named") or {}
+            question = _text(fast.get("question")) or None
         except (OSError, ValueError, AttributeError, KeyError, TypeError):
             return  # missing or unreadable: keep the last good copy
         self._nb_mtime = mtime
@@ -432,9 +472,16 @@ class EventFollower:
 # -- drawing helpers ---------------------------------------------------------------------------
 
 def _ellipsize(draw, text: str, font, width: int) -> str:
-    while text and draw.textlength(text + "…", font=font) > width:
-        text = text[:-1]
-    return text.rstrip() + "…"
+    """The longest prefix of text that fits with an ellipsis, found by bisection (same answer as trimming)."""
+    text = text[:max(0, int(width))]  # each glyph is at least 1 px wide, so a longer prefix cannot fit
+    lo, hi = 0, len(text) + 1  # text[:lo] fits (or is empty); text[:hi] does not
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if draw.textlength(text[:mid] + "…", font=font) <= width:
+            lo = mid
+        else:
+            hi = mid
+    return text[:lo].rstrip() + "…"
 
 
 def _fit(draw, text: str, font, width: int) -> str:
@@ -863,6 +910,7 @@ def _draw_items(d, items: list[tuple[str, str]], y: int) -> None:
     sep_w = d.textlength(sep, font=f_label)
     rows, cur, cur_w = [], [], 0.0
     for label, value in items:
+        label = _fit(d, label, f_label, 320)
         head_w = d.textlength(f"{label} ", font=f_label)
         fitted = _fit_long(d, value, f_value, 640 - head_w)
         if fitted != value:  # wider than a line on its own: its value is cut
@@ -975,8 +1023,8 @@ def compose(panels: np.ndarray, frame: np.ndarray | None) -> np.ndarray:
     out = panels.copy()
     fh, fw = frame.shape[:2]
     k = min(w // fw, h // fh)
-    if k >= 1:  # nearest-neighbour integer scale
-        game = np.repeat(np.repeat(frame, k, axis=0), k, axis=1)
+    if k >= 1:  # nearest-neighbour integer scale: Pillow copies the same pixels as np.repeat, about 5x faster
+        game = np.asarray(Image.fromarray(np.ascontiguousarray(frame)).resize((fw * k, fh * k), Image.NEAREST))
     else:  # frame larger than the box: nearest-neighbour shrink
         s = min(w / fw, h / fh)
         nh, nw = int(fh * s), int(fw * s)

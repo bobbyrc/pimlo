@@ -120,7 +120,6 @@ def test_three_second_file_run_is_playable(tmp_path):
     out = tmp_path / "tmp" / "out.flv"
     out.parent.mkdir()
     (run / "events.jsonl").write_text(json.dumps({"t": time.time(), "kind": "start"}) + "\n")
-    Image.new("RGB", (160, 144), (200, 30, 30)).save(run / "look.png")  # exercises the thumbnail path
     bus, stop, feeder = _start_feed(run)
     try:
         proc = subprocess.run(_cli(run, out, 3), capture_output=True, text=True, timeout=60, check=False)
