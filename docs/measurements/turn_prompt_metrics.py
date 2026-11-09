@@ -3,16 +3,16 @@
 
 Metrics, one line each:
   window            start, end, and how many minutes of events the window actually covers.
-  looks             count of "look" events, plus look_failed and escalate counts.
-  per look          mean and median prompt tokens, mean and median latency, mean completion tokens.
+  turns             count of "turn" events, plus turn_failed and escalate counts.
+  per turn          mean and median prompt tokens, mean and median latency, mean completion tokens.
   notebook ops      adds by kind, vote+, vote-, forget, edit, merge, goal, routine, name, fast,
-                    clear_fast, and adds per look.
+                    clear_fast, and adds per turn.
   duplicates        problems containing "already known as" (rejected duplicate adds).
   add errors        problems starting "add:" that are not duplicates.
   evicted by cap    total ids in notebook_drop events.
   share_voted_down  vote- / max(1, accepted adds), where accepted = adds - duplicates - add errors.
   Laya use          name ops, fast ops, fast events, handback events and their reasons.
-  progress          stuck count; screen_changed rate over look_start events that carry the field;
+  progress          stuck count; screen_changed rate over turn_start events that carry the field;
                     distinct screens = --status-end - --status-start (admin /status screens_seen).
   notebook          with --notebook: entry counts by kind, entries with votes >= 5, named, fast.
   examples          up to 8 evenly spread add-op texts from the window.
@@ -49,6 +49,9 @@ PREFIX_OPS = [
 ]
 DUP_MARK = "already known as"
 EXAMPLE_COUNT = 8
+# Kinds written before the look -> turn rename; readers map them, writers never do.
+OLD_KINDS = {"look_start": "turn_start", "look": "turn", "look_failed": "turn_failed",
+             "look_discarded": "turn_discarded", "look_png_failed": "turn_png_failed"}
 
 
 def cut(text, limit=140):
@@ -78,6 +81,7 @@ def load_events(path):
             if isinstance(t, bool) or not isinstance(t, (int, float)) or not isinstance(kind, str):
                 continue
             obj["t"] = float(t)
+            obj["kind"] = OLD_KINDS.get(kind, kind)
             events.append(obj)
     return events
 
@@ -127,12 +131,12 @@ def summarise(events, start=None, minutes=16.0, status_start=None, status_end=No
     for event in inside:
         by_kind[event["kind"]].append(event)
 
-    looks = by_kind["look"]
+    turns = by_kind["turn"]
     covered = (max(e["t"] for e in inside) - start) / 60 if inside else 0.0
 
-    # Notebook ops and problems from every look in the window.
-    ops = strings(looks, "notebook_ops")
-    problems = strings(looks, "problems")
+    # Notebook ops and problems from every turn in the window.
+    ops = strings(turns, "notebook_ops")
+    problems = strings(turns, "problems")
     adds = collections.Counter()
     add_texts = []
     counts = collections.Counter()
@@ -160,13 +164,13 @@ def summarise(events, start=None, minutes=16.0, status_start=None, status_end=No
     accepted = total_adds - duplicates - add_errors
     share = counts["vote_minus"] / max(1, accepted)
 
-    latency = numbers(looks, "latency_s")
-    prompt = numbers(looks, "prompt_tokens")
-    completion = numbers(looks, "completion_tokens")
+    latency = numbers(turns, "latency_s")
+    prompt = numbers(turns, "prompt_tokens")
+    completion = numbers(turns, "completion_tokens")
 
     handbacks = by_kind["handback"]
     reasons = collections.Counter(str(e.get("reason")) for e in handbacks)
-    samples = [e["screen_changed"] for e in by_kind["look_start"]
+    samples = [e["screen_changed"] for e in by_kind["turn_start"]
                if isinstance(e.get("screen_changed"), bool)]
     screen_rate = sum(samples) / len(samples) if samples else None
     distinct = None
@@ -180,9 +184,9 @@ def summarise(events, start=None, minutes=16.0, status_start=None, status_end=No
             "minutes_covered": r3(covered),
             "events": len(inside),
         },
-        "looks": {
-            "count": len(looks),
-            "look_failed": len(by_kind["look_failed"]),
+        "turns": {
+            "count": len(turns),
+            "turn_failed": len(by_kind["turn_failed"]),
             "escalate": len(by_kind["escalate"]),
             "prompt_tokens_mean": r3(statistics.mean(prompt)) if prompt else None,
             "prompt_tokens_median": r3(statistics.median(prompt)) if prompt else None,
@@ -195,7 +199,7 @@ def summarise(events, start=None, minutes=16.0, status_start=None, status_end=No
             "add_belief": adds["belief"],
             "add_lesson": adds["lesson"],
             "add_place": adds["place"],
-            "adds_per_look": r3(total_adds / len(looks)) if looks else None,
+            "adds_per_turn": r3(total_adds / len(turns)) if turns else None,
             "vote_plus": counts["vote_plus"],
             "vote_minus": counts["vote_minus"],
             "forget": counts["forget"],
@@ -250,25 +254,25 @@ def notebook_summary(path):
 
 
 def format_text(r):
-    w, lk, no, pr = r["window"], r["looks"], r["notebook_ops"], r["problems"]
+    w, lk, no, pr = r["window"], r["turns"], r["notebook_ops"], r["problems"]
     la, pg = r["laya"], r["progress"]
     lines = [
         "Window",
         "  start %s  end %s  covered %s of the window (%d events)"
         % (fmt(w["start"], ".1f"), fmt(w["end"], ".1f"),
            fmt(w["minutes_covered"], ".2f") + " min", w["events"]),
-        "Looks",
-        "  looks %d   look_failed %d   escalate %d"
-        % (lk["count"], lk["look_failed"], lk["escalate"]),
+        "Turns",
+        "  turns %d   turn_failed %d   escalate %d"
+        % (lk["count"], lk["turn_failed"], lk["escalate"]),
         "  prompt tokens   mean %s   median %s"
         % (fmt(lk["prompt_tokens_mean"], ".1f"), fmt(lk["prompt_tokens_median"], ".1f")),
         "  latency s       mean %s   median %s"
         % (fmt(lk["latency_s_mean"], ".2f"), fmt(lk["latency_s_median"], ".2f")),
         "  completion tok  mean %s" % fmt(lk["completion_tokens_mean"], ".1f"),
         "Notebook ops",
-        "  adds %d (belief %d, lesson %d, place %d)   adds per look %s"
+        "  adds %d (belief %d, lesson %d, place %d)   adds per turn %s"
         % (no["adds_total"], no["add_belief"], no["add_lesson"], no["add_place"],
-           fmt(no["adds_per_look"], ".2f")),
+           fmt(no["adds_per_turn"], ".2f")),
         "  vote+ %d  vote- %d  forget %d  edit %d  merge %d  goal %d  routine %d"
         % (no["vote_plus"], no["vote_minus"], no["forget"], no["edit"], no["merge"],
            no["goal"], no["routine"]),
@@ -322,30 +326,30 @@ def check(condition, message):
 
 def selftest():
     base = 1000.0
-    look_common = {"model": "m", "expect": "", "buttons": [], "escalated": False}
+    turn_common = {"model": "m", "expect": "", "buttons": [], "escalated": False}
     rows = [
-        {"t": 900.0, "kind": "look", "notebook_ops": ["add belief: outside window"],
+        {"t": 900.0, "kind": "turn", "notebook_ops": ["add belief: outside window"],
          "problems": [], "latency_s": 9.0, "prompt_tokens": 9999, "completion_tokens": 9999},
         {"t": base, "kind": "start"},
-        {"t": 1010.0, "kind": "look_start", "screen_changed": True},
-        dict(look_common, t=1020.0, kind="look",
+        {"t": 1010.0, "kind": "turn_start", "screen_changed": True},
+        dict(turn_common, t=1020.0, kind="turn",
              notebook_ops=["add lesson: press A to confirm", "add belief: hall is north",
                            "vote l3 -1", "name x = C0F3"],
              problems=[], latency_s=2.0, prompt_tokens=100, completion_tokens=20),
         {"t": 1030.0, "kind": "fast"},
         {"t": 1040.0, "kind": "handback", "reason": "stuck_twice"},
         {"t": 1050.0, "kind": "stuck"},
-        {"t": 1060.0, "kind": "look_start", "screen_changed": False},
+        {"t": 1060.0, "kind": "turn_start", "screen_changed": False},
         {"t": 1070.0, "kind": "notebook_drop", "ids": ["l9", "b4"]},
-        dict(look_common, t=1080.0, kind="look",
+        dict(turn_common, t=1080.0, kind="turn",
              notebook_ops=["add place: town", "add lesson: walk left", "vote l3 -1",
                            "fast: is it a door?", "forget b2"],
              problems=["add: already known as l3", "add: bad shape"],
              latency_s=4.0, prompt_tokens=None, completion_tokens=40),
-        {"t": 1090.0, "kind": "look_failed"},
+        {"t": 1090.0, "kind": "turn_failed"},
         {"t": 1095.0, "kind": "escalate", "reason": "operator"},
     ]
-    lines = [json.dumps(r) for r in rows] + ["not json", json.dumps({"kind": "look"})]
+    lines = [json.dumps(r) for r in rows] + ["not json", json.dumps({"kind": "turn"})]
     with tempfile.TemporaryDirectory() as tmp:
         events_path = os.path.join(tmp, "events.jsonl")
         with open(events_path, "w", encoding="utf-8") as fh:
@@ -359,16 +363,25 @@ def selftest():
 
         events = load_events(events_path)
         check(len(events) == len(rows), "parser kept %d events, want %d" % (len(events), len(rows)))
+        mixed_path = os.path.join(tmp, "mixed.jsonl")
+        reverse = {new: old for old, new in OLD_KINDS.items()}
+        with open(mixed_path, "w", encoding="utf-8") as fh:
+            for i, row in enumerate(rows):
+                if i < len(rows) // 2:  # the first half of the file is from an old run
+                    row = dict(row, kind=reverse.get(row["kind"], row["kind"]))
+                fh.write(json.dumps(row) + "\n")
+        check(summarise(load_events(mixed_path)) == summarise(events),
+              "old and new kind names must summarise the same")
         r = summarise(events)
         nb = notebook_summary(notebook_path)
         r["notebook"] = nb
         format_text(r)
 
-    lk, no, pr = r["looks"], r["notebook_ops"], r["problems"]
+    lk, no, pr = r["turns"], r["notebook_ops"], r["problems"]
     check(r["window"]["start"] == base, "window start should be the start event")
     check(abs(r["window"]["minutes_covered"] - 95 / 60) < 0.01, "minutes covered wrong")
-    check(lk["count"] == 2, "looks count %r" % lk["count"])
-    check(lk["look_failed"] == 1 and lk["escalate"] == 1, "look_failed/escalate wrong")
+    check(lk["count"] == 2, "turns count %r" % lk["count"])
+    check(lk["turn_failed"] == 1 and lk["escalate"] == 1, "turn_failed/escalate wrong")
     check(lk["prompt_tokens_mean"] == 100 and lk["prompt_tokens_median"] == 100,
           "prompt tokens should ignore None")
     check(lk["latency_s_mean"] == 3.0 and lk["latency_s_median"] == 3.0, "latency wrong")
@@ -376,7 +389,7 @@ def selftest():
     check(no["adds_total"] == 4, "adds_total %r" % no["adds_total"])
     check((no["add_lesson"], no["add_belief"], no["add_place"]) == (2, 1, 1),
           "add kinds wrong")
-    check(no["adds_per_look"] == 2.0, "adds per look wrong")
+    check(no["adds_per_turn"] == 2.0, "adds per turn wrong")
     check((no["vote_minus"], no["vote_plus"]) == (2, 0), "votes wrong")
     check((no["forget"], no["name"], no["fast"]) == (1, 1, 1), "forget/name/fast wrong")
     check(pr["duplicates"] == 1 and pr["add_errors"] == 1, "duplicates/add errors wrong")

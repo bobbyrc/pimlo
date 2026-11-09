@@ -7,7 +7,7 @@ import pytest
 from pimlo.config import Settings
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
 from pimlo.planner_client import PlannerError, PlanResult
-from pimlo.slow_brain import (SCHEMA, SYSTEM, LookInput, SlowBrain, Turn, _is_no_reply, _press_counts,
+from pimlo.slow_brain import (SCHEMA, SYSTEM, TurnInput, SlowBrain, Turn, _is_no_reply, _press_counts,
                              build_prompt, parse, serve_reads)
 
 GAME_WORDS = re.compile(r"\b(pok[eé]mon|gym|trainer|route|badge|oak|pallet|red|blue|town|battle)\b", re.I)
@@ -19,7 +19,7 @@ def inp(**kw):
              actions=[f"act{i}" for i in range(12)], screen_changed=True, stuck=True,
              read_results="C000: 01", feedback=["bad"])
     d.update(kw)
-    return LookInput(**d)
+    return TurnInput(**d)
 
 
 def test_prompt_sections_and_no_game_words():
@@ -95,26 +95,26 @@ class Fake:
 
 
 def test_failed_call_returns_empty_decision(tmp_path):
-    d = SlowBrain(Fake(PlannerError("boom")), Settings(data_dir=tmp_path)).look(inp(), False)
+    d = SlowBrain(Fake(PlannerError("boom")), Settings(data_dir=tmp_path)).take_turn(inp(), False)
     assert d.presses == [] and any("boom" in p for p in d.problems)
     assert d.completion_tokens is None
 
 
 def test_completion_tokens_filled(tmp_path):
-    d = SlowBrain(Fake(), Settings(data_dir=tmp_path)).look(inp(), False)
+    d = SlowBrain(Fake(), Settings(data_dir=tmp_path)).take_turn(inp(), False)
     assert (d.prompt_tokens, d.completion_tokens) == (7, 9)
 
 
 def test_escalate_uses_escalation_model(tmp_path):
     f = Fake()
     b = SlowBrain(f, Settings(data_dir=tmp_path, slow_model="s", escalation_model="e"))
-    assert b.look(inp(), True).model == "e" and b.look(inp(), False).model == "s"
+    assert b.take_turn(inp(), True).model == "e" and b.take_turn(inp(), False).model == "s"
     assert [c[0] for c in f.calls] == ["e", "s"]
 
 
 def test_reasoning_always_off(tmp_path):
     f = Fake()
-    SlowBrain(f, Settings(data_dir=tmp_path)).look(inp(), True)
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(), True)
     assert f.calls[0][1] == "off"
 
 
@@ -142,12 +142,12 @@ def _turn(i, **kw):
 
 
 def test_prompt_turns_exact_format():
-    t = _turn(0, thought="look at it", buttons=["A", "B+UP"], expect="menu opens", screen_changed=True,
+    t = _turn(0, thought="turn at it", buttons=["A", "B+UP"], expect="menu opens", screen_changed=True,
               notebook=["add lesson: x", "vote l3 +1"])
     u = _turn(1, thought="wait", buttons=["START"], expect="", screen_changed=None, notebook=[])
     text, _ = build_prompt(inp(recent_turns=[t, u]))
     assert "Your recent turns (oldest first):\n" in text
-    assert ("- thought: look at it | pressed: A, B+UP | expected: menu opens | screen changed after: yes"
+    assert ("- thought: turn at it | pressed: A, B+UP | expected: menu opens | screen changed after: yes"
             " | notebook: add lesson: x; vote l3 +1\n"
             "- thought: wait | pressed: START | expected: - | screen changed after: not yet | notebook: -") in text
 
@@ -209,8 +209,8 @@ def test_parse_reply_string_or_empty():
 def test_operator_turn_requires_reply_and_schema_unchanged(tmp_path):
     f = Fake()
     b = SlowBrain(f, Settings(data_dir=tmp_path))
-    b.look(inp(operator_new=["hi"]), False)
-    b.look(inp(), False)
+    b.take_turn(inp(operator_new=["hi"]), False)
+    b.take_turn(inp(), False)
     assert f.schemas[0]["required"] == ["thought", "presses", "reply"]
     assert f.schemas[1] is SCHEMA
     assert SCHEMA["required"] == ["thought", "presses"]
@@ -277,14 +277,14 @@ class ReplyFake(Fake):
 
 def test_reply_dropped_without_new_operator_message(tmp_path):
     b = SlowBrain(ReplyFake("on it"), Settings(data_dir=tmp_path))
-    assert b.look(inp(operator_new=[]), False).reply == ""
-    assert b.look(inp(operator_new=["hi"]), False).reply == "on it"
+    assert b.take_turn(inp(operator_new=[]), False).reply == ""
+    assert b.take_turn(inp(operator_new=["hi"]), False).reply == "on it"
 
 
 @pytest.mark.parametrize("reply", ["None", "{}"])
 def test_junk_reply_dropped_on_operator_turn(tmp_path, reply):
     b = SlowBrain(ReplyFake(reply), Settings(data_dir=tmp_path))
-    assert b.look(inp(operator_new=["hi"]), False).reply == ""
+    assert b.take_turn(inp(operator_new=["hi"]), False).reply == ""
 
 
 @pytest.mark.parametrize("text, junk", [('"None"', True), ("'null'", True), (" {} ", True), ("[]", True),

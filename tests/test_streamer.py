@@ -328,13 +328,13 @@ def test_overlay_run_writes_stream_jpg_and_never_touches_progress(tmp_path):
     now = time.time()
     (run / "events.jsonl").write_text(
         json.dumps({"t": now - 1, "kind": "start"}) + "\n"
-        + json.dumps({"t": now, "kind": "look", "thought": "Heading left.", "buttons": ["UP", "A"],
+        + json.dumps({"t": now, "kind": "turn", "thought": "Heading left.", "buttons": ["UP", "A"],
                       "expect": "a door", "goal": "Find the way out"}) + "\n")
-    doc = {"version": 1, "updated": now, "totals": {"wall_s": 3600.5, "looks": 120, "presses": 900},
+    doc = {"version": 2, "updated": now, "totals": {"wall_s": 3600.5, "turns": 120, "presses": 900},
            "display": [{"key": "location", "label": "Location", "value": "Town (5, 6)"}],
            "milestones": [{"id": "m1", "label": "Did a thing", "kind": "story",
                            "reached": {"t": now - 100, "wall_s": 1200.0, "emulated_s": 1190.0,
-                                       "looks": 40, "presses": 300}}]}
+                                       "turns": 40, "presses": 300}}]}
     progress = run / "progress.json"
     progress.write_text(json.dumps(doc))
     before = (progress.read_bytes(), progress.stat().st_mtime_ns)

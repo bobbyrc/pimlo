@@ -53,7 +53,7 @@ class FastLoop:
         self._streak = self._streak + 1 if unchanged else 0
         self._prev, self._pressed = values, False
         if self._streak >= self.no_change_limit:
-            self._streak = 0  # a slow look that keeps this question gets a fresh run of presses
+            self._streak = 0  # a slow turn that keeps this question gets a fresh run of presses
             return FastOutcome(None, {}, "no change", 0.0)
         t0 = time.perf_counter()
         try:

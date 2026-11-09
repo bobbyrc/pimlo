@@ -26,7 +26,7 @@ from PIL import Image
 
 from pimlo.audiobus import AudioBus
 from pimlo.framebus import FrameBus
-from pimlo.progress import F_LOOKS
+from pimlo.progress import F_TURNS, event_kind, upgrade_progress, upgrade_sample
 
 
 class Controller(Protocol):
@@ -51,12 +51,13 @@ class Controller(Protocol):
 COMMAND_ARGS: dict[str, frozenset[str]] = {
     "pause": frozenset(),
     "resume": frozenset(),
-    "look_now": frozenset(),
+    "turn_now": frozenset(),
     "reset": frozenset(),
     "set_models": frozenset({"slow", "escalation"}),
     "say": frozenset({"text"}),
     "restart_stream": frozenset(),
 }
+COMMAND_ALIASES = {"look_now": "turn_now"}  # old names still accepted from scripts
 
 # POST /runs... path -> the string fields its JSON body must carry.
 RUN_FIELDS: dict[str, tuple[str, ...]] = {
@@ -94,6 +95,12 @@ def _msg(kind: int, payload: bytes) -> bytes:
 def _is_chat_line(e: Any) -> bool:
     """Operator-chat lines shown to the page; "delivered" markers are bookkeeping for the bot."""
     return not (isinstance(e, dict) and e.get("from") == "delivered")
+
+
+def _current_kinds(events: list) -> list:
+    """Events with the kind names of runs written before the look -> turn rename mapped to the new ones."""
+    return [{**e, "kind": event_kind(e["kind"])} if isinstance(e, dict) and "kind" in e else e
+            for e in events]
 
 
 def _last_events(path: Path, n: int, keep: Callable[[Any], bool] = lambda e: True) -> list[Any]:
@@ -144,7 +151,7 @@ def _chat_lines(run_dir: Path, n: int) -> list:
     return chat
 
 
-_PROGRESS_KEYS = ("t", "wall_s", F_LOOKS, "milestones", "areas")
+_PROGRESS_KEYS = ("t", "wall_s", F_TURNS, "milestones", "areas")
 
 
 def _progress_history(path: Path, n: int) -> list[dict]:
@@ -160,6 +167,7 @@ def _progress_history(path: Path, n: int) -> list[dict]:
         except ValueError:
             continue  # a partly written last line while the bot appends
         if isinstance(e, dict):
+            e = upgrade_sample(e)
             samples.append({k: e.get(k) for k in _PROGRESS_KEYS})
     if len(samples) > n:
         samples = [samples[round(i * (len(samples) - 1) / (n - 1))] for i in range(n)]
@@ -328,14 +336,23 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, buf.getvalue(), "image/png")
         elif url.path == "/stream.jpg":
             self._file(run_dir / "stream.jpg", "image/jpeg")
-        elif url.path == "/look.png":
-            self._file(run_dir / "look.png", "image/png")
+        elif url.path == "/turn.png":
+            # runs before the rename wrote look.png
+            png = run_dir / "turn.png" if (run_dir / "turn.png").exists() else run_dir / "look.png"
+            self._file(png, "image/png")
         elif url.path == "/status":
             self._json(200, ctl.status())
         elif url.path == "/notebook":
             self._file(run_dir / "notebook.json", "application/json")
         elif url.path == "/progress":
-            self._file(run_dir / "progress.json", "application/json")
+            try:
+                doc = upgrade_progress(json.loads((run_dir / "progress.json").read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                doc = None
+            if doc is None:  # missing (404) or not a version we know: served as it is
+                self._file(run_dir / "progress.json", "application/json")
+            else:
+                self._json(200, doc)
         elif url.path == "/progress/history":
             try:
                 n = int(parse_qs(url.query).get("n", ["300"])[0])
@@ -355,7 +372,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             n = min(max(n, 1), 500)
             if url.path == "/events":
-                self._json(200, _last_events(run_dir / "events.jsonl", n))
+                self._json(200, _current_kinds(_last_events(run_dir / "events.jsonl", n)))
             else:
                 self._json(200, _chat_lines(run_dir, n))
         elif url.path == "/models":
@@ -420,6 +437,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _command(self, body: Any) -> None:
         name = body.get("name") if isinstance(body, dict) else None
+        name = COMMAND_ALIASES.get(name, name) if isinstance(name, str) else name
         args = body.get("args", {}) if isinstance(body, dict) else None
         if not isinstance(name, str) or name not in COMMAND_ARGS:
             self._json(400, {"error": f"unknown command: {name!r}"})

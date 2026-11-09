@@ -18,16 +18,54 @@ from pimlo.runtime import FPS
 PROGRESS_FILE = "progress.json"
 HISTORY_FILE = "progress.jsonl"
 PROBE_DECL = "progress_probe.json"
-VERSION = 1
+VERSION = 2
 PROBE_EVERY_FRAMES = 8
 WRITE_EVERY_S = 10.0
 SAMPLE_EVERY_S = 60.0
-# Data names (progress format v1 and event kinds). A later version renames them to turns,
-# turn_failures and turn / turn_failed; keep every use behind these constants.
-F_LOOKS = "looks"
-F_LOOK_FAILURES = "look_failures"
-EV_LOOK = "look"
-EV_LOOK_FAILED = "look_failed"
+# Data names (progress format v2 and event kinds). Old names (look -> turn) are read-only
+# compatibility for runs written before the rename.
+F_TURNS = "turns"
+F_TURN_FAILURES = "turn_failures"
+EV_TURN_START, EV_TURN, EV_TURN_FAILED = "turn_start", "turn", "turn_failed"
+OLD_KINDS = {"look_start": EV_TURN_START, "look": EV_TURN, "look_failed": EV_TURN_FAILED,
+             "look_discarded": "turn_discarded", "look_png_failed": "turn_png_failed"}
+V1_NAMES = {"looks": F_TURNS, "look_failures": F_TURN_FAILURES}
+
+
+def event_kind(kind):
+    """The current name of an event kind; runs written before the rename use the old names."""
+    return OLD_KINDS.get(kind, kind) if isinstance(kind, str) else kind
+
+
+def _renamed(d):
+    """d with v1 key names replaced; a key whose new name is already present is dropped."""
+    if not isinstance(d, dict):
+        return d
+    return {V1_NAMES.get(k, k): v for k, v in d.items()
+            if not (k in V1_NAMES and V1_NAMES[k] in d)}
+
+
+def upgrade_sample(line):
+    """A progress.jsonl line under the v2 names (lines written before the rename say "looks")."""
+    return _renamed(line)
+
+
+def upgrade_progress(doc) -> dict | None:
+    """progress.json in the v2 format: v2 as is, v1 renamed, anything else None. Never raises;
+    malformed parts are copied unchanged for the caller to reject."""
+    if not isinstance(doc, dict) or isinstance(doc.get("version"), bool):
+        return None
+    if doc.get("version") == VERSION:
+        return doc
+    if doc.get("version") != 1:
+        return None
+    out = {**doc, "version": VERSION, "totals": _renamed(doc.get("totals"))}
+    for key in ("milestones", "areas"):
+        items = doc.get(key)
+        if isinstance(items, list):
+            out[key] = [{**m, "reached": _renamed(m.get("reached"))} if isinstance(m, dict) else m
+                        for m in items]
+    return out
 
 
 @dataclass(frozen=True)
@@ -38,8 +76,8 @@ class Probe:
 
 @dataclass
 class Counts:
-    looks: int = 0
-    look_failures: int = 0
+    turns: int = 0
+    turn_failures: int = 0
     escalations: int = 0
     presses: int = 0
     fast_presses: int = 0
@@ -75,16 +113,17 @@ def _session_wall(start: float | None, last: float | None) -> float:
 
 def _apply(c: Counts, kind, fields: Mapping) -> None:
     """One event's effect on the counts; shared by the bootstrap count and the live collector."""
-    if kind == EV_LOOK:
-        c.looks += 1
+    kind = event_kind(kind)
+    if kind == EV_TURN:
+        c.turns += 1
         p = fields.get("presses")
         if isinstance(p, int) and not isinstance(p, bool):
             c.presses += p
     elif kind == "fast":
         c.presses += 1
         c.fast_presses += 1
-    elif kind == EV_LOOK_FAILED:
-        c.look_failures += 1
+    elif kind == EV_TURN_FAILED:
+        c.turn_failures += 1
     elif kind == "escalate":
         c.escalations += 1
     elif kind == "stuck":
@@ -142,13 +181,12 @@ def _atomic_write(path: Path, text: str) -> None:
 def _load_saved(run_dir: Path) -> tuple | None:
     """The state a previous process saved in progress.json, or None if there is none usable."""
     try:
-        doc = json.loads((run_dir / PROGRESS_FILE).read_text(encoding="utf-8"))
-        if doc["version"] != VERSION:
+        doc = upgrade_progress(json.loads((run_dir / PROGRESS_FILE).read_text(encoding="utf-8")))
+        if doc is None:
             return None
         t = doc["totals"]
-        keys = {"looks": F_LOOKS, "look_failures": F_LOOK_FAILURES}  # Counts name -> JSON key
-        counts = Counts(**{f.name: (float if f.name == "wall_s" else int)(
-            t[keys.get(f.name, f.name)]) for f in dataclasses.fields(Counts)})
+        counts = Counts(**{f.name: (float if f.name == "wall_s" else int)(t[f.name])
+                           for f in dataclasses.fields(Counts)})
         return (
             counts,
             int(t["frames"]),
@@ -258,14 +296,14 @@ class ProgressCollector:
         c = self.counts
         return {"wall_s": wall, "emulated_s": frames / FPS,
                 "emulated_estimated": self.emulated_estimated, "frames": frames,
-                F_LOOKS: c.looks, F_LOOK_FAILURES: c.look_failures, "escalations": c.escalations,
+                F_TURNS: c.turns, F_TURN_FAILURES: c.turn_failures, "escalations": c.escalations,
                 "presses": c.presses, "fast_presses": c.fast_presses, "stuck": c.stuck,
                 "sessions": c.sessions, "steps": self.steps}
 
     def _reached_now(self) -> dict:
         t = self._totals()
         return {"t": self.clock(), "wall_s": t["wall_s"], "emulated_s": t["emulated_s"],
-                F_LOOKS: t[F_LOOKS], "presses": t["presses"]}
+                F_TURNS: t[F_TURNS], "presses": t["presses"]}
 
     def _milestones(self) -> list[dict]:
         out, seen = [], set()
@@ -288,7 +326,7 @@ class ProgressCollector:
     def _sample_line(self) -> dict:
         t = self._totals()
         return {"t": self.clock(), "wall_s": t["wall_s"], "emulated_s": t["emulated_s"],
-                F_LOOKS: t[F_LOOKS], "presses": t["presses"], "steps": self.steps,
+                F_TURNS: t[F_TURNS], "presses": t["presses"], "steps": self.steps,
                 "milestones": len(self.milestones), "areas": len(self.areas), "state": self.state}
 
     def _write(self) -> None:

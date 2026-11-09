@@ -27,36 +27,36 @@ def _progress(run_dir, doc):
     os.utime(path, ns=(stamp, stamp))
 
 
-def _doc(updated=1000.0, wall_s=50.0, looks=3, presses=7, milestones=None, display=None):
+def _doc(updated=1000.0, wall_s=50.0, turns=3, presses=7, milestones=None, display=None):
     return {
-        "version": 1, "updated": updated,
-        "totals": {"wall_s": wall_s, "looks": looks, "presses": presses},
+        "version": 2, "updated": updated,
+        "totals": {"wall_s": wall_s, "turns": turns, "presses": presses},
         "display": display if display is not None else [],
         "milestones": milestones if milestones is not None else [],
     }
 
 
 def _ms(id_, label, t=None, wall_s=None):
-    reached = None if t is None else {"t": t, "wall_s": wall_s, "emulated_s": 0.0, "looks": 1, "presses": 1}
+    reached = None if t is None else {"t": t, "wall_s": wall_s, "emulated_s": 0.0, "turns": 1, "presses": 1}
     return {"id": id_, "label": label, "kind": "story", "reached": reached}
 
 
-def test_look_fields_and_look_failed_cleared_by_next_look(tmp_path):
+def test_turn_fields_and_turn_failed_cleared_by_next_turn(tmp_path):
     ev = tmp_path / "events.jsonl"
-    _ev(ev, {"t": 10.0, "kind": "look", "thought": "t", "buttons": ["A", 2], "expect": "a door",
+    _ev(ev, {"t": 10.0, "kind": "turn", "thought": "t", "buttons": ["A", 2], "expect": "a door",
              "notebook_ops": ["add", None, "bump"], "problems": ["p1", "p2"]},
-        {"t": 11.0, "kind": "look_failed", "error": "timeout"})
+        {"t": 11.0, "kind": "turn_failed", "error": "timeout"})
     f = EventFollower(tmp_path)
     s = f.poll(now=12.0)
-    assert s.looks == 1 and s.look_t == 10.0
+    assert s.turns == 1 and s.turn_t == 10.0
     assert s.expect == "a door"
     assert s.buttons == ["A", "2"]
     assert s.notebook_ops == ["add", "bump"]
     assert s.problems == 2
-    assert s.look_error == "timeout"
-    _ev(ev, {"t": 20.0, "kind": "look", "thought": "t2"})
+    assert s.turn_error == "timeout"
+    _ev(ev, {"t": 20.0, "kind": "turn", "thought": "t2"})
     s = f.poll(now=21.0)
-    assert s.look_error is None and s.looks == 2 and s.look_t == 20.0
+    assert s.turn_error is None and s.turns == 2 and s.turn_t == 20.0
 
 
 def test_escalate_reason_operator_stuck_and_cleared(tmp_path):
@@ -67,10 +67,10 @@ def test_escalate_reason_operator_stuck_and_cleared(tmp_path):
         return EventFollower(d).poll(now=5.0).escalate_reason
 
     assert reason("op", {"t": 1.0, "kind": "escalate", "reason": "operator"},
-                  {"t": 1.0, "kind": "look_start", "model": "m", "escalated": True}) == "operator"
+                  {"t": 1.0, "kind": "turn_start", "model": "m", "escalated": True}) == "operator"
     assert reason("stuck", {"t": 1.0, "kind": "escalate"},
-                  {"t": 1.0, "kind": "look_start", "model": "m", "escalated": True}) == "stuck"
-    assert reason("calm", {"t": 1.0, "kind": "look_start", "model": "m", "escalated": False}) is None
+                  {"t": 1.0, "kind": "turn_start", "model": "m", "escalated": True}) == "stuck"
+    assert reason("calm", {"t": 1.0, "kind": "turn_start", "model": "m", "escalated": False}) is None
 
 
 def test_stuck_since_shows_for_sixty_seconds(tmp_path):
@@ -110,13 +110,13 @@ def test_progress_missing_or_bad_or_wrong_version_is_none(tmp_path):
     assert f.poll(now=1000.0).progress is None
     _progress(tmp_path, "{not json")
     assert f.poll(now=1002.5).progress is None
-    _progress(tmp_path, {**_doc(), "version": 2})
+    _progress(tmp_path, {**_doc(), "version": 3})
     assert f.poll(now=1005.0).progress is None
 
 
 def test_progress_fresh_and_stale_clock(tmp_path):
     _progress(tmp_path, _doc(
-        updated=1000.0, wall_s=50.0, looks=3, presses=7,
+        updated=1000.0, wall_s=50.0, turns=3, presses=7,
         display=[{"key": "location", "label": "Location", "value": "Town (5, 6)"},
                  {"key": "badges", "label": "Badges", "value": "2"}],
         milestones=[_ms("m1", "Early", t=1100.0, wall_s=10.0), _ms("m2", "Later", t=1200.0, wall_s=20.0),
@@ -126,18 +126,18 @@ def test_progress_fresh_and_stale_clock(tmp_path):
     assert p.clock_s == 60 and p.as_of is None
     assert p.splits == [("Later", 20.0, 1200.0), ("Early", 10.0, 1100.0)]
     assert p.display == [("Location", "Town (5, 6)"), ("Badges", "2")]
-    assert p.looks == 3 and p.presses == 7
+    assert p.turns == 3 and p.presses == 7
     p = f.poll(now=1031.0).progress
     assert p.clock_s == 50 and p.as_of == 1000.0
 
 
 def test_progress_is_reread_at_most_every_two_seconds(tmp_path):
     f = EventFollower(tmp_path)
-    _progress(tmp_path, _doc(looks=1))
-    assert f.poll(now=1000.0).progress.looks == 1
-    _progress(tmp_path, _doc(looks=2))
-    assert f.poll(now=1001.0).progress.looks == 1
-    assert f.poll(now=1002.5).progress.looks == 2
+    _progress(tmp_path, _doc(turns=1))
+    assert f.poll(now=1000.0).progress.turns == 1
+    _progress(tmp_path, _doc(turns=2))
+    assert f.poll(now=1001.0).progress.turns == 1
+    assert f.poll(now=1002.5).progress.turns == 2
 
 
 def test_milestone_moment_for_new_ids_only(tmp_path):
@@ -158,9 +158,9 @@ def test_milestone_moment_for_new_ids_only(tmp_path):
 
 def test_progress_with_garbage_fields_never_raises(tmp_path):
     f = EventFollower(tmp_path)
-    _progress(tmp_path, {"version": 1, "updated": 1000.0, "totals": "x", "milestones": 5, "display": "y"})
+    _progress(tmp_path, {"version": 2, "updated": 1000.0, "totals": "x", "milestones": 5, "display": "y"})
     assert f.poll(now=1000.0).progress is None
-    _progress(tmp_path, {"version": 1, "updated": 1000.0, "totals": {"wall_s": 5.0},
+    _progress(tmp_path, {"version": 2, "updated": 1000.0, "totals": {"wall_s": 5.0},
                          "milestones": 5, "display": "y"})
     p = f.poll(now=1002.5).progress
     assert p is not None and p.splits == [] and p.display == []
@@ -169,8 +169,8 @@ def test_progress_with_garbage_fields_never_raises(tmp_path):
 def test_unknown_kinds_do_not_change_state(tmp_path):
     base = [
         {"t": 1.0, "kind": "start"},
-        {"t": 2.0, "kind": "look_start", "model": "m", "escalated": False},
-        {"t": 3.0, "kind": "look", "buttons": ["A"], "thought": "x", "problems": [], "expect": "y",
+        {"t": 2.0, "kind": "turn_start", "model": "m", "escalated": False},
+        {"t": 3.0, "kind": "turn", "buttons": ["A"], "thought": "x", "problems": [], "expect": "y",
          "notebook_ops": ["a"]},
         {"t": 4.0, "kind": "stuck"},
     ]
@@ -199,11 +199,11 @@ def _full(now=NOW):
         slow_model="ternary-bonsai-2-9b", goal=_long(2000), thought=_long(2000), last_latency_s=7.1,
         expect=_long(2000), buttons=[f"B{i}" for i in range(30)],
         notebook_ops=[f"add belief {i} about the fence" for i in range(10)], problems=3,
-        look_t=now - 60, uptime_s=32684.0, decisions=12838, looks=1284, run_name="run-7",
+        turn_t=now - 60, uptime_s=32684.0, decisions=12838, turns=1284, run_name="run-7",
         progress=ProgressView(
             clock_s=32684, as_of=None,
             splits=[(f"Reached a new area {i}", 3600.0 * i, now - 60 * i) for i in range(1, 6)],
-            display=[(f"Label {i}", _long(60)) for i in range(20)], looks=1284, presses=12838),
+            display=[(f"Label {i}", _long(60)) for i in range(20)], turns=1284, presses=12838),
     )
 
 
@@ -213,15 +213,15 @@ def _states(now=NOW):
         "empty": OverlayState(),
         "full": _full(now),
         "stuck": OverlayState(goal=goal, thought="Pressing A again.", stuck_since=now - 5, stuck_recent=3,
-                              look_t=now - 30),
+                              turn_t=now - 30),
         "chat": OverlayState(goal=goal, thought="Heading left.", chat_active=True,
                              operator_msg="Go up the stairs and talk to the old man", operator_t=now - 120,
-                             chat_reply="On it. Going up the stairs now.", reply_t=now, look_t=now - 60),
+                             chat_reply="On it. Going up the stairs now.", reply_t=now, turn_t=now - 60),
         "milestone": OverlayState(goal=goal, milestone=("Reached somewhere", 3600.0, now)),
-        "look_error": OverlayState(goal=goal, thought="Heading left.", look_error="timeout after 60 s"),
+        "turn_error": OverlayState(goal=goal, thought="Heading left.", turn_error="timeout after 60 s"),
         "escalated": OverlayState(goal=goal, thought="Heading left.", escalated=True, escalate_reason="stuck",
                                   thinking_since=now - 23, slow_model="ternary-bonsai-2-27b",
-                                  last_latency_s=12.0, look_t=now - 60),
+                                  last_latency_s=12.0, turn_t=now - 60),
     }
 
 
@@ -267,10 +267,10 @@ def test_text_stays_inside_panel_padding_and_mind_stops_at_mind_y1(name):
 
 
 def test_missing_progress_shows_uptime_and_differs_from_progress_view():
-    base = dict(goal="Find the way out", looks=12, decisions=34, run_name="run-7", uptime_s=2940.0)
+    base = dict(goal="Find the way out", turns=12, decisions=34, run_name="run-7", uptime_s=2940.0)
     no_p = ov.render_layer(OverlayState(**base), NOW).img
     with_p = ov.render_layer(OverlayState(**base, progress=ProgressView(
-        clock_s=2940, as_of=None, splits=[], display=[], looks=12, presses=34)), NOW).img
+        clock_s=2940, as_of=None, splits=[], display=[], turns=12, presses=34)), NOW).img
     region = (slice(ov.PROG_Y0, 1020), slice(ov.CX0, ov.CX1))
     assert not np.array_equal(no_p[region], with_p[region])
 
@@ -292,25 +292,25 @@ def test_bezel_is_amber_when_stuck_and_line_when_calm():
     assert _px(calm, 540, 24) == ov._rgb(ov.LINE)
 
 
-def test_keys_boxes_and_lit_copies_for_a_fresh_look():
-    layer = ov.render_layer(OverlayState(buttons=["UP", "A"], look_t=NOW), NOW)
+def test_keys_boxes_and_lit_copies_for_a_fresh_turn():
+    layer = ov.render_layer(OverlayState(buttons=["UP", "A"], turn_t=NOW), NOW)
     assert len(layer.keys) == 2 and len(layer.keys_lit) == 2
     for (x0, y0, x1, y1), lit in zip(layer.keys, layer.keys_lit):
         assert lit.shape == (y1 - y0, x1 - x0, 3)
     assert layer.keys_t0 == NOW
-    old = ov.render_layer(OverlayState(buttons=["UP", "A"], look_t=NOW - 10), NOW)
+    old = ov.render_layer(OverlayState(buttons=["UP", "A"], turn_t=NOW - 10), NOW)
     assert old.keys_t0 is None
 
 
 def test_reveal_lines_for_a_fresh_thought():
-    layer = ov.render_layer(OverlayState(thought="hello world", look_t=NOW), NOW)
+    layer = ov.render_layer(OverlayState(thought="hello world", turn_t=NOW), NOW)
     assert layer.reveal_lines
     for x0, y0, x1, y1 in layer.reveal_lines:
         assert ov.CX0 <= x0 and x1 <= ov.CX1 + 2 and ov.MIND_Y0 <= y0 and y1 <= ov.MIND_Y1
     assert layer.reveal_t0 == NOW
 
 
-def test_sweep_only_while_a_slow_look_is_in_flight():
+def test_sweep_only_while_a_slow_turn_is_in_flight():
     slow = ov.render_layer(_states()["escalated"], NOW)
     normal = ov.render_layer(OverlayState(thought="x"), NOW)
     assert slow.sweep is not None
@@ -319,7 +319,7 @@ def test_sweep_only_while_a_slow_look_is_in_flight():
 
 def test_status_pill_colour_follows_state():
     region = (slice(62, 106), slice(1600, 1864))
-    err = ov.render_layer(OverlayState(look_error="boom"), NOW).img[region]
+    err = ov.render_layer(OverlayState(turn_error="boom"), NOW).img[region]
     ok = ov.render_layer(OverlayState(), NOW).img[region]
     assert np.all(err == np.array(ov._rgb(ov.RED), np.uint8), axis=-1).any()
     assert np.all(ok == np.array(ov._rgb(ov.TEAL), np.uint8), axis=-1).any()
@@ -348,17 +348,17 @@ def test_full_state_renders_under_120_ms():
 # -- viewer wording and model meta (Unit E, owner decisions A and C) ----------------------------
 
 def test_viewer_words_say_turn_not_look(monkeypatch, tmp_path):
-    assert ov._status(OverlayState(look_error="boom"))[0] == "Turn failed"
-    _ev(tmp_path / "events.jsonl", {"t": 1.0, "kind": "look_failed"})
-    assert EventFollower(tmp_path).poll(now=2.0).look_error == "turn failed"
+    assert ov._status(OverlayState(turn_error="boom"))[0] == "Turn failed"
+    _ev(tmp_path / "events.jsonl", {"t": 1.0, "kind": "turn_failed"})
+    assert EventFollower(tmp_path).poll(now=2.0).turn_error == "turn failed"
     titles, items = [], []
     real_notice, real_items = ov._notice, ov._draw_items
     monkeypatch.setattr(ov, "_notice", lambda *a: titles.append(a[6]) or real_notice(*a))
     monkeypatch.setattr(ov, "_draw_items", lambda d, its, y: items.append(its) or real_items(d, its, y))
-    ov.render_layer(OverlayState(look_error="boom"), NOW)
-    ov.render_layer(OverlayState(looks=2), NOW)
+    ov.render_layer(OverlayState(turn_error="boom"), NOW)
+    ov.render_layer(OverlayState(turns=2), NOW)
     ov.render_layer(OverlayState(progress=ProgressView(clock_s=1, as_of=None, splits=[], display=[],
-                                                       looks=2, presses=3)), NOW)
+                                                       turns=2, presses=3)), NOW)
     assert titles == ["Turn failed"]
     labels = [[label for label, _ in its] for its in items]
     assert len(labels) == 3 and all("Turns" in ls and "Looks" not in ls for ls in labels)
@@ -469,7 +469,7 @@ def test_motion_never_covers_the_game_and_the_bezel_run_paints_the_edge():
 
 def test_animate_on_a_composed_frame_leaves_the_cached_layer_alone():
     s = OverlayState(goal="Find the way out", thought="a fresh thought", buttons=["UP", "A"],
-                     expect="a door", look_t=NOW)
+                     expect="a door", turn_t=NOW)
     layer = ov.render_layer(s, NOW)
     cached = layer.img.copy()
     frame = np.full((144, 160, 3), 100, np.uint8)
@@ -536,19 +536,19 @@ def _unbroken(n):
 def test_unbroken_long_text_does_not_stall_poll_or_render(tmp_path):
     tok, model = _unbroken(LONG_N), "m" * 5000
     _ev(tmp_path / "events.jsonl",
-        {"t": 10.0, "kind": "look_start", "model": model, "escalated": False},
-        {"t": 11.0, "kind": "look", "thought": tok, "goal": tok, "expect": tok, "buttons": [tok],
+        {"t": 10.0, "kind": "turn_start", "model": model, "escalated": False},
+        {"t": 11.0, "kind": "turn", "thought": tok, "goal": tok, "expect": tok, "buttons": [tok],
          "notebook_ops": [tok, tok]},
         {"t": 12.0, "kind": "operator", "text": tok},
         {"t": 13.0, "kind": "reply", "text": tok},
-        {"t": 14.0, "kind": "look_failed", "error": tok})
+        {"t": 14.0, "kind": "turn_failed", "error": tok})
     ov.render_layer(OverlayState(), 15.0)  # warm-up
     t0 = time.perf_counter()
     s = EventFollower(tmp_path).poll(now=15.0)
     ov.render_layer(s, 15.0)
     assert time.perf_counter() - t0 < 0.5
     assert len(s.thought) == ov.TEXT_CAP and len(s.goal) == ov.TEXT_CAP and len(s.expect) == ov.TEXT_CAP
-    assert s.look_error and s.chat_reply and s.operator_msg
+    assert s.turn_error and s.chat_reply and s.operator_msg
     assert len(s.slow_model) == 200
 
 
@@ -561,8 +561,8 @@ def test_notebook_text_is_capped(tmp_path):
     assert len(s.lessons[0]) == ov.TEXT_CAP
 
 
-def test_look_lists_are_capped_and_typed(tmp_path):
-    _ev(tmp_path / "events.jsonl", {"t": 1.0, "kind": "look", "buttons": ["B" * 100] * 40,
+def test_turn_lists_are_capped_and_typed(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 1.0, "kind": "turn", "buttons": ["B" * 100] * 40,
                                     "notebook_ops": ["n" * 1000] * 30})
     s = EventFollower(tmp_path).poll(now=2.0)
     assert len(s.buttons) == 30 and all(len(b) == 40 for b in s.buttons)
@@ -571,8 +571,8 @@ def test_look_lists_are_capped_and_typed(tmp_path):
 
 def test_wrong_types_never_raise(tmp_path):
     _ev(tmp_path / "events.jsonl",
-        {"t": 1.0, "kind": "look_start", "model": 11, "escalated": False},
-        {"t": 2.0, "kind": "look", "thought": "x", "goal": 5, "expect": 7, "latency_s": "x",
+        {"t": 1.0, "kind": "turn_start", "model": 11, "escalated": False},
+        {"t": 2.0, "kind": "turn", "thought": "x", "goal": 5, "expect": 7, "latency_s": "x",
          "prompt_tokens": "y", "completion_tokens": 3, "buttons": [1, 2], "notebook_ops": ["a", 3],
          "problems": 4},
         {"t": 3.0, "kind": "operator", "text": 9},
@@ -589,13 +589,13 @@ def test_wrong_types_never_raise(tmp_path):
 
 @pytest.mark.parametrize("doc", [
     _doc(wall_s=float("inf")),
-    _doc(looks=float("nan")),
+    _doc(turns=float("nan")),
     _doc(presses=1e20),
     _doc(updated=-1e20),
     _doc(updated=1e20),
     _doc(milestones=[_ms("m1", "Odd", t=1100.0, wall_s=float("inf"))]),
     _doc(milestones=[_ms("m1", "Odd", t=float("nan"), wall_s=1.0)]),
-], ids=["wall-inf", "looks-nan", "presses-huge", "updated-neg", "updated-huge", "reached-wall-inf",
+], ids=["wall-inf", "turns-nan", "presses-huge", "updated-neg", "updated-huge", "reached-wall-inf",
         "reached-t-nan"])
 def test_odd_progress_numbers_mean_no_progress(tmp_path, doc):
     _progress(tmp_path, doc)
@@ -620,7 +620,7 @@ def test_progress_display_is_capped_and_huge_label_renders_fast(tmp_path):
 def test_long_progress_label_never_draws_past_the_panel():
     s = OverlayState(progress=ProgressView(clock_s=10, as_of=None, splits=[],
                                            display=[("L" * 80, "v" * 300), ("Badges", "0/8")],
-                                           looks=1, presses=2))
+                                           turns=1, presses=2))
     img = ov.render_layer(s, now=100.0).img
     # stops at 1039: rows 1040..1050 hold the panel's rounded bottom corner, which is BG
     assert (img[ov.PROG_Y0:1039, 1866:1891] == np.array(ov._rgb(ov.SURFACE), np.uint8)).all()
