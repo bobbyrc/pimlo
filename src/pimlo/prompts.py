@@ -40,14 +40,14 @@ class Prompt:
 
 
 REGISTRY: tuple[_Spec, ...] = (
-    _Spec("player_brief", "Player brief", "System prompt of every slow look: the rules and controls.",
+    _Spec("player_brief", "Player brief", "System prompt of every slow turn: the rules and controls.",
           ("buttons", "fps"), PLAYER),
     _Spec("turn_operator_latest", "Operator's latest instruction",
-          "Shown first on looks with no new operator message.",
+          "Shown first on turns with no new operator message.",
           ("message",),
           "Your operator's latest instruction (keep following it until they say otherwise):\n{message}"),
     _Spec("turn_operator_new", "New operator message",
-          "Shown first on looks that carry new operator messages.",
+          "Shown first on turns that carry new operator messages.",
           ("messages",),
           'New message from your operator (the person running this stream). Read it, follow it, '
           'and answer it in "reply":\n{messages}'),
@@ -64,22 +64,29 @@ REGISTRY: tuple[_Spec, ...] = (
           ("thought", "pressed", "expected", "changed", "notebook"),
           "- thought: {thought} | pressed: {pressed} | expected: {expected} | screen changed after: {changed} "
           "| notebook: {notebook}"),
+    _Spec("turn_presses", "Press counts",
+          "How often each button was pressed over the recent turns, and how long the goal has been held.",
+          ("turns", "counts", "goal_turns"),
+          "In your last {turns} turns you pressed: {counts}. Your goal has stayed the same for the last "
+          "{goal_turns} of them."),
     _Spec("turn_actions", "Last actions section", "Heading above the last button presses.",
           ("actions",), "Your last actions:\n{actions}"),
-    _Spec("turn_screen_changed", "Screen changed line", "Whether the screen changed since the last look.",
-          ("changed",), "Screen changed since your last look: {changed}"),
+    _Spec("turn_screen_changed", "Screen changed line", "Whether the screen changed since the last turn.",
+          ("changed",), "Screen changed since your last turn: {changed}"),
     _Spec("turn_stuck", "Stuck line", "Shown when the stuck flag is set.",
-          (), "You seem stuck: try something different."),
+          (), "You seem stuck: what you have been doing is not working. The goal and notebook entries you followed in "
+          "your recent turns got you here: vote them down or forget them. Then try something you have not tried, "
+          "for example the buttons you have used least, several presses in a row."),
     _Spec("turn_memory", "Memory changes section",
-          "Memory bytes that changed since the last look (noise already hidden).",
+          "Memory bytes that changed since the last turn (noise already hidden).",
           ("changes",),
-          "Memory bytes that changed since your last look (old → new; bytes that change on "
+          "Memory bytes that changed since your last turn (old → new; bytes that change on "
           "their own are hidden):\n{changes}"),
     _Spec("turn_reads", "Memory reads section", "Results of the memory reads the bot asked for.",
           ("reads",), "Bytes you asked to read:\n{reads}"),
     _Spec("turn_problems", "Problems section", "Problems found in the bot's last answer.",
           ("problems",), "Problems with your last answer:\n{problems}"),
-    _Spec("turn_closing", "Closing request", "The last line of every slow look: what to answer.",
+    _Spec("turn_closing", "Closing request", "The last line of every slow turn: what to answer.",
           (),
           "Choose up to 12 button presses (or run a saved routine), update your notebook, and optionally ask to read memory next time. Vote on an entry only when this screen shows whether what you expected happened. The image is the current screen with a faint grid every 16 pixels."),
     _Spec("fast_failed_lesson", "Fast question failed lesson",

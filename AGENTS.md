@@ -20,8 +20,9 @@ disagree, the spec wins and this file should be fixed.
 5. **No rewinds; mistakes stand.** Save states are only for crash recovery and tests, never to undo
    a bad move. **RAM is read-only.**
 6. **Allowed generic aids:** stuck flag, grid overlay, screen-changed signal, memory diffs, bot-
-   written text routines, and RAM monitoring for Laya. Anything else that helps the bot needs the
-   owner's approval.
+   written text routines, RAM monitoring for Laya, and the press histogram (recent press counts
+   and how long the goal has been held, approved 2026-11-09). Anything else that helps the bot
+   needs the owner's approval.
 7. **Models:** Bonsai 2 9B is the default slow brain. The 27B is the escalation model, used when the
    bot is stuck twice in a row and on every look that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
    The admin page hot-swaps models per role without a restart.
@@ -106,6 +107,10 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - **Eviction:** it protects the 5 newest entries, then drops the lowest votes and least recently
     confirmed first. Evicting by `(votes, created)` killed every new 2-vote entry at once.
   - **Votes** are capped at 20, so superstitions can be voted out.
+  - **Stuck escalations halve votes** (owner-approved 2026-11-09): on each escalation for being
+    stuck, every entry except the 5 newest keeps half its votes (rounded down, at least 1); entries
+    that still work are voted back up. Without it, near-copies of one false lesson held 20 votes
+    each for hours and the bot stayed in a dead end (`docs/measurements/2026-11-stuck-analysis.md`).
   - **At most 2 adds per turn.**
   - **Dedupe** needs word Jaccard ≥ 0.75 and no button or number in the difference ("Press A…" and
     "Press B…" are different facts). A duplicate add is rejected and is **not** a vote: re-adding a

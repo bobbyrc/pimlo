@@ -7,7 +7,8 @@ import pytest
 from pimlo.config import Settings
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
 from pimlo.planner_client import PlannerError, PlanResult
-from pimlo.slow_brain import SCHEMA, SYSTEM, LookInput, SlowBrain, Turn, build_prompt, parse, serve_reads
+from pimlo.slow_brain import (SCHEMA, SYSTEM, LookInput, SlowBrain, Turn, _is_no_reply, _press_counts,
+                             build_prompt, parse, serve_reads)
 
 GAME_WORDS = re.compile(r"\b(pok[eé]mon|gym|trainer|route|badge|oak|pallet|red|blue|town|battle)\b", re.I)
 
@@ -24,8 +25,8 @@ def inp(**kw):
 def test_prompt_sections_and_no_game_words():
     text, png = build_prompt(inp())
     assert png[:4] == b"\x89PNG"
-    for h in ("Your notebook:", "Your last actions:", "Screen changed since your last look: yes",
-              "You seem stuck: try something different.", "Memory bytes that changed",
+    for h in ("Your notebook:", "Your last actions:", "Screen changed since your last turn: yes",
+              "You seem stuck: what you have been doing is not working.", "Memory bytes that changed",
               "Bytes you asked to read:\nC000: 01", "Problems with your last answer:\nbad",
               "Choose up to 12 button presses"):
         assert h in text
@@ -33,7 +34,7 @@ def test_prompt_sections_and_no_game_words():
     assert not GAME_WORDS.search(SYSTEM + text)
     text2, _ = build_prompt(inp(stuck=False, actions=[], read_results="", feedback=[], previous_memory=None))
     assert "stuck" not in text2 and "last actions" not in text2 and "Problems" not in text2
-    assert "Screen changed since your last look: yes" in text2
+    assert "Screen changed since your last turn: yes" in text2
 
 
 def test_parse_drops_invalid_items_and_reports_them():
@@ -243,3 +244,59 @@ def test_latest_instruction_leaves_history_but_older_entries_stay():
 def test_no_history_section_when_only_latest_instruction_is_in_history():
     text, _ = build_prompt(inp(operator_latest="x", operator_history=[("operator", "x")]))
     assert text.startswith(LATEST_HEAD + "x\n\n") and "Earlier conversation" not in text
+
+
+def test_press_counts_singles_with_zeros_then_combinations():
+    turns = [_turn(0, buttons=["RIGHT", "RIGHT", "A"]), _turn(1, buttons=["RIGHT+UP", "DOWN+LEFT"]),
+             _turn(2, buttons=["RIGHT+UP"])]
+    expected = "RIGHT 2, A 1, B 0, SELECT 0, START 0, UP 0, DOWN 0, LEFT 0; together: RIGHT+UP 2, DOWN+LEFT 1"
+    assert _press_counts(turns) == expected
+    assert _press_counts(turns + [_turn(3, buttons=["", "A"])]) == expected.replace("RIGHT 2, A 1", "A 2, RIGHT 2")
+
+
+def test_press_counts_line_uses_all_turns_and_goal_streak():
+    nb = Notebook()
+    nb.apply([{"op": "goal", "text": "g"}], 1.0)
+    turns = [_turn(i, buttons=["A"], goal="old") for i in range(6)] + [_turn(i, buttons=["B"], goal="g") for i in range(4)]
+    text, _ = build_prompt(inp(recent_turns=turns, notebook=nb))
+    assert "In your last 10 turns you pressed: " in text
+    assert "for the last 4 of them." in text
+    assert text.index("Your recent turns") < text.index("In your last 10 turns") < text.index("Your last actions:")
+    assert "In your last" not in build_prompt(inp(recent_turns=[]))[0]
+
+
+class ReplyFake(Fake):
+    def __init__(self, reply):
+        super().__init__()
+        self.reply = reply
+
+    def complete_json(self, system, user, img, schema, reasoning="on"):
+        self.schemas.append(schema)
+        return PlanResult({"thought": "x", "presses": [], "reply": self.reply}, None, 1.5, 7, 9, None)
+
+
+def test_reply_dropped_without_new_operator_message(tmp_path):
+    b = SlowBrain(ReplyFake("on it"), Settings(data_dir=tmp_path))
+    assert b.look(inp(operator_new=[]), False).reply == ""
+    assert b.look(inp(operator_new=["hi"]), False).reply == "on it"
+
+
+@pytest.mark.parametrize("reply", ["None", "{}"])
+def test_junk_reply_dropped_on_operator_turn(tmp_path, reply):
+    b = SlowBrain(ReplyFake(reply), Settings(data_dir=tmp_path))
+    assert b.look(inp(operator_new=["hi"]), False).reply == ""
+
+
+@pytest.mark.parametrize("text, junk", [('"None"', True), ("'null'", True), (" {} ", True), ("[]", True),
+                                        ("", True), ("None.", True), ("null!", True), ("ok.", False),
+                                        ("on it", False)])
+def test_is_no_reply(text, junk):
+    assert _is_no_reply(text) is junk
+
+
+def test_history_keeps_only_first_real_reply_after_each_operator_message():
+    hist = [("operator", "go up"), ("pimlo", "ok"), ("pimlo", "None"), ("pimlo", "exploring"), ("pimlo", "{}"),
+            ("operator", "go left"), ("pimlo", "{}")]
+    text, _ = build_prompt(inp(operator_history=hist))
+    section = text.split("Earlier conversation with your operator (oldest first):\n")[1].split("\n\n")[0]
+    assert section.split("\n") == ["- operator: go up", "- you: ok", "- operator: go left"]
