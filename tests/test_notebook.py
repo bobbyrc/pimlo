@@ -69,3 +69,39 @@ def test_round_trip(tmp_path):
     assert (m.entries, m.routines, m.named, m.fast, m.goal) == (n.entries, n.routines, n.named, n.fast, n.goal)
     m.apply([{"op": "add", "kind": "place", "text": "t2", "evidence": "e"}], 2.0)
     assert set(m.entries) == {"p1", "p2"}
+
+
+JUNK = [5, None, {}, [], ["b1"], {"a": 1}, 1.5, True]
+GOOD = {
+    "add": {"kind": "belief", "text": "t", "evidence": "e"}, "vote": {"id": "b1", "delta": 1},
+    "forget": {"id": "b1"}, "goal": {"text": "g"},
+    "routine": {"name": "r", "presses": [{"buttons": ["A"], "hold": 1, "wait": 0}]},
+    "name": {"name": "hp", "address": "0xC000"},
+    "fast": {"question": "q", "options": {"UP": "x"}},
+}
+
+
+def _snapshot(n):
+    return (dict(n.entries), n.goal, dict(n.routines), dict(n.named), n.fast)
+
+
+def _cases():
+    for op, fields in GOOD.items():
+        for field in fields:
+            for junk in JUNK:
+                if junk == fields[field]:
+                    continue
+                yield {"op": op, **fields, field: junk}
+    for junk in JUNK:
+        yield {"op": junk}
+    yield {"op": "routine", "name": "r", "presses": [{"buttons": [["A"]], "hold": 1, "wait": 0}]}
+    yield {"op": "routine", "name": "r", "presses": [{"buttons": "A", "hold": 1, "wait": 0}]}
+    yield {"op": "fast", "question": "q", "options": {"UP": 5}}
+    yield {"op": "fast", "question": "q", "options": {5: "x"}}
+
+
+@pytest.mark.parametrize("bad", list(_cases()), ids=lambda b: repr(b)[:60])
+def test_apply_never_raises_on_junk_fields(bad):
+    n = Notebook(); n.apply([{"op": "add", "kind": "belief", "text": "t", "evidence": "e"}], 1.0)
+    before = _snapshot(n)
+    assert len(n.apply([bad], 2.0)) == 1 and _snapshot(n) == before
