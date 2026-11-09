@@ -52,6 +52,10 @@ class FrameBus:
         del view
         _HEADER.pack_into(self._mm, 0, seq + 2, h, w)  # even: frame complete
 
+    def seq(self) -> int:
+        """Cheap change check for readers: sequence counter, no copy; 0 = nothing written yet."""
+        return _HEADER.unpack_from(self._mm, 0)[0]
+
     def read(self) -> tuple[int, np.ndarray | None]:
         for _ in range(_MAX_RETRIES + 1):
             s1, h, w = _HEADER.unpack_from(self._mm, 0)

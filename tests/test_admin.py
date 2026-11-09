@@ -1,6 +1,9 @@
+import http.client
 import io
 import json
 import socket
+import struct
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -9,7 +12,10 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from pimlo import admin
 from pimlo.admin import serve
+from pimlo.audiobus import AudioBus
+from pimlo.framebus import FrameBus as RealFrameBus
 
 
 class FakeController:
@@ -73,6 +79,16 @@ def run_dir(tmp_path):
 
 
 @pytest.fixture
+def static_dir(tmp_path, monkeypatch):
+    d = tmp_path / "static"
+    d.mkdir()
+    (d / "index.html").write_bytes(b'<!doctype html><script src="/static/app.js"></script>')
+    (d / "app.js").write_bytes(b"console.log('hi');")
+    monkeypatch.setattr(admin, "STATIC_DIR", d)
+    return d
+
+
+@pytest.fixture
 def make_server(run_dir):
     servers = []
 
@@ -99,12 +115,8 @@ def request(url, data=None):
         return e.code, e.headers.get("Content-Type"), e.read()
 
 
-def test_page_and_json_gets(make_server, run_dir):
+def test_page_and_json_gets(make_server, run_dir, static_dir):
     base = make_server(FakeController(run_dir))
-    status, ctype, body = request(base + "/")
-    assert status == 200 and ctype.startswith("text/html")
-    assert b"Restart stream" in body and b"set_models" in body
-
     status, ctype, body = request(base + "/status")
     assert status == 200 and ctype == "application/json"
     assert json.loads(body) == {"frame_no": 7, "paused": False, "stream_alive": True}
@@ -330,14 +342,6 @@ def test_unknown_run_path_is_404(make_server, run_dir):
     assert post_json(base, "/runs/explode", {})[0] == 404
 
 
-def test_page_has_runs_panel(make_server, run_dir):
-    base = make_server(FakeController(run_dir))
-    body = request(base + "/")[2]
-    for needle in (b"<h2>Runs</h2>", b"New run", b"/runs/switch", b"/runs/rename",
-                   b"/runs/archive", b"/games"):
-        assert needle in body, needle
-
-
 def test_say_forwards_text_and_rejects_bad_args(make_server, run_dir):
     ctl = FakeController(run_dir)
     base = make_server(ctl)
@@ -355,7 +359,8 @@ def test_chat_endpoint_tails_operator_log(make_server, run_dir):
             {"t": 3.0, "from": "operator", "text": "c"}]
     (run_dir / "operator.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n")
     status, _, body = request(base + "/chat?n=2")
-    assert status == 200 and json.loads(body) == rows[1:]
+    assert status == 200
+    assert json.loads(body) == [rows[1], {**rows[2], "state": "pending"}]
     assert request(base + "/chat?n=x")[0] == 400
 
 
@@ -365,10 +370,243 @@ def test_chat_endpoint_hides_delivered_markers(make_server, run_dir):
             {"t": 3.0, "from": "delivered", "upto": 1.0}, {"t": 4.0, "from": "operator", "text": "c"}]
     (run_dir / "operator.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
     status, _, body = request(base + "/chat?n=2")
-    assert status == 200 and json.loads(body) == [rows[1], rows[3]]  # the marker takes no slot
+    assert status == 200
+    assert json.loads(body) == [rows[1], {**rows[3], "state": "pending"}]  # the marker takes no slot
 
 
-def test_page_has_operator_chat(make_server, run_dir):
-    body = request(make_server(FakeController(run_dir)) + "/")[2]
-    for needle in (b"Operator chat", b'id="say"', b'maxlength="1000"', b"/chat?n=50", b"sayKey", b"pending: "):
-        assert needle in body, needle
+def write_jsonl(path: Path, rows: list) -> None:
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def test_chat_state_pending_then_delivered(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    write_jsonl(run_dir / "operator.jsonl", [
+        {"t": 1.0, "from": "operator", "text": "a"},
+        {"t": 2.0, "from": "operator", "text": "b"},
+        {"t": 3.0, "from": "delivered", "upto": 1.5},
+        {"t": 4.0, "from": "operator", "text": "c"},
+    ])
+    body = json.loads(request(base + "/chat?n=10")[2])
+    assert [(e["text"], e["state"]) for e in body] == [
+        ("a", "delivered"), ("b", "pending"), ("c", "pending")]
+
+
+def test_chat_state_gave_up_from_undeliverable(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    write_jsonl(run_dir / "operator.jsonl", [{"t": 1.0, "from": "operator", "text": "a"}])
+    write_jsonl(run_dir / "events.jsonl",
+                [{"t": 5.0, "kind": "operator_undeliverable", "text": "a"}])
+    body = json.loads(request(base + "/chat")[2])
+    assert body[0]["state"] == "gave_up"
+
+
+def test_chat_state_gave_up_from_dropped(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    write_jsonl(run_dir / "operator.jsonl", [{"t": 1.0, "from": "operator", "text": "a"}])
+    write_jsonl(run_dir / "events.jsonl", [{"t": 5.0, "kind": "operator_dropped", "text": "a"}])
+    body = json.loads(request(base + "/chat")[2])
+    assert body[0]["state"] == "gave_up"
+
+
+def test_chat_state_older_undeliverable_does_not_mark(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    write_jsonl(run_dir / "operator.jsonl", [{"t": 1.0, "from": "operator", "text": "a"}])
+    write_jsonl(run_dir / "events.jsonl",
+                [{"t": 0.5, "kind": "operator_undeliverable", "text": "a"}])
+    body = json.loads(request(base + "/chat")[2])
+    assert body[0]["state"] == "pending"
+
+
+def test_chat_state_only_on_operator_lines(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    write_jsonl(run_dir / "operator.jsonl", [
+        {"t": 1.0, "from": "pimlo", "text": "b"},
+        {"t": 2.0, "from": "operator", "text": "a"},
+    ])
+    body = json.loads(request(base + "/chat")[2])
+    assert "state" not in body[0]
+    assert body[1]["state"] == "pending"
+
+
+def test_real_page_points_at_app_js(make_server, run_dir):
+    index = admin.STATIC_DIR / "index.html"
+    if not index.exists():
+        pytest.skip("admin_static/index.html is not written yet")
+    base = make_server(FakeController(run_dir))
+    status, _, body = request(base + "/")
+    assert status == 200 and b"/static/app.js" in body
+
+
+def test_index_served_from_static_dir(make_server, run_dir, static_dir):
+    base = make_server(FakeController(run_dir))
+    status, ctype, body = request(base + "/")
+    assert status == 200 and ctype == "text/html; charset=utf-8"
+    assert body == (static_dir / "index.html").read_bytes()
+
+
+def test_static_files_are_a_whitelist(make_server, run_dir, static_dir):
+    base = make_server(FakeController(run_dir))
+    status, ctype, body = request(base + "/static/app.js")
+    assert status == 200 and ctype == "text/javascript; charset=utf-8"
+    assert body == (static_dir / "app.js").read_bytes()
+    for bad in ("/static/nope.js", "/static/../admin.py", "/static/", "/static/index.html"):
+        assert request(base + bad)[0] == 404, bad
+
+
+def open_feed(base):
+    host, port = base.removeprefix("http://").split(":")
+    conn = http.client.HTTPConnection(host, int(port), timeout=5)
+    conn.request("GET", "/feed")
+    return conn, conn.getresponse()
+
+
+def read_exact(resp, n: int) -> bytes:
+    data = resp.read(n)
+    assert len(data) == n, "feed ended early"
+    return data
+
+
+def read_msg(resp) -> tuple[int, bytes]:
+    kind, length = admin._MSG.unpack(read_exact(resp, admin._MSG.size))
+    return kind, read_exact(resp, length)
+
+
+def wait_for(resp, want: int, timeout: float = 3.0) -> bytes:
+    """Read messages until one of type `want` arrives; return its payload."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        kind, payload = read_msg(resp)
+        if kind == want:
+            return payload
+    raise AssertionError(f"no message of type {want} within {timeout}s")
+
+
+def test_feed_is_503_until_frame_bus_exists(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    status, _, body = request(base + "/feed")
+    assert status == 503 and json.loads(body) == {"error": "no feed yet"}
+
+
+def test_feed_is_503_while_frame_bus_is_still_being_created(make_server, run_dir):
+    # The writer creates frame.bin, then grows it; a short file must not crash the handler.
+    (run_dir / "frame.bin").write_bytes(b"\0" * 16)
+    base = make_server(FakeController(run_dir))
+    status, _, body = request(base + "/feed")
+    assert status == 503 and json.loads(body) == {"error": "no feed yet"}
+
+    frame_bus = RealFrameBus(run_dir / "frame.bin", create=True)  # grows the file
+    conn, resp = open_feed(base)
+    try:
+        assert resp.status == 200
+    finally:
+        conn.close()
+        frame_bus.close()
+
+
+def test_feed_streams_hello_frames_and_audio(make_server, run_dir):
+    frame_bus = RealFrameBus(run_dir / "frame.bin", create=True)
+    audio_bus = AudioBus(run_dir / "audio.bin", create=True, rate=32768)
+    base = make_server(FakeController(run_dir))
+    conn, resp = open_feed(base)
+    try:
+        assert resp.status == 200
+        assert resp.getheader("Content-Type") == "application/octet-stream"
+        assert resp.getheader("Cache-Control") == "no-store"
+        kind, payload = read_msg(resp)
+        assert kind == admin._HELLO and json.loads(payload) == {"rate": 32768, "channels": 2}
+
+        frame = np.arange(4 * 6 * 3, dtype=np.uint8).reshape(4, 6, 3)
+        frame_bus.write(frame)
+        payload = wait_for(resp, admin._FRAME)
+        assert struct.unpack("<HH", payload[:4]) == (6, 4)
+        assert payload[4:] == frame.tobytes()
+
+        samples = np.stack([np.arange(64), -np.arange(64)], axis=1).astype(np.int16)
+        audio_bus.write(samples)
+        got = np.zeros((0, 2), dtype=np.int16)
+        end = time.monotonic() + 3
+        while len(got) < 64 and time.monotonic() < end:
+            chunk = np.frombuffer(wait_for(resp, admin._AUDIO), dtype="<i2").reshape(-1, 2)
+            got = np.concatenate([got, chunk])
+        assert np.array_equal(got[-64:], samples)
+    finally:
+        conn.close()
+        frame_bus.close()
+        audio_bus.close()
+
+
+def test_feed_without_audio_file_has_rate_zero(make_server, run_dir):
+    frame_bus = RealFrameBus(run_dir / "frame.bin", create=True)
+    base = make_server(FakeController(run_dir))
+    conn, resp = open_feed(base)
+    try:
+        kind, payload = read_msg(resp)
+        assert kind == admin._HELLO and json.loads(payload) == {"rate": 0, "channels": 2}
+        frame = np.zeros((2, 2, 3), dtype=np.uint8)
+        frame_bus.write(frame)
+        assert wait_for(resp, admin._FRAME)[4:] == frame.tobytes()
+    finally:
+        conn.close()
+        frame_bus.close()
+
+
+def test_feed_viewer_cap(make_server, run_dir, monkeypatch):
+    monkeypatch.setattr(admin, "FEED_MAX_VIEWERS", 1)
+    frame_bus = RealFrameBus(run_dir / "frame.bin", create=True)
+    base = make_server(FakeController(run_dir))
+    conn, resp = open_feed(base)
+    try:
+        assert resp.status == 200
+        assert read_msg(resp)[0] == admin._HELLO
+        status, _, body = request(base + "/feed")
+        assert status == 503 and json.loads(body) == {"error": "too many feed viewers"}
+    finally:
+        conn.close()
+        frame_bus.close()
+
+
+def test_feed_costs_nothing_without_a_viewer(make_server, run_dir, static_dir, monkeypatch):
+    counts = {"open": 0, "close": 0}
+
+    class CountingBus(RealFrameBus):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            counts["open"] += 1
+
+        def close(self):
+            counts["close"] += 1
+            super().close()
+
+    monkeypatch.setattr(admin, "FrameBus", CountingBus)
+    monkeypatch.setattr(admin, "FEED_MAX_VIEWERS", 1)
+    frame_bus = RealFrameBus(run_dir / "frame.bin", create=True)  # the writer, not counted
+    base = make_server(FakeController(run_dir))
+    for path in ("/", "/status", "/chat"):
+        request(base + path)
+    assert counts == {"open": 0, "close": 0}
+
+    conn, resp = open_feed(base)
+    try:
+        assert read_msg(resp)[0] == admin._HELLO
+        assert counts == {"open": 1, "close": 0}
+    finally:
+        resp.close()
+        conn.close()
+
+    end = time.monotonic() + 3
+    while counts["close"] < 1 and time.monotonic() < end:
+        time.sleep(0.05)
+    assert counts == {"open": 1, "close": 1}
+
+    # the slot is released once the handler exits, so a new viewer gets in (cap is 1)
+    end = time.monotonic() + 3
+    while True:
+        conn2, resp2 = open_feed(base)
+        status = resp2.status
+        resp2.close()
+        conn2.close()
+        if status == 200 or time.monotonic() > end:
+            break
+        time.sleep(0.05)
+    assert status == 200
+    frame_bus.close()

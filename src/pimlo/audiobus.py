@@ -4,6 +4,7 @@ The bot appends every stepped frame's stereo samples to a fixed-size ring in a f
 keeps its own read position, so the writer never waits. A reader more than MAX_LAG_S behind jumps
 forward to TARGET_LAG_S behind the writer, so sound stays close to live. A reader with nothing new
 gets silence, so a stall shows as a gap rather than a hang.
+A reader that wants only the audio it has not yet seen, with no padding, calls read_new.
 """
 
 import mmap
@@ -59,22 +60,28 @@ class AudioBus:
         del ring
         _HEADER.pack_into(self._mm, 0, total + n_all, rate)  # data first, then the counter
 
-    def read(self, n: int) -> np.ndarray:
-        out = np.zeros((n, 2), dtype=np.int16)
+    def read_new(self, max_n: int = CAP // 2) -> np.ndarray:
         total, rate = _HEADER.unpack_from(self._mm, 0)
         if rate == 0:
-            return out
+            return np.zeros((0, 2), dtype=np.int16)
         if self._pos is None or total < self._pos or total - self._pos > int(MAX_LAG_S * rate):
             self._pos = max(0, total - int(TARGET_LAG_S * rate))
-        take = min(n, total - self._pos)
+        take = min(max_n, total - self._pos)
+        out = np.zeros((take, 2), dtype=np.int16)
         if take > 0:
             ring = np.ndarray((CAP, 2), dtype=np.int16, buffer=self._mm, offset=_HDR_SIZE)
             start = self._pos % CAP
             first = min(take, CAP - start)
             out[:first] = ring[start:start + first]
-            out[first:take] = ring[:take - first]
+            out[first:] = ring[:take - first]
             del ring
         self._pos += take
+        return out
+
+    def read(self, n: int) -> np.ndarray:
+        got = self.read_new(n)
+        out = np.zeros((n, 2), dtype=np.int16)
+        out[:len(got)] = got
         return out
 
     def close(self) -> None:
