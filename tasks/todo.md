@@ -10,7 +10,7 @@ Spec: docs/superpowers/specs/2026-11-08-pimlo-emulator-bot-design.md (revision 2
 
 ## Open going into Plan 2
 - [ ] **Decide how Laya earns its place:** live-slot direction questions scored 5/10, all low-confidence (p 0.30–0.55). Options to test: Snake-demo-style descriptions with a single clear cue, coarser choices, the GPU 1,024-token bundle, or batching.
-- [ ] Owner: paste the LM Studio token into `~/.config/pimlo/secrets.env` on apple, then run `uv run pytest -m aspen` there.
+- [x] apple can reach Bonsai with its token (`pytest -m aspen` 2 passed on apple, 2026-11-08).
 - [ ] Measure real slow-brain prompts (notebook + diffs + raw reads), not just the 282-token probe prompt.
 - [ ] Verify Gen 1 HP values against a real party once the bot has a starter (test currently xfails).
 
