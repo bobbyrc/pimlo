@@ -86,13 +86,13 @@ def envelope(content, **extra):
 
 
 def test_request_shape(fake_server):
-    c = PlannerClient(fake_server.url, "k", 5)
+    c = PlannerClient(fake_server.url, "m", "k", 5)
     c.complete_json("sys", "hi", b"\x89PNG..", {"type": "object"})
     req = fake_server.last
     assert req.path == "/v1/chat/completions"
     assert req.headers["Authorization"] == "Bearer k"
     body = req.json
-    assert body["model"] == "bonsai"
+    assert body["model"] == "m"
     assert body["reasoning_effort"] == "medium"
     assert body["response_format"]["type"] == "json_schema"
     assert body["response_format"]["json_schema"]["schema"] == {"type": "object"}
@@ -111,7 +111,7 @@ def test_parses_content_usage_and_timings(fake_server):
             "timings": {"predicted_per_second": 31.5},
         }
     )
-    r = PlannerClient(fake_server.url, None, 5).complete_json("s", "u", None, {})
+    r = PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
     assert r.data == {"goal": "x"} and r.reasoning == "because"
     assert (r.prompt_tokens, r.completion_tokens, r.tokens_per_s) == (900, 120, 31.5)
     assert r.latency_s >= 0
@@ -119,18 +119,18 @@ def test_parses_content_usage_and_timings(fake_server):
 
 def test_missing_optional_fields_are_none(fake_server):
     fake_server.reply(envelope('{"goal": "x"}'))
-    r = PlannerClient(fake_server.url, None, 5).complete_json("s", "u", None, {})
+    r = PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
     assert r.reasoning is None
     assert (r.prompt_tokens, r.completion_tokens, r.tokens_per_s) == (None, None, None)
 
 
 def test_no_api_key_omits_auth_header(fake_server):
-    PlannerClient(fake_server.url, None, 5).complete_json("s", "u", None, {})
+    PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
     assert "Authorization" not in fake_server.last.headers
 
 
 def test_no_image_sends_text_only(fake_server):
-    PlannerClient(fake_server.url, None, 5).complete_json("s", "u", None, {})
+    PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
     parts = fake_server.last.json["messages"][1]["content"]
     assert [p["type"] for p in parts] == ["text"]
 
@@ -138,43 +138,43 @@ def test_no_image_sends_text_only(fake_server):
 def test_empty_content(fake_server):
     fake_server.reply(envelope(""))
     with pytest.raises(PlannerError):
-        PlannerClient(fake_server.url, None, 5).complete_json("s", "u", None, {})
+        PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
 
 
 def test_non_json_content(fake_server):
     fake_server.reply(envelope("Sure! goal: x"))
     with pytest.raises(PlannerError):
-        PlannerClient(fake_server.url, None, 5).complete_json("s", "u", None, {})
+        PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
 
 
 def test_non_object_json_content(fake_server):
     fake_server.reply(envelope("[1, 2]"))
     with pytest.raises(PlannerError):
-        PlannerClient(fake_server.url, None, 5).complete_json("s", "u", None, {})
+        PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
 
 
 def test_malformed_envelope(fake_server):
     fake_server.reply({"choices": []})
     with pytest.raises(PlannerError):
-        PlannerClient(fake_server.url, None, 5).complete_json("s", "u", None, {})
+        PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
 
 
 def test_non_json_http_body(fake_server):
     fake_server.reply("<html>nope</html>")
     with pytest.raises(PlannerError):
-        PlannerClient(fake_server.url, None, 5).complete_json("s", "u", None, {})
+        PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
 
 
 def test_http_500(fake_server):
     fake_server.reply({"error": "boom"}, status=500)
     with pytest.raises(PlannerError, match="500"):
-        PlannerClient(fake_server.url, None, 5).complete_json("s", "u", None, {})
+        PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
 
 
 def test_http_error_does_not_leak_api_key(fake_server):
     fake_server.reply({"error": "boom"}, status=500)
     with pytest.raises(PlannerError) as exc:
-        PlannerClient(fake_server.url, "sk-secret-123", 5).complete_json("s", "u", None, {})
+        PlannerClient(fake_server.url, "m", "sk-secret-123", 5).complete_json("s", "u", None, {})
     assert "sk-secret-123" not in str(exc.value)
 
 
@@ -182,7 +182,7 @@ def test_timeout_raises_within_deadline(fake_server):
     fake_server.reply(DEFAULT_BODY, delay_s=2)
     start = time.monotonic()
     with pytest.raises(PlannerError):
-        PlannerClient(fake_server.url, None, 0.3).complete_json("s", "u", None, {})
+        PlannerClient(fake_server.url, "m", None, 0.3).complete_json("s", "u", None, {})
     assert time.monotonic() - start < 1.5
 
 
@@ -191,7 +191,7 @@ def test_connection_refused():
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]  # bound then closed: nothing listens on it
     with pytest.raises(PlannerError):
-        PlannerClient(f"http://127.0.0.1:{port}", None, 5).complete_json("s", "u", None, {})
+        PlannerClient(f"http://127.0.0.1:{port}", "m", None, 5).complete_json("s", "u", None, {})
 
 
 def test_dribbled_body_respects_total_deadline(fake_server):
@@ -201,20 +201,20 @@ def test_dribbled_body_respects_total_deadline(fake_server):
     fake_server.reply_raw([head] + [b"x"] * 20, interval_s=0.1)
     start = time.monotonic()
     with pytest.raises(PlannerError):
-        PlannerClient(fake_server.url, None, 0.5).complete_json("s", "u", None, {})
+        PlannerClient(fake_server.url, "m", None, 0.5).complete_json("s", "u", None, {})
     assert time.monotonic() - start < 1.5
 
 
 def test_connection_closed_mid_response_raises(fake_server):
     fake_server.reply_raw([b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n", b'{"choices"'])
     with pytest.raises(PlannerError):
-        PlannerClient(fake_server.url, None, 5).complete_json("s", "u", None, {})
+        PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
 
 
 def test_malformed_status_line_raises(fake_server):
     fake_server.reply_raw([b"NOT HTTP AT ALL\r\n\r\n"])
     with pytest.raises(PlannerError):
-        PlannerClient(fake_server.url, None, 5).complete_json("s", "u", None, {})
+        PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
 
 
 def test_dribbled_headers_respect_total_deadline(fake_server):
@@ -223,5 +223,5 @@ def test_dribbled_headers_respect_total_deadline(fake_server):
     fake_server.reply_raw([b"HTTP/1.1 200 OK\r\n", b"X-Pad: "] + [b"a"] * 20, interval_s=0.1)
     start = time.monotonic()
     with pytest.raises(PlannerError, match="exceeded timeout_s"):
-        PlannerClient(fake_server.url, None, 0.5).complete_json("s", "u", None, {})
+        PlannerClient(fake_server.url, "m", None, 0.5).complete_json("s", "u", None, {})
     assert time.monotonic() - start < 1.5

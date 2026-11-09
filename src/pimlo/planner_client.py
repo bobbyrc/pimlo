@@ -30,10 +30,11 @@ class PlanResult:
 
 
 class PlannerClient:
-    """Calls the Bonsai planner on llama-server's OpenAI-compatible chat endpoint."""
+    """Calls the Bonsai planner on an OpenAI-compatible chat endpoint (LM Studio)."""
 
-    def __init__(self, base_url: str, api_key: str | None, timeout_s: float):
+    def __init__(self, base_url: str, model: str, api_key: str | None, timeout_s: float):
         self.base_url = base_url.rstrip("/")
+        self.model = model
         self.api_key = api_key
         self.timeout_s = timeout_s
 
@@ -87,7 +88,7 @@ class PlannerClient:
             url = "data:image/png;base64," + base64.b64encode(image_png).decode()
             user_content.append({"type": "image_url", "image_url": {"url": url}})
         body = {
-            "model": "bonsai",
+            "model": self.model,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user_content},

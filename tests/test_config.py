@@ -4,7 +4,8 @@ from pimlo.config import load_settings
 def test_defaults_without_env_or_file(tmp_path):
     s = load_settings(env={}, secrets_path=tmp_path / "missing.env")
     assert s.game == "PokemonRed-GameBoy"
-    assert s.planner_url == "http://aspen.local.example.com:8080"
+    assert s.planner_url == "http://aspen.local.example.com:1234"
+    assert s.planner_model == "ternary-bonsai-2-27b"
     assert s.bonsai_server_api_key is None
 
 
@@ -36,3 +37,8 @@ def test_empty_secret_value_is_none(tmp_path):
     p = tmp_path / "secrets.env"
     p.write_text("TWITCH_STREAM_KEY=\n")
     assert load_settings(env={}, secrets_path=p).twitch_stream_key is None
+
+
+def test_planner_model_env_override(tmp_path):
+    s = load_settings(env={"PIMLO_PLANNER_MODEL": "x"}, secrets_path=tmp_path / "x")
+    assert s.planner_model == "x"
