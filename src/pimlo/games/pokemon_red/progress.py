@@ -52,8 +52,20 @@ _BADGE_NAMES = [
     "Earth Badge",
 ]
 _PHASES = {0: "overworld", 1: "wild_battle", 2: "trainer_battle", 0xFF: "blacked_out"}
+# EVENT_BEAT_* flags for wild or static Pokémon, not trainers.
+_NOT_TRAINERS = (
+    "ARTICUNO",
+    "ZAPDOS",
+    "MOLTRES",
+    "MEWTWO",
+    "SNORLAX",
+    "VOLTORB",
+    "GHOST_MAROWAK",
+)
 _BEAT_FLAGS = [
-    flag for name, flag in EVENT_FLAGS.items() if name.startswith("EVENT_BEAT_")
+    flag
+    for name, flag in EVENT_FLAGS.items()
+    if name.startswith("EVENT_BEAT_") and not any(s in name for s in _NOT_TRAINERS)
 ]
 
 # (id, label, kind, detection). Detection: ("flag", EVENT_NAME) | ("town", MAP_NAME) |
