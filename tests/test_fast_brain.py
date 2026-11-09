@@ -35,3 +35,33 @@ def test_decide_tie_first_option():
 
     fq = FastQuestion("?", {"UP": "a", "DOWN": "b"})
     assert decide(fq, {}, Fake())[0] == "UP"
+
+
+class _Recorder:
+    def __init__(self):
+        self.calls = []
+
+    def yes_no_batch(self, states, q):
+        self.calls.append((states, q))
+        return [0.5] * len(states)
+
+
+def test_decide_fills_question_slots():
+    rec = _Recorder()
+    fq = FastQuestion("Closer to {tx}?", {"UP": "up {y}"})
+    decide(fq, {"tx": 9, "y": 2}, rec)
+    assert rec.calls[0][1] == "Closer to 9?"
+
+
+def test_decide_unknown_question_slot_raises_before_decider():
+    rec = _Recorder()
+    fq = FastQuestion("{y} < {nope}", {"UP": "up {y}"})
+    with pytest.raises(TemplateError, match="nope"):
+        decide(fq, {"y": 1}, rec)
+    assert rec.calls == []
+
+
+def test_decide_empty_options_raises():
+    fq = FastQuestion("?", {})
+    with pytest.raises(TemplateError, match="no options"):
+        decide(fq, {}, _Recorder())

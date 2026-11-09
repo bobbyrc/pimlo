@@ -31,6 +31,9 @@ class FastQuestion:
 
 
 def decide(fq: FastQuestion, values: dict[str, int], decider) -> tuple[str, dict[str, float]]:
+    if not fq.options:
+        raise TemplateError("no options")
+    question = fill(fq.question, values)
     states = [fill(t, values) for t in fq.options.values()]
-    probs = dict(zip(fq.options, decider.yes_no_batch(states, fq.question)))
+    probs = dict(zip(fq.options, decider.yes_no_batch(states, question)))
     return max(probs, key=probs.get), probs  # max keeps the first of equal values
