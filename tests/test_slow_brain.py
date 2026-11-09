@@ -84,12 +84,18 @@ class Fake:
         self.calls.append((self.model, reasoning))
         if self.exc:
             raise self.exc
-        return PlanResult({"thought": "x", "presses": []}, None, 1.5, 7, None, None)
+        return PlanResult({"thought": "x", "presses": []}, None, 1.5, 7, 9, None)
 
 
 def test_failed_call_returns_empty_decision():
     d = SlowBrain(Fake(PlannerError("boom")), Settings()).look(inp(), False)
     assert d.presses == [] and any("boom" in p for p in d.problems)
+    assert d.completion_tokens is None
+
+
+def test_completion_tokens_filled():
+    d = SlowBrain(Fake(), Settings()).look(inp(), False)
+    assert (d.prompt_tokens, d.completion_tokens) == (7, 9)
 
 
 def test_escalate_uses_escalation_model():

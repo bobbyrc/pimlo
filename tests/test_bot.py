@@ -50,7 +50,7 @@ class FakeBrain:
     def look(self, inp, escalate):
         self.calls.append(escalate)
         time.sleep(self.delay)
-        return SlowDecision("t", list(self.presses), [], [], [], "m", 0.0, None)
+        return SlowDecision("t", list(self.presses), [], [], [], "m", 0.0, None, None)
 
 
 class FakeFast:
@@ -297,3 +297,112 @@ def test_bot_smoke_fast_mode(emu, tmp_path):
     bot.run(duration_s=120)
     assert bot.loop.error is None
     assert any(e["kind"] == "look" for e in events(tmp_path))
+
+
+def stop_join(bot, t):
+    bot.stop()
+    t.join(5)
+
+
+def kinds(run_dir):
+    return [e["kind"] for e in events(run_dir)]
+
+
+class SettingsBrain(FakeBrain):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        from pimlo.config import Settings
+        self.settings = Settings()
+
+
+def test_look_events_and_png(tmp_path):
+    bot = Bot(FakeEmu(), SettingsBrain([Press(frozenset({"B", "UP"}), 1, 0)]), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "look" in kinds(tmp_path))
+    stop_join(bot, t)
+    ev = events(tmp_path)
+    assert (tmp_path / "look.png").read_bytes()[:4] == b"\x89PNG"
+    start = next(e for e in ev if e["kind"] == "look_start")
+    assert start["model"] == bot.slow_brain.settings.slow_model and start["escalated"] is False
+    look = next(e for e in ev if e["kind"] == "look")
+    assert look["buttons"] == ["B+UP"] and look["goal"] is None
+    assert look["prompt_tokens"] is None and look["completion_tokens"] is None
+
+
+def test_frame_sink_disabled_on_error(tmp_path):
+    calls = []
+
+    def sink(frame):
+        calls.append(frame.shape)
+        raise RuntimeError("nope")
+
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False, frame_sink=sink)
+    t = run_bg(bot)
+    wait_until(lambda: calls and bot.loop.latest().frame_no > 50)
+    time.sleep(0.1)
+    stop_join(bot, t)
+    assert len(calls) == 1 and kinds(tmp_path).count("frame_sink_failed") == 1
+
+
+def test_frame_sink_receives_frames(tmp_path):
+    calls = []
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False, frame_sink=calls.append)
+    t = run_bg(bot)
+    wait_until(lambda: len(calls) > 5)
+    stop_join(bot, t)
+
+
+def test_pause_resume_look_now(tmp_path):
+    brain = FakeBrain(presses=[Press(frozenset({"A"}), 1, 0)])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False, look_every_s=1e9)
+    t = run_bg(bot)
+    wait_until(lambda: len(brain.calls) >= 1)
+    bot.command("pause")
+    wait_until(lambda: bot.status()["paused"])
+    n = len(brain.calls)
+    bot.command("look_now")
+    time.sleep(0.2)
+    assert len(brain.calls) == n  # paused: no looks
+    bot.command("resume")
+    wait_until(lambda: len(brain.calls) > n)
+    stop_join(bot, t)
+    k = kinds(tmp_path)
+    assert "paused" in k and "resumed_play" in k
+    cmds = [e for e in events(tmp_path) if e["kind"] == "command"]
+    assert [c["name"] for c in cmds][:2] == ["pause", "look_now"]
+
+
+def test_look_now_triggers_look(tmp_path):
+    brain = FakeBrain(presses=[Press(frozenset({"A"}), 1, 0)])
+    bot = Bot(FakeEmu(), brain, FakeFast(), tmp_path, realtime=False, look_every_s=1e9)
+    bot.notebook.fast = FastQuestion("q", {"B": "b"})
+    t = run_bg(bot)
+    wait_until(lambda: len(brain.calls) >= 1)
+    n = len(brain.calls)
+    bot.command("look_now")
+    wait_until(lambda: len(brain.calls) > n)
+    stop_join(bot, t)
+
+
+def test_reset_is_not_supported(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    bot.command("reset")
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "command_failed" in kinds(tmp_path))
+    stop_join(bot, t)
+    e = next(e for e in events(tmp_path) if e["kind"] == "command_failed")
+    assert e["name"] == "reset" and "not supported" in e["error"]
+    assert "reset" not in kinds(tmp_path)
+
+
+def test_set_models(tmp_path):
+    bot = Bot(FakeEmu(), SettingsBrain(), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    bot.command("set_models", slow="a")
+    wait_until(lambda: (tmp_path / "models.json").exists())
+    bot.command("set_models", escalation="b")
+    wait_until(lambda: bot.status()["escalation_model"] == "b")
+    stop_join(bot, t)
+    st = bot.status()
+    assert (st["slow_model"], st["escalation_model"]) == ("a", "b")
+    assert json.loads((tmp_path / "models.json").read_text()) == {"slow": "a", "escalation": "b"}
