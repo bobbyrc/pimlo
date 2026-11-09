@@ -23,6 +23,7 @@
     <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     <key>HOME</key><string>/Users/you</string>
     <key>PIMLO_PLANNER_URL</key><string>http://100.64.0.1:1234</string>
+    <key>PIMLO_ADMIN_HOSTS</key><string>apple.local.example.com</string>
   </dict>
   <key>StandardOutPath</key><string>/Users/you/.local/share/pimlo/launchd.log</string>
   <key>StandardErrorPath</key><string>/Users/you/.local/share/pimlo/launchd.log</string>

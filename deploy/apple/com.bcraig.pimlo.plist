@@ -16,6 +16,7 @@
   <dict>
     <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string>
     <key>HOME</key><string>/Users/you</string>
+    <key>PIMLO_ADMIN_HOSTS</key><string>apple.local.example.com</string>
   </dict>
 </dict>
 </plist>

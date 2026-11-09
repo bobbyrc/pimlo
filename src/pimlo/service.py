@@ -305,7 +305,7 @@ def main(argv: list[str] | None = None, ready: Callable[[Service, object], None]
     bot = botmod.Bot(emu, brain, fast_loop, run_dir, realtime=not args.fast, frame_sink=bus.write,
                      audio_sink=abus.write)
     svc = Service(bot, s, run_dir, args.encoder, store, run)
-    server = admin.serve(svc, "0.0.0.0", args.port)
+    server = admin.serve(svc, "0.0.0.0", args.port, s.admin_hosts)
     if not args.no_stream:
         svc.start_monitor()
     watch_stop = threading.Event()

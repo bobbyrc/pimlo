@@ -104,8 +104,8 @@ def static_dir(tmp_path, monkeypatch):
 def make_server(run_dir):
     servers = []
 
-    def make(ctl: FakeController):
-        server = serve(ctl, "127.0.0.1", 0)
+    def make(ctl: FakeController, admin_hosts=()):
+        server = serve(ctl, "127.0.0.1", 0, admin_hosts)
         servers.append(server)
         return f"http://127.0.0.1:{server.server_address[1]}"
 
@@ -231,7 +231,7 @@ def raw_post_status(base, headers: str, path: str = "/command") -> int:
     """Send only the request head (no body) and return the status code."""
     host, port = base.removeprefix("http://").split(":")
     with socket.create_connection((host, int(port)), timeout=5) as sock:
-        head = "POST {} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n{}\r\n"
+        head = "POST {} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n{}\r\n"
         sock.sendall(head.format(path, headers).encode())
         status_line = sock.makefile("rb").readline()
     return int(status_line.split()[1])
@@ -780,3 +780,126 @@ def test_origin_check_runs_after_404(make_server, run_dir):
     base = make_server(FakeController(run_dir))
     headers = {"Content-Type": "application/json", "Origin": "http://evil.example"}
     assert post_with_headers(base, "/nope", b"{}", headers)[0] == 404
+
+
+HOST_NAMES = {"localhost", "testbox", "testbox.local", "apple.local.example.com"}
+
+
+@pytest.mark.parametrize("header", [
+    "127.0.0.1", "10.0.0.5:8787", "[::1]", "[::1]:8787", "localhost", "LOCALHOST:8787",
+    "localhost.", "testbox:8787", "Apple.Local.Example.COM:8787",
+])
+def test_host_allowed_accepts_ips_and_known_names(header):
+    assert admin.host_allowed(header, frozenset(HOST_NAMES))
+
+
+@pytest.mark.parametrize("header", [
+    "evil.example", "evil.example:8787", "", None, "::1", "[::1", "localhost:abc",
+    "1.2.3.4.5", "localhost:", "localhost..", "testbox.evil.example", "[::1]x",
+])
+def test_host_allowed_refuses_everything_else(header):
+    assert not admin.host_allowed(header, frozenset(HOST_NAMES))
+
+
+def with_host(base, method, path, host, body: bytes | None = None):
+    """Send one request with an explicit Host header; return (status, body bytes)."""
+    port = int(base.rsplit(":", 1)[1])
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    headers = {"Host": host}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    conn.request(method, path, body=body, headers=headers)
+    resp = conn.getresponse()
+    data = resp.read()
+    conn.close()
+    return resp.status, data
+
+
+@pytest.fixture
+def testbox(monkeypatch):
+    monkeypatch.setattr(admin.socket, "gethostname", lambda: "testbox")
+
+
+@pytest.mark.parametrize("name", ["127.0.0.1", "localhost", "testbox", "testbox.local",
+                                  "apple.local.example.com"])
+def test_listed_hosts_get_200(make_server, run_dir, testbox, name):
+    base = make_server(FakeController(run_dir), admin_hosts=["apple.local.example.com"])
+    port = base.rsplit(":", 1)[1]
+    assert with_host(base, "GET", "/status", f"{name}:{port}")[0] == 200
+
+
+def test_unlisted_host_gets_403_json_on_get(make_server, run_dir, testbox):
+    base = make_server(FakeController(run_dir), admin_hosts=["apple.local.example.com"])
+    port = base.rsplit(":", 1)[1]
+    status, data = with_host(base, "GET", "/status", f"evil.example:{port}")
+    assert status == 403 and json.loads(data) == {"error": "host not allowed"}
+
+
+def test_unlisted_host_post_never_reaches_controller(make_server, run_dir, testbox):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl, admin_hosts=["apple.local.example.com"])
+    port = base.rsplit(":", 1)[1]
+    body = json.dumps({"name": "pause", "args": {}}).encode()
+    status, data = with_host(base, "POST", "/command", f"evil.example:{port}", body)
+    assert status == 403 and json.loads(data) == {"error": "host not allowed"}
+    assert _controller_saw_nothing(ctl)
+
+
+def test_request_without_host_header_is_403(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    port = int(base.rsplit(":", 1)[1])
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+        sock.sendall(b"GET /status HTTP/1.0\r\n\r\n")
+        data = b""
+        while chunk := sock.recv(4096):
+            data += chunk
+    assert int(data.split()[1]) == 403
+    assert json.loads(data.split(b"\r\n\r\n", 1)[1]) == {"error": "host not allowed"}
+
+
+def raw_status(base, request: bytes) -> int:
+    """Send raw request bytes over a socket; return the status code from the status line."""
+    port = int(base.rsplit(":", 1)[1])
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+        sock.sendall(request)
+        status_line = sock.makefile("rb").readline()
+    return int(status_line.split()[1])
+
+
+@pytest.mark.parametrize("method, path", [("HEAD", "/status"), ("OPTIONS", "/")])
+def test_every_method_checks_host_before_anything_else(make_server, run_dir, testbox, method, path):
+    base = make_server(FakeController(run_dir))
+    port = base.rsplit(":", 1)[1]
+    request = f"{method} {path} HTTP/1.1\r\nHost: evil.example:{port}\r\nConnection: close\r\n\r\n"
+    assert raw_status(base, request.encode()) == 403
+
+
+def test_head_with_allowed_host_is_served(make_server, run_dir, testbox):
+    base = make_server(FakeController(run_dir))
+    port = base.rsplit(":", 1)[1]
+    # no do_HEAD exists, so the base class answers 501; the point is only that Host passes
+    assert with_host(base, "HEAD", "/status", f"testbox:{port}")[0] != 403
+
+
+def test_two_host_headers_are_refused(make_server, run_dir, testbox):
+    base = make_server(FakeController(run_dir))
+    port = base.rsplit(":", 1)[1]
+    request = (f"GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nHost: evil.example\r\n"
+               f"Connection: close\r\n\r\n")
+    assert raw_status(base, request.encode()) == 403
+
+
+def test_trailing_dot_in_configured_host_matches(make_server, run_dir, testbox):
+    base = make_server(FakeController(run_dir), admin_hosts=["apple.local.example.com."])
+    port = base.rsplit(":", 1)[1]
+    assert with_host(base, "GET", "/status", f"apple.local.example.com:{port}")[0] == 200
+
+
+@pytest.mark.parametrize("hostname", ["apple.lan", "apple.lan."])
+def test_trailing_dot_in_gethostname_matches_without_adding_local(make_server, run_dir,
+                                                                  monkeypatch, hostname):
+    monkeypatch.setattr(admin.socket, "gethostname", lambda: hostname)
+    base = make_server(FakeController(run_dir))
+    port = base.rsplit(":", 1)[1]
+    assert with_host(base, "GET", "/status", f"apple.lan:{port}")[0] == 200
+    assert with_host(base, "GET", "/status", f"apple.lan.local:{port}")[0] == 403
