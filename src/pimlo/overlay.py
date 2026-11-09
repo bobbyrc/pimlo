@@ -3,8 +3,10 @@
 Knows nothing about any game: every value shown is something the bot itself knows or does.
 """
 
-import io
+import functools
 import json
+import math
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,25 +15,48 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 1920, 1080
-GAME_BOX = (560, 24, 800, 720)  # x, y, w, h: the game is scaled to fit, centred
+GAME_BOX = (32, 36, 1120, 1008)  # x, y, w, h: game scaled to the largest integer factor, centred
+BEZEL = (24, 28, 1159, 1051)     # inclusive box drawn around GAME_BOX
+PANEL = (1192, 28, 1895, 1051)   # inclusive box of the right-hand panel
+CX0, CX1 = 1224, 1864            # panel content x range
+VAL_X = 1352                     # value column of the Pressed / Expects / Noted rows
+MIND_Y0, MIND_Y1 = 338, 772      # the "mind" section: nothing is inked below MIND_Y1 by it
+PROG_Y0 = 812                    # top of the progress section
+RULE_YS = (172, 318, 792)        # 1 px separators from CX0 to CX1
 
-BG, PANEL, BORDER, TEXT, DIM = "#0e0f14", "#171923", "#2a2d3a", "#d8dbe6", "#8a90a6"
-SLOW, FAST, MEM, WAIT = "#c9a2ff", "#5fd4c4", "#ffd84d", "#9bbc0f"
-FONT_PATH = "/System/Library/Fonts/Menlo.ttc"
+BG, SURFACE, SURFACE3 = "#0b0c10", "#13151c", "#222633"
+LINE, LINE_STRONG = "#262a37", "#343949"
+TEXT, TEXT2, MUTED = "#e7e9f0", "#b3b8c8", "#7f869b"
+VIOLET, VIOLET_BG, VIOLET_LINE = "#c4a1ff", "#221e33", "#4f4470"
+TEAL, TEAL_BG, TEAL_LINE = "#5fd4c4", "#15272a", "#2b5a57"
+AMBER, AMBER_BG, AMBER_LINE = "#f5b84a", "#2a2318", "#6a5128"
+RED, RED_BG, RED_LINE = "#f87171", "#2b1a1e", "#6b3238"
+ON_TEAL, TEAL_KEY_LINE, BANNER_KICKER, MARK_INK = "#0b1f1d", "#3fa89a", "#1f4c47", "#14102a"
+FAST = TEAL  # kept only because tests/test_overlay.py imports it
 FAST_WINDOW_S, STUCK_WINDOW_S, RESET_S = 60, 600, 10
 REPLY_SHOW_S = 20  # how long pimlo's reply replaces its thought on stream
 STUCK_SHOW_S, CHAT_SHOW_S, MILESTONE_SHOW_S = 60, 90, 8
 PROGRESS_POLL_S, PROGRESS_STALE_S, PROGRESS_VERSION = 2.0, 30, 1  # progress.json: re-check, stale, format
 
 
-def _font(size: int):
+def _rgb(hex_: str) -> tuple[int, int, int]:
+    return tuple(int(hex_[i:i + 2], 16) for i in (1, 3, 5))
+
+
+FONT_DIR = Path(__file__).with_name("fonts")
+_FONT_FILES = {"regular": "Inter-Regular.ttf", "semibold": "Inter-SemiBold.ttf", "bold": "Inter-Bold.ttf",
+               "mono": "JetBrainsMono-Medium.ttf", "mono-bold": "JetBrainsMono-Bold.ttf"}
+
+
+@functools.lru_cache(maxsize=None)
+def font(face: str, size: int):
     try:
-        return ImageFont.truetype(FONT_PATH, size)
+        return ImageFont.truetype(str(FONT_DIR / _FONT_FILES[face]), size)
     except OSError:
         return ImageFont.load_default(size)
 
 
-FONTS = {size: _font(size) for size in (18, 20, 24, 32)}
+FONTS = {size: font("regular", size) for size in (20, 22, 24, 28, 30)}  # tests/test_overlay.py uses FONTS[20]
 
 
 @dataclass
@@ -428,181 +453,518 @@ def _wrap(draw, text: str, font, width: int, max_lines: int | None = None) -> li
     return lines
 
 
-def _txt(d, xy, s: str, size: int, fill: str, anchor: str = "la") -> None:
-    d.text(xy, s, font=FONTS[size], fill=fill, anchor=anchor)
+def _fit_long(draw, text: str, font, width: int) -> str:
+    """_fit for a long text: measures only the prefix that overflows `width`, not the whole text."""
+    lo, hi = 0, 16  # text[:lo] fits, text[:hi] overflows
+    while draw.textlength(text[:hi], font=font) <= width:
+        if hi >= len(text):
+            return text
+        lo, hi = hi, hi * 2
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if draw.textlength(text[:mid], font=font) > width:
+            hi = mid
+        else:
+            lo = mid
+    return _fit(draw, text[:hi], font, width)
 
 
-def _panel(d, box, heading: str, color: str) -> None:
-    d.rounded_rectangle(box, radius=8, fill=PANEL, outline=BORDER, width=1)
-    x0, y0, x1, _ = box
-    _txt(d, (x0 + 20, y0 + 16), _fit(d, heading, FONTS[18], x1 - x0 - 40), 18, color)
+def _wrap_head(draw, text: str, font, width: int, max_lines: int) -> list[str]:
+    """_wrap(..., max_lines) that measures only the words the first max_lines lines can depend on."""
+    words = text.split()
+    k = 10 * (max_lines + 1)
+    while k < len(words):
+        lines = _wrap(draw, " ".join(words[:k]), font, width)
+        if len(lines) > max_lines:  # the same cut _wrap makes: its lines are complete before the last
+            lines = lines[:max_lines]
+            lines[-1] = _ellipsize(draw, lines[-1], font, width)
+            return lines
+        k *= 2
+    return _wrap(draw, text, font, width, max_lines)
 
 
-def _uptime(s: float) -> str:
-    h, rem = divmod(int(s), 3600)
-    return f"{h}h {rem // 60:02d}m" if h else f"{rem // 60}m {rem % 60:02d}s"
+def _spaced_width(d, text: str, fnt, tracking: float = 2) -> float:
+    """Width of `text` drawn one character at a time, each followed by `tracking` px."""
+    return sum(d.textlength(ch, font=fnt) + tracking for ch in text)
 
 
-# -- panels ------------------------------------------------------------------------------------
+def _spaced(d, xy, text: str, fnt, fill, tracking: float = 2, anchor: str = "lm") -> float:
+    """Draw `text` one character at a time; returns the x after the last advance."""
+    x, y = xy
+    for ch in text:
+        d.text((x, y), ch, font=fnt, fill=fill, anchor=anchor)
+        x += d.textlength(ch, font=fnt) + tracking
+    return x
 
-def _draw_planner(d, s: OverlayState) -> None:
-    heading = "PLANNER" + (f" · {s.slow_model}" if s.slow_model else "")
-    heading += " · ESCALATED" if s.escalated else ""
-    _panel(d, (24, 24, 540, 424), heading, SLOW)
-    x, width, y = 44, 476, 74  # below the 18 px heading
+
+def _label(d, x, y, text: str, fill=MUTED, anchor: str = "lm") -> float:
+    return _spaced(d, (x, y), text.upper(), font("semibold", 22), fill, 2, anchor)
+
+
+def _clock(seconds: float) -> str:
+    s = max(0, int(seconds))
+    h, rem = divmod(s, 3600)
+    m, sec = divmod(rem, 60)
+    return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
+
+
+def _ago(seconds: float) -> str:
+    s = max(0, int(seconds))
+    if s < 60:
+        return "just now"
+    if s < 3600:
+        return f"{s // 60} min ago"
+    return f"{s // 3600} h ago"
+
+
+def _ordinal(n: int) -> str:
+    suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
+@functools.lru_cache(maxsize=None)
+def _icon(name: str, size: int) -> Image.Image:
+    """Procedural line icon as an "L" mask: drawn on a 24-unit grid at 4x, then shrunk."""
+    big = size * 4
+    k = big / 24
+    m = Image.new("L", (big, big), 0)
+    d = ImageDraw.Draw(m)
+    sw = round(2.4 * k)
+
+    def p(x, y):
+        return (x * k, y * k)
+
+    if name == "arrow":
+        d.line([p(5, 12), p(19, 12)], fill=255, width=sw)
+        d.line([p(13, 6), p(19, 12), p(13, 18)], fill=255, width=sw, joint="curve")
+    elif name == "x":
+        cx, r = 12 * k, 10 * k
+        d.ellipse((cx - r, cx - r, cx + r, cx + r), outline=255, width=sw)
+        d.line([p(9, 9), p(15, 15)], fill=255, width=sw)
+        d.line([p(15, 9), p(9, 15)], fill=255, width=sw)
+    elif name == "alert":
+        d.line([p(12, 3), p(22, 20), p(2, 20), p(12, 3)], fill=255, width=sw, joint="curve")
+        d.line([p(12, 9), p(12, 13)], fill=255, width=sw)
+        x, y = p(12, 17)
+        r = 1.3 * k
+        d.ellipse((x - r, y - r, x + r, y + r), fill=255)
+    elif name == "flag":
+        d.line([p(5, 22), p(5, 3)], fill=255, width=sw)
+        d.line([p(5, 4), p(19, 4), p(16, 8.5), p(19, 13), p(5, 13)], fill=255, width=sw, joint="curve")
+    return m.resize((size, size), Image.LANCZOS)
+
+
+def _paste_icon(img, name: str, size: int, x: int, y: int, color: str) -> None:
+    img.paste(_rgb(color), (x, y, x + size, y + size), _icon(name, size))
+
+
+@functools.lru_cache(maxsize=None)
+def _mark() -> Image.Image:
+    """The 48 px brand mark: a violet-to-teal diagonal gradient, rounded, with a "p"."""
+    n = 48
+    xs, ys = np.meshgrid(np.arange(n), np.arange(n))
+    t = ((xs + ys) / 94.0)[..., None]
+    a, b = np.array(_rgb(VIOLET)), np.array(_rgb(TEAL))
+    img = Image.fromarray((a * (1 - t) + b * t).astype(np.uint8))
+    ImageDraw.Draw(img).text((n / 2, n / 2), "p", font=font("mono-bold", 26), fill=_rgb(MARK_INK), anchor="mm")
+    mask = Image.new("L", (n, n), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, n - 1, n - 1), 12, fill=255)
+    out = img.convert("RGBA")
+    out.putalpha(mask)
+    return out
+
+
+def _lit_key(text: str, w: int) -> np.ndarray:
+    """A keycap drawn in the lit (teal) style, as an RGB array of shape (40, w, 3)."""
+    im = Image.new("RGB", (w, 40), SURFACE)
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((0, 0, w - 1, 39), 8, fill=TEAL_KEY_LINE)
+    d.rounded_rectangle((1, 1, w - 2, 36), 7, fill=TEAL)
+    d.text((w / 2, 19), text, font=font("mono-bold", 22), fill=ON_TEAL, anchor="mm")
+    return np.array(im)
+
+
+# -- the frame -----------------------------------------------------------------------------------
+
+@dataclass
+class Layer:
+    img: np.ndarray                                           # H×W×3 uint8, everything fully drawn
+    reveal_lines: list[tuple[int, int, int, int]] = field(default_factory=list)  # (x0, y0, x1, y1) per text line, reading order; x1 = end of the ink
+    reveal_bg: tuple[int, int, int] = (0x13, 0x15, 0x1c)      # colour behind those lines (SURFACE or TEAL_BG)
+    reveal_t0: float | None = None                            # wall time the text arrived; None = no reveal
+    keys: list[tuple[int, int, int, int]] = field(default_factory=list)          # keycap boxes (x0, y0, x1, y1), x1/y1 exclusive, press order
+    keys_lit: list[np.ndarray] = field(default_factory=list)  # lit keycap pixels, shape (y1-y0, x1-x0, 3) per key
+    keys_t0: float | None = None
+    sweep: tuple[int, int, int, int] | None = None            # thinking bar track (x0, y0, x1, y1), exclusive
+    banner: tuple[int, int, int, int] | None = None           # milestone banner box, exclusive
+    banner_t0: float | None = None
+    bezel_run_t0: float | None = None
+
+
+def _status(s: OverlayState) -> tuple[str, str, str, str]:
+    """(label, fg, bg, outline) of the status pill; the first match wins."""
+    if s.status == "paused":
+        return ("Paused", AMBER, AMBER_BG, AMBER_LINE)
+    if s.status == "resetting":
+        return ("Resetting", AMBER, AMBER_BG, AMBER_LINE)
+    if s.look_error:
+        return ("Look failed", RED, RED_BG, RED_LINE)
+    if s.stuck_since is not None:
+        return ("Stuck", AMBER, AMBER_BG, AMBER_LINE)
+    return ("Playing", TEAL, TEAL_BG, TEAL_LINE)
+
+
+def _draw_header(img, s: OverlayState, now: float, layer: Layer) -> None:
+    d = ImageDraw.Draw(img)
+    if s.milestone is not None:
+        label, wall_s, seen_at = s.milestone
+        d.rounded_rectangle((1224, 60, 1863, 151), 12, fill=TEAL)
+        _paste_icon(img, "flag", 40, 1248, 86, ON_TEAL)
+        _spaced(d, (1304, 87), "MILESTONE · " + _clock(wall_s), font("bold", 22), BANNER_KICKER)
+        d.text((1304, 121), _fit(d, label, font("bold", 32), 536), font=font("bold", 32), fill=ON_TEAL, anchor="lm")
+        layer.banner = (1224, 60, 1864, 152)
+        layer.banner_t0 = layer.bezel_run_t0 = seen_at
+        return
+    img.paste(_mark(), (1224, 60), _mark())
+    d.text((1288, 84), "pimlo", font=font("bold", 44), fill=TEXT, anchor="lm")
+    label, fg, bg, line = _status(s)
+    f_pill = font("semibold", 22)
+    x1 = CX1 - 1
+    x0 = x1 - (18 + 12 + 10 + _spaced_width(d, label.upper(), f_pill) + 18)
+    d.rounded_rectangle((x0, 62, x1, 105), 22, fill=bg, outline=line)
+    d.ellipse((x0 + 18, 78, x0 + 30, 90), fill=fg)
+    _spaced(d, (x0 + 40, 84), label.upper(), f_pill, fg)
+    d.text((CX0, 137), "An AI teaching itself to play. No hints, no rewinds.",
+           font=font("regular", 24), fill=TEXT2, anchor="lm")
+
+
+def _draw_goal(img, s: OverlayState) -> None:
+    d = ImageDraw.Draw(img)
+    _label(d, CX0, 206, "Goal")
     if s.goal:
-        for line in _wrap(d, s.goal, FONTS[24], width, max_lines=2):
-            _txt(d, (x, y), line, 24, TEXT)      # drawn twice, 1 px apart: a bold-ish weight
-            _txt(d, (x + 1, y), line, 24, TEXT)
-            y += 34
+        f = font("semibold", 30)
+        for i, line in enumerate(_wrap_head(d, s.goal, f, 640, 2)):
+            d.text((CX0, 226 + i * 38), line, font=f, fill=TEXT, anchor="la")
     else:
-        _txt(d, (x, y), "no goal yet", 20, DIM)
-        y += 34
-    if s.operator_msg:
-        for line in _wrap(d, f"operator: {s.operator_msg}", FONTS[20], width, max_lines=2):
-            _txt(d, (x, y), line, 20, FAST)
-            y += 28
-    y += 12
-    body = f"pimlo: {s.pimlo_reply}" if s.pimlo_reply else s.thought
-    max_lines = 6 if s.operator_msg else 8  # the operator line takes two lines of room
-    for line in _wrap(d, body, FONTS[20], width, max_lines=max_lines):
-        _txt(d, (x, y), line, 20, TEXT if s.pimlo_reply else DIM)
-        y += 28
+        d.text((CX0, 226), "No goal yet", font=font("regular", 28), fill=MUTED, anchor="la")
 
 
-def _draw_saw(img, d, s: OverlayState, now: float, look_png: bytes | None) -> None:
-    _panel(d, (24, 444, 540, 744), "WHAT IT SAW", DIM)
-    if look_png is not None:
-        try:
-            thumb = Image.open(io.BytesIO(look_png)).convert("RGB")
-            w = 200
-            h = round(thumb.height * w / thumb.width)
-            if h > 250:
-                h = 250
-                w = round(thumb.width * h / thumb.height)
-            img.paste(thumb.resize((w, h), Image.NEAREST), (40, 490))
-        except OSError:
-            pass  # an unreadable thumbnail is simply not shown
-    if s.thinking_since is not None:
-        thinking = f"{max(0.0, now - s.thinking_since):.0f}s"
-    elif s.last_latency_s is not None:
-        thinking = f"{s.last_latency_s:.1f}s"
-    else:
-        thinking = "-"
-    speed = f"{s.tok_per_s:.0f} tok/s" if s.tok_per_s is not None else "-"
-    prompt = f"{s.prompt_tokens} tok" if s.prompt_tokens is not None else "-"
-    for i, (label, value) in enumerate([("thinking", thinking), ("speed", speed), ("prompt", prompt)]):
-        y = 490 + i * 40
-        _txt(d, (264, y), label, 20, DIM)
-        _txt(d, (496, y), value, 20, TEXT, anchor="ra")
+def _notice(img, y: int, fg: str, bg: str, line: str, icon: str, title: str, body: str) -> int:
+    d = ImageDraw.Draw(img)
+    y += 16
+    lines = _wrap(d, body, font("regular", 24), 562, max_lines=2)
+    hh = 14 + 32 + 32 * len(lines) + 14
+    d.rounded_rectangle((CX0, y, CX1 - 1, y + hh - 1), 10, fill=bg, outline=line)
+    _paste_icon(img, icon, 28, CX0 + 18, y + 16, fg)
+    d.text((CX0 + 60, y + 14), _fit(d, title, font("semibold", 24), CX1 - CX0 - 60),
+           font=font("semibold", 24), fill=fg, anchor="la")
+    for i, ln in enumerate(lines):
+        d.text((CX0 + 60, y + 46 + i * 32), ln, font=font("regular", 24), fill=TEXT2, anchor="la")
+    return y + hh
 
 
-def _draw_fast(d, s: OverlayState) -> None:
-    _panel(d, (1380, 24, 1896, 424), "FAST LAYER", FAST)
-    if not s.fast_question:
-        _txt(d, (1400, 74), "the planner is driving", 20, DIM)
-        return
-    lines = _wrap(d, s.fast_question, FONTS[20], 476, max_lines=3)
+def _thought(img, y: int, s: OverlayState, now: float, layer: Layer, dim: bool) -> None:
+    """The thought (dim when it is the previous one) and the rows that follow it."""
+    d = ImageDraw.Draw(img)
+    f_body, f_small = font("regular", 28), font("regular", 24)
+    expect_lines = _wrap_head(d, s.expect, f_small, 512, 2) if s.expect else []
+    rows = ((56 if s.buttons else 0) + (16 + 32 * len(expect_lines) if expect_lines else 0)
+            + (48 if s.notebook_ops or s.problems else 0))
+    n = max(2, min(6, (MIND_Y1 - (y + 14) - rows) // 38))
+    text = f"“{s.thought}”" if s.thought else "No thoughts yet"
+    colour = TEXT if s.thought and not dim else MUTED
+    lines = _wrap_head(d, text, f_body, 640, n)
     for i, line in enumerate(lines):
-        _txt(d, (1400, 74 + i * 28), line, 20, TEXT)
-    y = 74 + len(lines) * 28 + 16
-    for label, p in sorted(s.fast_probs.items(), key=lambda kv: -kv[1]):
-        p = min(1.0, max(0.0, p))
-        _txt(d, (1400, y), _fit(d, label, FONTS[20], 110), 20, TEXT)
-        d.rounded_rectangle((1520, y + 4, 1800, y + 14), radius=2, fill=BORDER)
-        if p > 0:
-            d.rounded_rectangle((1520, y + 4, 1520 + round(280 * p), y + 14), radius=2, fill=FAST)
-        _txt(d, (1812, y), f"{p:.2f}".lstrip("0"), 20, TEXT)
-        y += 30
+        d.text((CX0, y + 14 + i * 38), line, font=f_body, fill=colour, anchor="la")
+    if s.thought:  # the quote marks are teal
+        d.text((CX0, y + 14), "“", font=f_body, fill=TEAL, anchor="la")
+        if lines[-1].endswith("”"):
+            end = CX0 + d.textlength(lines[-1], font=f_body) - d.textlength("”", font=f_body)
+            d.text((end, y + 14 + (len(lines) - 1) * 38), "”", font=f_body, fill=TEAL, anchor="la")
+    if not dim and s.look_t is not None and 0 <= now - s.look_t < 3:
+        for i, line in enumerate(lines):
+            ly = y + 14 + i * 38
+            layer.reveal_lines.append((CX0, ly, CX0 + math.ceil(d.textlength(line, font=f_body)) + 2, ly + 38))
+        layer.reveal_bg = _rgb(SURFACE)
+        layer.reveal_t0 = s.look_t
+    y += 14 + len(lines) * 38
+    if s.buttons and y + 56 <= MIND_Y1:
+        y = _pressed(img, y, s, now, layer)
+    if expect_lines and y + 16 + 32 * len(expect_lines) <= MIND_Y1:
+        y += 16
+        d.text((CX0, y), "Expects", font=f_small, fill=MUTED, anchor="la")
+        for i, line in enumerate(expect_lines):
+            d.text((VAL_X, y + i * 32), line, font=f_small, fill=TEXT2, anchor="la")
+        y += 32 * len(expect_lines)
+    if (s.notebook_ops or s.problems) and y + 48 <= MIND_Y1:
+        _noted(img, y, s)
 
 
-def _draw_speed(d, s: OverlayState) -> None:
-    _panel(d, (1380, 444, 1896, 744), "DECISION SPEED", DIM)
-    last = f"{s.fast_latency_ms[-1]:.0f} ms" if s.fast_latency_ms else "-"
-    for i, (label, value) in enumerate([("last call", last), ("calls / min", str(s.fast_calls_per_min))]):
-        y = 490 + i * 40
-        _txt(d, (1400, y), label, 20, DIM)
-        _txt(d, (1876, y), value, 20, TEXT, anchor="ra")
-    vals = s.fast_latency_ms[-30:]
-    if vals:
-        top, base, slot = 664, 724, 15
-        peak = max(vals) or 1.0
-        first = 30 - len(vals)  # newest bar at the right
-        for i, v in enumerate(vals):
-            bar = max(2, int((base - top) * v / peak))
-            x = 1400 + (first + i) * slot
-            d.rectangle((x, base - bar, x + 10, base), fill=FAST)
-
-
-def _draw_figured(d, s: OverlayState) -> None:
-    _panel(d, (24, 764, 800, 1056), "WHAT PIMLO HAS FIGURED OUT", DIM)
-    y = 810
-    named = list(s.named.items())[-5:]
-    for name, addr in named:
-        _txt(d, (44, y), _fit(d, f"{name} @ 0x{addr:04X}", FONTS[20], 736), 20, TEXT)
-        y += 26
-    for text in s.lessons:
-        _txt(d, (44, y), _fit(d, text, FONTS[20], 736), 20, DIM)
-        y += 26
-    if not named and not s.lessons:
-        _txt(d, (44, y), "nothing named yet", 20, DIM)
-
-
-def _draw_actions(d, s: OverlayState) -> None:
-    _panel(d, (820, 764, 1500, 1056), "ACTION LOG", DIM)
-    if not s.actions:
-        _txt(d, (840, 810), "no actions yet", 20, DIM)
-        return
-    # the newest whole actions that fit in two lines, oldest of them first
-    for k in range(len(s.actions), 0, -1):
-        lines = _wrap(d, " · ".join(s.actions[-k:]), FONTS[20], 640)
-        if len(lines) <= 2:
+def _pressed(img, y: int, s: OverlayState, now: float, layer: Layer) -> int:
+    d = ImageDraw.Draw(img)
+    f_key, f_mono = font("mono-bold", 22), font("mono", 22)
+    y += 16
+    d.text((CX0, y + 20), "Pressed", font=font("regular", 24), fill=MUTED, anchor="lm")
+    x = VAL_X
+    for i, b in enumerate(s.buttons):
+        w = math.ceil(d.textlength(b, font=f_key)) + 28
+        kx = x + 42 if i else x  # 10 px, 22 px arrow, 10 px before a key after the first
+        if kx + w > CX1:
+            marker = f"+{len(s.buttons) - i}"
+            mx = min(kx, CX1 - d.textlength(marker, font=f_mono))
+            d.text((mx, y + 20), marker, font=f_mono, fill=MUTED, anchor="lm")
             break
+        if i > 0:
+            x += 10
+            _paste_icon(img, "arrow", 22, x, y + 9, MUTED)
+            x += 32
+        d.rounded_rectangle((x, y, x + w - 1, y + 39), 8, fill=LINE_STRONG)
+        d.rounded_rectangle((x + 1, y + 1, x + w - 2, y + 36), 7, fill=SURFACE3)
+        d.text((x + w / 2, y + 19), b, font=f_key, fill=TEXT, anchor="mm")
+        layer.keys.append((x, y, x + w, y + 40))
+        layer.keys_lit.append(_lit_key(b, w))
+        x += w
+    if layer.keys and s.look_t is not None and 0 <= now - s.look_t < 5:
+        layer.keys_t0 = s.look_t
+    return y + 40
+
+
+def _noted(img, y: int, s: OverlayState) -> None:
+    d = ImageDraw.Draw(img)
+    f_mono = font("mono", 22)
+    y += 16
+    d.text((CX0, y), "Noted", font=font("regular", 24), fill=MUTED, anchor="la")
+    cw = 0.0
+    if s.problems:
+        txt = f"{s.problems} slip" + ("s" if s.problems > 1 else "")
+        f_slip = font("semibold", 22)
+        tw = d.textlength(txt, font=f_slip)
+        cw = 22 + 8 + tw
+        _paste_icon(img, "x", 22, round(CX1 - cw), y + 5, RED)
+        d.text((CX1 - tw, y + 16), txt, font=f_slip, fill=RED, anchor="lm")
+    if s.notebook_ops:
+        avail = (CX1 - VAL_X) - (cw + 16 if s.problems else 0)
+        value = _fit_long(d, "  ·  ".join(s.notebook_ops), f_mono, avail)
+        d.text((VAL_X, y + 16), value, font=f_mono, fill=TEXT2, anchor="lm")
+    else:
+        d.text((VAL_X, y + 16), "—", font=f_mono, fill=MUTED, anchor="lm")
+
+
+def _previous(img, y: int, s: OverlayState, now: float, layer: Layer) -> None:
+    d = ImageDraw.Draw(img)
+    y += 18
+    _label(d, CX0, y, "Previous thought", anchor="la")
+    _thought(img, y + 20, s, now, layer, dim=True)
+
+
+def _chat(img, y: int, s: OverlayState, now: float, layer: Layer) -> None:
+    """The operator's message box and pimlo's reply box; replaces the thought while chat is active."""
+    d = ImageDraw.Draw(img)
+    f_body, f_mono, f_who = font("regular", 28), font("mono", 22), font("semibold", 22)
+    y += 14
+    op_lines = _wrap_head(d, s.operator_msg or "", f_body, 604, 2)
+    hh = 14 + 28 + 6 + 38 * len(op_lines) + 14
+    d.rounded_rectangle((CX0, y, CX1 - 1, y + hh - 1), 10, fill=VIOLET_BG, outline=VIOLET_LINE)
+    who_end = _spaced(d, (CX0 + 18, y + 28), "OPERATOR", f_who, VIOLET, 1.5)
+    if s.operator_t is not None:
+        d.text((who_end + 12, y + 28), _ago(now - s.operator_t), font=f_mono, fill=MUTED, anchor="lm")
+    for i, line in enumerate(op_lines):
+        d.text((CX0 + 18, y + 48 + i * 38), line, font=f_body, fill=TEXT, anchor="la")
+    y += hh + 14
+    replied = s.chat_reply is not None and s.reply_t is not None
+    if replied:
+        lines = _wrap_head(d, s.chat_reply, f_body, 604, max(1, min(4, (MIND_Y1 - y - 62) // 38)))
+    else:
+        lines = ["Reading it…"]
+    hh = 14 + 28 + 6 + 38 * len(lines) + 14
+    d.rounded_rectangle((CX0, y, CX1 - 1, y + hh - 1), 10, fill=TEAL_BG, outline=TEAL_LINE)
+    who_end = _spaced(d, (CX0 + 18, y + 28), "PIMLO", f_who, TEAL, 1.5)
+    if replied:
+        d.text((who_end + 12, y + 28), _ago(now - s.reply_t), font=f_mono, fill=MUTED, anchor="lm")
     for i, line in enumerate(lines):
-        _txt(d, (840, 810 + i * 28), line, 20, TEXT)
+        d.text((CX0 + 18, y + 48 + i * 38), line, font=f_body, fill=TEXT if replied else MUTED, anchor="la")
+    if replied and 0 <= now - s.reply_t < 3:
+        for i, line in enumerate(lines):
+            ly = y + 48 + i * 38
+            layer.reveal_lines.append(
+                (CX0 + 18, ly, CX0 + 18 + math.ceil(d.textlength(line, font=f_body)) + 2, ly + 38))
+        layer.reveal_bg = _rgb(TEAL_BG)
+        layer.reveal_t0 = s.reply_t
 
 
-def _draw_run(d, s: OverlayState) -> None:
-    _panel(d, (1520, 764, 1896, 1056), "RUN", DIM)
-    _txt(d, (1540, 810), "run", 20, DIM)
-    _txt(d, (1876, 810), _fit(d, s.run_name or "-", FONTS[20], 260), 20, TEXT, anchor="ra")
-    y = 846
-    if s.status:
-        _txt(d, (1540, y), s.status, 32, MEM)
-        y += 40
-    rows = [
-        ("uptime", _uptime(s.uptime_s)),
-        ("decisions", str(s.decisions)),
-        ("fast share", f"{s.fast_share * 100:.0f}%"),
-        ("notebook", str(s.notebook_entries)),
-        ("stuck (10 min)", str(s.stuck_recent)),
-    ]
-    for i, (label, value) in enumerate(rows):
-        _txt(d, (1540, y + i * 36), label, 20, DIM)
-        _txt(d, (1876, y + i * 36), value, 20, TEXT, anchor="ra")
+def _draw_mind(img, s: OverlayState, now: float, layer: Layer) -> None:
+    d = ImageDraw.Draw(img)
+    f_mono = font("mono", 22)
+    inflight = s.thinking_since is not None
+    esc = s.escalate_reason is not None
+    slow = inflight and (esc or now - s.thinking_since >= 10)
+    model = s.slow_model or ""
+    y = MIND_Y0
+    # header row
+    if esc:
+        f_chip = font("semibold", 22)
+        tw = _spaced_width(d, "BIGGER MODEL", f_chip, 1.5)
+        chip_x1 = CX0 + 12 + tw + 12 - 1
+        d.rounded_rectangle((CX0, y, chip_x1, y + 35), 8, fill=VIOLET_BG, outline=VIOLET_LINE)
+        _spaced(d, (CX0 + 12, y + 18), "BIGGER MODEL", f_chip, VIOLET, 1.5)
+        reason = "answering the operator" if s.escalate_reason == "operator" else "stuck twice in a row"
+        d.text((chip_x1 + 12, y + 18), reason, font=f_mono, fill=VIOLET, anchor="lm")
+    else:
+        _label(d, CX0, y + 18, "Thinking")
+    if slow:
+        meta = (f"{int(now - s.thinking_since)} s", VIOLET)
+    elif esc:
+        meta = (f"{s.last_latency_s:.1f} s", MUTED) if s.last_latency_s is not None else None
+    elif s.last_latency_s is not None:
+        suffix = f" · {s.last_latency_s:.1f} s"
+        head = _fit(d, model, f_mono, 300 - d.textlength(suffix, font=f_mono))
+        meta = ((head + suffix) if head else suffix[3:], MUTED)
+    else:
+        meta = (_fit(d, model, f_mono, 300), MUTED) if model else None
+    if meta:
+        d.text((CX1, y + 18), meta[0], font=f_mono, fill=meta[1], anchor="rm")
+    y += 36
+    if slow:
+        d.rounded_rectangle((CX0, y + 12, CX1 - 1, y + 15), 2, fill=SURFACE3)
+        layer.sweep = (CX0, y + 12, CX1, y + 16)
+        y += 16
+    if esc and inflight:
+        y += 14
+        d.text((CX0, y), "Model", font=font("regular", 24), fill=MUTED, anchor="la")
+        d.text((VAL_X, y + 2), _fit(d, model, f_mono, 512), font=f_mono, fill=TEXT2, anchor="la")
+        y += 32
+    # body
+    if s.look_error:
+        y = _notice(img, y, RED, RED_BG, RED_LINE, "x", "Last look failed", s.look_error)
+        _previous(img, y, s, now, layer)
+    elif s.chat_active:
+        _chat(img, y, s, now, layer)
+    elif s.stuck_since is not None:
+        n = s.stuck_recent
+        title = f"Stuck — {_ordinal(n)} time in 10 minutes" if n >= 2 else "Stuck"
+        y = _notice(img, y, AMBER, AMBER_BG, AMBER_LINE, "alert", title,
+                    "Its last presses repeated or changed nothing.")
+        _thought(img, y, s, now, layer, dim=False)
+    elif esc and inflight:
+        _previous(img, y, s, now, layer)
+    else:
+        _thought(img, y, s, now, layer, dim=False)
 
 
-def render_panels(state: OverlayState, now: float, look_png: bytes | None) -> np.ndarray:
+def _draw_items(d, items: list[tuple[str, str]], y: int) -> None:
+    """Label/value pairs, greedily wrapped into at most two lines 640 px wide."""
+    f_label, f_value, sep = font("regular", 22), font("semibold", 22), "  ·  "
+    sep_w = d.textlength(sep, font=f_label)
+    rows, cur, cur_w = [], [], 0.0
+    for label, value in items:
+        head_w = d.textlength(f"{label} ", font=f_label)
+        fitted = _fit_long(d, value, f_value, 640 - head_w)
+        if fitted != value:  # wider than a line on its own: its value is cut
+            value = fitted
+        item_w = head_w + d.textlength(value, font=f_value)
+        if cur and cur_w + sep_w + item_w > 640:
+            rows.append(cur)
+            if len(rows) == 2:
+                cur = []
+                break
+            cur, cur_w = [], 0.0
+        cur_w += (sep_w if cur else 0.0) + item_w
+        cur.append((label, value))
+    if cur:
+        rows.append(cur)
+    for i, row in enumerate(rows):
+        x, yy = CX0, y + 30 * i
+        for j, (label, value) in enumerate(row):
+            if j:
+                d.text((x, yy), sep, font=f_label, fill=MUTED, anchor="la")
+                x += sep_w
+            head = f"{label} "
+            d.text((x, yy), head, font=f_label, fill=MUTED, anchor="la")
+            x += d.textlength(head, font=f_label)
+            d.text((x, yy), value, font=f_value, fill=TEXT, anchor="la")
+            x += d.textlength(value, font=f_value)
+
+
+def _draw_progress(img, s: OverlayState, now: float) -> None:
+    d = ImageDraw.Draw(img)
+    p, y0 = s.progress, PROG_Y0
+    x = _label(d, CX0, y0 + 30, "Progress")
+    if p and p.as_of:
+        d.text((x + 16, y0 + 30), f"as of {time.strftime('%H:%M', time.localtime(p.as_of))}",
+               font=font("mono", 22), fill=MUTED, anchor="lm")
+    clock = _clock(p.clock_s if p else s.uptime_s)
+    f_clock = font("mono-bold", 44)
+    d.text((CX1, y0 + 26), clock, font=f_clock, fill=TEXT, anchor="rm")
+    label = "PLAY TIME" if p else "UP"
+    f_lab = font("semibold", 22)
+    lab_x = CX1 - d.textlength(clock, font=f_clock) - 12 - _spaced_width(d, label, f_lab, 1)
+    _spaced(d, (lab_x, y0 + 30), label, f_lab, MUTED, 1)
+    if p:
+        if p.splits:
+            for i, (split, wall_s, t) in enumerate(p.splits[:2]):
+                y = y0 + 56 + i * 40
+                fresh = now - t < 600
+                colour = TEAL if fresh else MUTED
+                _paste_icon(img, "flag", 22, CX0, y + 9, colour)
+                f_t = font("mono", 24)
+                tsec = _clock(wall_s)
+                d.text((CX1, y + 20), tsec, font=f_t, fill=colour, anchor="rm")
+                f_l = font("semibold", 24) if fresh else font("regular", 24)
+                room = CX1 - d.textlength(tsec, font=f_t) - 16 - (CX0 + 34)
+                d.text((CX0 + 34, y + 20), _fit(d, split, f_l, room), font=f_l,
+                       fill=TEAL if fresh else TEXT2, anchor="lm")
+        else:
+            d.text((CX0, y0 + 76), "No milestones yet", font=font("regular", 24), fill=MUTED, anchor="lm")
+        items = p.display + [("Looks", f"{p.looks:,}"), ("Presses", f"{p.presses:,}")]
+        y_items = y0 + 148
+    else:
+        d.text((CX0, y0 + 76), "No progress data for this run yet.", font=font("regular", 24), fill=MUTED,
+               anchor="lm")
+        items = [("Looks", f"{s.looks:,}"), ("Presses", f"{s.decisions:,}")]
+        if s.run_name:
+            items.append(("Run", s.run_name))
+        y_items = y0 + 108
+    _draw_items(d, items, y_items)
+
+
+# -- frame ---------------------------------------------------------------------------------------
+
+def render_layer(state: OverlayState, now: float) -> Layer:
+    """Everything except the game picture, drawn; animation is left to a later step."""
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img)
-    _draw_planner(d, state)
-    _draw_saw(img, d, state, now, look_png)
-    _draw_fast(d, state)
-    _draw_speed(d, state)
-    _draw_figured(d, state)
-    _draw_actions(d, state)
-    _draw_run(d, state)
-    return np.array(img)
+    layer = Layer(img=None)
+    if state.milestone is not None:
+        edge, width = TEAL, 2
+    elif state.stuck_since is not None:
+        edge, width = AMBER, 2
+    else:
+        edge, width = LINE, 1
+    d.rounded_rectangle(BEZEL, 12, fill=SURFACE, outline=edge, width=width)
+    d.rounded_rectangle(PANEL, 12, fill=SURFACE, outline=LINE, width=1)
+    for ry in RULE_YS:
+        d.line((CX0, ry, CX1 - 1, ry), fill=LINE)
+    _draw_header(img, state, now, layer)
+    _draw_goal(img, state)
+    _draw_mind(img, state, now, layer)
+    _draw_progress(img, state, now)
+    layer.img = np.array(img)
+    return layer
+
+
+def render_panels(state: OverlayState, now: float, look_png: bytes | None = None) -> np.ndarray:
+    return render_layer(state, now).img  # look_png is ignored: the thumbnail is gone
 
 
 def compose(panels: np.ndarray, frame: np.ndarray | None) -> np.ndarray:
     """Return a copy of panels with the game frame scaled into GAME_BOX (or a waiting box)."""
     x, y, w, h = GAME_BOX
-    if frame is None or 0 in frame.shape:  # an empty frame cannot be scaled; show the waiting box
-        img = Image.fromarray(panels)
+    if frame is None or 0 in frame.shape:  # an empty frame cannot be scaled; show the waiting text
+        img = Image.fromarray(panels.copy())
         d = ImageDraw.Draw(img)
-        d.rectangle((x, y, x + w - 1, y + h - 1), fill=WAIT)
-        d.text((x + w // 2, y + h // 2), "waiting for game", font=FONTS[20], fill=BG, anchor="mm")
+        d.rectangle((x, y, x + w - 1, y + h - 1), fill=SURFACE)
+        d.text((x + w // 2, y + h // 2), "Waiting for the game…", font=font("regular", 28), fill=MUTED,
+               anchor="mm")
         return np.array(img)
     out = panels.copy()
     fh, fw = frame.shape[:2]
