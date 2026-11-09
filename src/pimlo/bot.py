@@ -27,6 +27,7 @@ import numpy as np
 from pimlo.screen import grid_png
 from pimlo.runtime import FPS, GameLoop, GameLoopError
 from pimlo.notebook import Notebook, describe_op
+from pimlo.progress import ProgressCollector, load_probe
 from pimlo.slow_brain import MAX_OPERATOR_HISTORY, LookInput, Turn, serve_reads
 from pimlo.stuck import StuckFlag
 
@@ -62,9 +63,13 @@ class Bot:
                  look_every_s: float = 30.0, snapshot_every_s: float = 300.0,
                  stuck: StuckFlag | None = None,
                  frame_sink: Callable[[np.ndarray], None] | None = None,
-                 audio_sink: Callable[[np.ndarray], None] | None = None):
+                 audio_sink: Callable[[np.ndarray], None] | None = None,
+                 progress_probe=None):
         self.slow_brain, self.fast_loop = slow_brain, fast_loop
         self.run_dir = Path(run_dir)
+        self.progress = ProgressCollector(
+            self.run_dir, progress_probe,
+            on_error=lambda msg: self._event_quiet("progress_failed", error=msg))
         self.look_every_s, self.snapshot_every_s = look_every_s, snapshot_every_s
         self.loop = GameLoop(emu, realtime=realtime, audio_sink=audio_sink)
         self.notebook = Notebook()
@@ -157,6 +162,7 @@ class Bot:
                 self.notebook.save(self.run_dir / "notebook.json")
             except OSError:
                 pass  # must not replace the exception that is propagating
+            self.progress.flush()
             if self._started:
                 self.loop.stop()
 
@@ -170,6 +176,7 @@ class Bot:
             os.replace(path, path.with_name("events.jsonl.1"))
         with open(path, "a") as f:
             f.write(json.dumps({"t": time.time(), "kind": kind, **fields}, default=str) + "\n")
+        self.progress.on_event(kind, fields)
 
     def _event_quiet(self, kind: str, **fields) -> None:
         try:
@@ -226,6 +233,7 @@ class Bot:
     def _tick(self, obs, t: float) -> None:
         if obs.frame_no != self._last_frame_no:
             self._last_frame_no = obs.frame_no
+            self.progress.observe(obs.frame_no, obs.memory)
             self._track_progress(obs)
             self._sink(obs.frame)
         self._apply_commands()
@@ -511,14 +519,17 @@ class Bot:
             self._event("handback", reason=out.handback)
 
 
+def _integration_dir(s, integration_dir: Path | None) -> Path:
+    return integration_dir or Path(__file__).parent / "games" / "pokemon_red" / "integration" / s.game
+
+
 def build_parts(s, no_laya: bool, integration_dir: Path | None = None):
     """Emulator, slow brain and (unless no_laya) fast loop; shared by bot.main and service.main."""
     from pimlo.emulator import RetroEmulator
     from pimlo.planner_client import PlannerClient
     from pimlo.slow_brain import SlowBrain
 
-    integration = integration_dir or Path(__file__).parent / "games" / "pokemon_red" / "integration" / s.game
-    emu = RetroEmulator(s.game, integration, s.rom_path, s.data_dir / "work")
+    emu = RetroEmulator(s.game, _integration_dir(s, integration_dir), s.rom_path, s.data_dir / "work")
     client = PlannerClient(s.planner_url, s.slow_model, s.bonsai_server_api_key, s.planner_timeout_s)
     fast_loop = None
     if not no_laya:
@@ -541,7 +552,9 @@ def main(argv: list[str] | None = None) -> None:
 
     s = load_settings()
     emu, brain, fast_loop = build_parts(s, args.no_laya, args.integration_dir)
-    bot = Bot(emu, brain, fast_loop, args.run_dir or s.data_dir / "run", realtime=not args.fast)
+    probe = load_probe(_integration_dir(s, args.integration_dir))
+    bot = Bot(emu, brain, fast_loop, args.run_dir or s.data_dir / "run", realtime=not args.fast,
+              progress_probe=probe)
     signal.signal(signal.SIGTERM, signal.default_int_handler)  # like Ctrl-C: run's finally cleans up
     try:
         bot.run(args.minutes * 60 if args.minutes else None)
