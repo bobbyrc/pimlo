@@ -25,6 +25,7 @@ from pimlo.overlay import EventFollower, compose, render_panels
 TWITCH_LOG_TARGET = "rtmp://live.twitch.tv/app/<redacted>"  # the real URL holds the stream key
 BACKOFF_START, BACKOFF_MAX, HEALTHY_S = 2.0, 60.0, 300.0
 POLL_EVERY_S, JPG_EVERY_S, STOP_WAIT_S, BUS_WAIT_S, PARENT_EVERY_S = 0.5, 2.0, 5.0, 30.0, 1.0
+CATCHUP_MAX_S, STATS_EVERY_S = 2.0, 600.0
 
 
 def ffmpeg_args(out: str, fps: int, encoder: str) -> list[str]:
@@ -137,6 +138,8 @@ class _Streamer:
         look_key = look_png = None
         last_render = last_poll = last_jpg = last_parent = float("-inf")
         frames, work_s = 0, 0.0
+        run_t0 = last_stats = time.monotonic()
+        stats_frames = 0
         next_tick = time.monotonic()
         try:
             while time.monotonic() < t_end:
@@ -187,14 +190,22 @@ class _Streamer:
                 delay = next_tick - time.monotonic()
                 if delay > 0:
                     time.sleep(delay)
-                else:
-                    next_tick = time.monotonic()  # behind schedule: skip ahead, do not burst
+                elif delay < -CATCHUP_MAX_S:
+                    # ffmpeg stamps frames by count: a skipped tick makes the stream run slow and viewers rebuffer.
+                    self.log(f"fell behind {-delay:.1f} s; skipping ahead")
+                    next_tick = time.monotonic()
+                # small overrun: no sleep, so later frames catch up to the schedule
+                if now - last_stats >= STATS_EVERY_S:
+                    self.log(f"stats frames={frames} fps={(frames - stats_frames) / (now - last_stats):.2f}")
+                    last_stats, stats_frames = now, frames
         finally:
             if self.proc is not None:
                 code = _reap(self.proc)
                 self.log(f"ffmpeg exited {code}")
             avg_ms = work_s / frames * 1000 if frames else 0.0
-            self.log(f"stopped frames={frames} avg_frame_ms={avg_ms:.2f}")
+            elapsed = time.monotonic() - run_t0
+            fps = frames / elapsed if elapsed > 0 else 0.0
+            self.log(f"stopped frames={frames} avg_frame_ms={avg_ms:.2f} fps={fps:.2f}")
             bus.close()
 
 

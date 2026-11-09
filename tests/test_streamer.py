@@ -116,6 +116,35 @@ def test_three_second_file_run_is_playable(tmp_path):
     print(f"\nmeasured avg frame-loop time at 30 fps: {avg_ms:.2f} ms")
 
 
+@needs_ffmpeg
+def test_slow_frames_do_not_slow_the_stream(tmp_path, monkeypatch):
+    # ffmpeg stamps frames by count, so a 3 s run must deliver ~90 frames or viewers see slow motion
+    run = tmp_path / "run"
+    run.mkdir()
+    out = tmp_path / "out.flv"
+    (run / "events.jsonl").write_text(json.dumps({"t": time.time(), "kind": "start"}) + "\n")
+    real_compose = streamer.compose
+    calls = 0
+
+    def slow_compose(panels, frame):
+        nonlocal calls
+        calls += 1
+        if calls % 5 == 0:
+            time.sleep(0.045)  # one frame in five overruns its 33 ms slot
+        return real_compose(panels, frame)
+
+    monkeypatch.setattr(streamer, "compose", slow_compose)
+    bus, stop, feeder = _start_feed(run)
+    try:
+        main(["--run-dir", str(run), "--fps", "30", "--out", str(out), "--encoder", "libx264", "--seconds", "3"])
+    finally:
+        stop.set()
+        feeder.join()
+        bus.close()
+    frames = int(re.findall(r"stopped frames=(\d+)", (run / "streamer.log").read_text())[-1])
+    assert frames >= 85, f"delivered {frames} frames in 3 s; 30 fps needs ~90"
+
+
 PARENT_CODE = (
     "import subprocess, sys, time\n"
     "child = subprocess.Popen([sys.executable, '-m', 'pimlo.streamer', '--run-dir', sys.argv[1],"
