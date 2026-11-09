@@ -102,14 +102,26 @@ def count_events(events: Iterable[dict]) -> Counts:
     return c
 
 
+def _broken(msg: str) -> Callable[[Mapping[int, int]], dict]:
+    def probe(memory: Mapping[int, int]) -> dict:
+        raise RuntimeError(msg)
+    return probe
+
+
 def load_probe(integration_dir: Path | None) -> Probe | None:
+    """None when there is no declaration. A declaration that cannot be loaded gives a probe that
+    fails on its first call, so the collector reports it and keeps the generic totals going."""
     if integration_dir is None:
         return None
     decl = Path(integration_dir) / PROBE_DECL
     if not decl.exists():
         return None
-    mod = importlib.import_module(json.loads(decl.read_text(encoding="utf-8"))["module"])
-    return Probe(fn=mod.probe, catalog=list(mod.CATALOG))
+    try:
+        mod = importlib.import_module(json.loads(decl.read_text(encoding="utf-8"))["module"])
+        return Probe(fn=mod.probe, catalog=list(mod.CATALOG))
+    except Exception as e:  # a broken integration must not stop the bot at startup
+        msg = f"progress probe failed to load from {decl}: {type(e).__name__}: {e}"
+        return Probe(fn=_broken(msg), catalog=[])
 
 
 def _atomic_write(path: Path, text: str) -> None:

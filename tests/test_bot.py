@@ -903,3 +903,20 @@ def test_probe_crash_does_not_stop_play(tmp_path):
     assert any(e["kind"] == "progress_failed" for e in events(tmp_path))
     doc = json.loads((tmp_path / "progress.json").read_text())
     assert "probe broke" in doc["probe_error"]
+
+
+def test_broken_probe_module_does_not_stop_play(tmp_path):
+    from pimlo.progress import load_probe
+    integ = tmp_path / "integ"
+    integ.mkdir()
+    (integ / "progress_probe.json").write_text('{"module": "no_such_probe_module_for_test"}')
+    brain = RecordingBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path / "run", realtime=False,
+              progress_probe=load_probe(integ))
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2, timeout=10)
+    bot.stop()
+    t.join(5)
+    assert any(e["kind"] == "progress_failed" for e in events(tmp_path / "run"))
+    doc = json.loads((tmp_path / "run" / "progress.json").read_text())
+    assert "failed to load" in doc["probe_error"]

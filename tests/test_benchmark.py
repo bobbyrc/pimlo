@@ -188,3 +188,32 @@ def test_fmt_dur():
     assert fmt_dur(0) == "0:00:00"
     assert fmt_dur(3725.4) == "1:02:05"
     assert fmt_dur(None) == "—"
+
+
+def test_snapshot_path_with_raising_probe_reports_note_and_unreached(tmp_path, monkeypatch):
+    mod_name = "bench_raising_probe_mod"
+    (tmp_path / f"{mod_name}.py").write_text(
+        "CATALOG = [{'id': 'm1', 'label': 'First', 'kind': 'story'}]\n"
+        "def probe(memory):\n"
+        "    raise RuntimeError('probe broke')\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    integ = tmp_path / "integ"
+    integ.mkdir()
+    (integ / "progress_probe.json").write_text(json.dumps({"module": mod_name}))
+    rom = tmp_path / "rom.gb"
+    rom.write_bytes(b"x")
+    game = Game(id="Fake-GameBoy", integration_dir=integ, rom_path=rom, supported=True)
+
+    run = _write_run(tmp_path / "snap", name="Snap", game="Fake-GameBoy", events=[
+        {"t": 900, "kind": "start"},
+        {"t": 950, "kind": "look", "presses": 1},
+        {"t": 1500, "kind": "look", "presses": 1},
+    ])
+    (run / "snapshot-1000.state").write_bytes(b"\x00")
+    (run / "snapshot-2000.state").write_bytes(b"\x01")
+    emu = FakeEmu()
+
+    rep = analyze(run, {"Fake-GameBoy": game}, emu_factory=lambda g, work: emu)
+    assert "progress probe failed: probe broke" in rep["notes"]
+    assert rep["milestones"][0]["reached"] is None
+    assert emu.closed
