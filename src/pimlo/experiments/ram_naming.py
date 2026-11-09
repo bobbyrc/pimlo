@@ -13,7 +13,7 @@ from pathlib import Path
 from pimlo.config import load_settings
 from pimlo.experiments.record import Recording
 from pimlo.games.pokemon_red import INTEGRATION_DIR
-from pimlo.memory import ByteChange, NoiseFilter, diff_memory, format_changes
+from pimlo.memory import NoiseFilter, press_rows, press_table
 from pimlo.planner_client import PlannerClient, PlannerError
 
 SYSTEM = (
@@ -22,8 +22,9 @@ SYSTEM = (
 )
 INTRO = (
     "Below is what changed in the console's memory. First, bytes that change on their own were removed "
-    "(they changed while no button was pressed). Then, for each button press, the bytes that changed "
-    "and their old → new values."
+    "(they changed while no button was pressed). "
+    "Then a table: one line per byte that changed when buttons were pressed, showing its change "
+    "under each press in order (0 = unchanged). Bytes that changed under every press were also removed."
 )
 OUTRO = "Which bytes do you think mean something, and what? Give at most 8 hypotheses, most confident first."
 SCHEMA = {
@@ -43,28 +44,27 @@ AXIS_WORDS = {
     "x": {"x", "horizontal", "left", "right", "column"},
     "y": {"y", "vertical", "up", "down", "row"},
 }
-CAP = 200
+CAP = 150
 
 
-def step_changes(rec: Recording) -> list[list[ByteChange]]:
+def press_steps(rec: Recording) -> list[tuple[str, dict[int, int], dict[int, int]]]:
+    return [("+".join(sorted(s.press.buttons)), s.before, s.after) for s in rec.steps]
+
+
+def noise_filter(rec: Recording) -> NoiseFilter:
     nf = NoiseFilter()
     nf.observe(rec.idle)
-    return [[c for c in diff_memory(s.before, s.after) if not nf.is_noise(c.address)] for s in rec.steps]
+    return nf
 
 
 def build_prompt(rec: Recording, labels: dict[int, str] | None) -> str:
-    parts = [INTRO]
-    for step, changes in zip(rec.steps, step_changes(rec)):
-        buttons = "+".join(sorted(step.press.buttons))
-        body = format_changes(changes, CAP, labels) or "(no change)"
-        parts.append(f"Press {buttons} (held {step.press.hold} frames):\n{body}")
-    parts.append(OUTRO)
-    return "\n\n".join(parts)
+    table = press_table(press_steps(rec), noise_filter(rec), CAP, labels)
+    return "\n\n".join([INTRO, table, OUTRO])
 
 
 def prompt_addresses(rec: Recording) -> set[int]:
-    """Addresses that actually appear in the prompt (first CAP per step, by address)."""
-    return {c.address for ch in step_changes(rec) for c in sorted(ch, key=lambda c: c.address)[:CAP]}
+    """Addresses that actually appear in the prompt's table (after the cap)."""
+    return {a for a, _ in press_rows(press_steps(rec), noise_filter(rec))[:CAP]}
 
 
 def make_masks(addresses: Iterable[int], seed: int = 7) -> dict[int, str]:
@@ -112,8 +112,8 @@ def main(argv: list[str] | None = None) -> None:
     rec = Recording.load(a.recording)
     truth = truth_from_data()
     client = PlannerClient(s.planner_url, s.planner_model, s.bonsai_server_api_key, 1800.0)
-    surv = [len(c) for c in step_changes(rec)]
-    print("changes surviving filter per step:", surv, "cut by cap:", [max(0, n - CAP) for n in surv])
+    n_rows = len(press_rows(press_steps(rec), noise_filter(rec)))
+    print("table lines:", n_rows, "cut by cap:", max(0, n_rows - CAP))
     masks = make_masks(prompt_addresses(rec))
     out_dir = s.data_dir / "experiments"
     for variant, labels in (("raw", None), ("masked", masks)):

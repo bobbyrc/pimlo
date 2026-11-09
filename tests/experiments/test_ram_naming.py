@@ -1,6 +1,6 @@
 import re
 
-from pimlo.experiments.ram_naming import build_prompt, make_masks, parse_address, score
+from pimlo.experiments.ram_naming import build_prompt, make_masks, parse_address, prompt_addresses, score
 
 
 def test_parse_address_forms():
@@ -20,10 +20,11 @@ def test_prompt_has_no_game_words(tiny_recording):
     text = build_prompt(tiny_recording, labels=None).lower()
     for word in ["pokemon", "pokémon", "red", "player", "map", "trainer", "x position"]:
         assert not re.search(rf"\b{re.escape(word)}\b", text)
-    assert "0xC000".lower() in text and "press right (held 16 frames)" in text
+    assert "0xc000: right +1 | left 0" in text
 
 
 def test_masked_prompt_hides_addresses(tiny_recording):
-    masks = make_masks([0xC000])
+    masks = make_masks(prompt_addresses(tiny_recording))
     text = build_prompt(tiny_recording, labels=masks)
-    assert "0xC000" not in text and masks[0xC000] in text
+    assert set(masks) == {0xC000, 0xC001}
+    assert "0xC0" not in text and all(m in text for m in masks.values())

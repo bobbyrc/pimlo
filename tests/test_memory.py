@@ -36,3 +36,25 @@ def test_format_changes_cap_and_labels():
     assert format_changes([ByteChange(a, 0, 1) for a in range(5)], cap=2).splitlines()[-1] == (
         "… and 3 more"
     )
+
+
+def test_press_table():
+    from pimlo.memory import NoiseFilter, press_table
+
+    steps = [
+        ("RIGHT", {1: 255, 2: 0, 3: 9, 4: 0, 5: 7}, {1: 0, 2: 255, 3: 10, 4: 1, 5: 8}),
+        ("LEFT", {1: 0, 2: 0, 3: 9, 4: 0, 5: 7}, {1: 0, 2: 0, 3: 9, 4: 1, 5: 8}),
+        ("A+B", {1: 0, 2: 0, 3: 9, 4: 0, 5: 7}, {1: 0, 2: 0, 3: 9, 4: 1, 5: 8}),
+    ]
+    nf = NoiseFilter()
+    nf.observe([{5: 0}, {5: 1}])  # 5 is idle noise
+    out = press_table(steps, nf).split("\n")
+    assert out[0] == "Presses in order: RIGHT, LEFT, A+B"
+    # 4 changed under every press -> dropped; 5 noise -> dropped; fewest-changed first, then address
+    assert out[1:] == [
+        "0x0001: RIGHT +1 | LEFT 0 | A+B 0",
+        "0x0002: RIGHT -1 | LEFT 0 | A+B 0",
+        "0x0003: RIGHT +1 | LEFT 0 | A+B 0",
+    ]
+    capped = press_table(steps, nf, cap=1, labels={1: "m0001"}).split("\n")
+    assert capped[1:] == ["m0001: RIGHT +1 | LEFT 0 | A+B 0", "… and 2 more"]

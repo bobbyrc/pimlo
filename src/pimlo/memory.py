@@ -75,3 +75,40 @@ def format_changes(
     if len(ordered) > cap:
         lines.append(f"… and {len(ordered) - cap} more")
     return "\n".join(lines)
+
+
+def _delta(old: int, new: int) -> int:
+    return (new - old + 128) % 256 - 128
+
+
+def press_rows(
+    steps: list[tuple[str, dict[int, int], dict[int, int]]], noise: NoiseFilter
+) -> list[tuple[int, list[int]]]:
+    """(address, signed delta per press) for bytes that changed under some but not every press."""
+    addrs = {c.address for _, b, a in steps for c in diff_memory(b, a) if not noise.is_noise(c.address)}
+    rows = []
+    for addr in addrs:
+        deltas = [_delta(b[addr], a[addr]) if addr in b and addr in a else 0 for _, b, a in steps]
+        if all(deltas):  # changed under every press: not tied to any one button
+            continue
+        rows.append((addr, deltas))
+    return sorted(rows, key=lambda r: (sum(d != 0 for d in r[1]), r[0]))
+
+
+def press_table(
+    steps: list[tuple[str, dict[int, int], dict[int, int]]],
+    noise: NoiseFilter,
+    cap: int = 150,
+    labels: dict[int, str] | None = None,
+) -> str:
+    """Header of press names, then one line per byte: its signed change (0 = none) under each press."""
+    labels = labels or {}
+    rows = press_rows(steps, noise)
+    names = [n for n, _, _ in steps]
+    lines = ["Presses in order: " + ", ".join(names)]
+    for addr, deltas in rows[:cap]:
+        cells = " | ".join(f"{n} {d:+d}" if d else f"{n} 0" for n, d in zip(names, deltas))
+        lines.append(f"{labels.get(addr, f'0x{addr:04X}')}: {cells}")
+    if len(rows) > cap:
+        lines.append(f"… and {len(rows) - cap} more")
+    return "\n".join(lines)

@@ -25,4 +25,5 @@ def tiny_recording():
     from pimlo.experiments.record import RecordedStep, Recording
 
     step = RecordedStep(Press(frozenset({"RIGHT"}), 16, 16), {0xC000: 0}, {0xC000: 1}, b"")
-    return Recording(idle=[{0xC000: 0}, {0xC000: 0}], steps=[step])
+    other = RecordedStep(Press(frozenset({"LEFT"}), 16, 16), {0xC000: 1, 0xC001: 5}, {0xC000: 1, 0xC001: 6}, b"")
+    return Recording(idle=[{0xC000: 0}, {0xC000: 0}], steps=[step, other])
