@@ -994,7 +994,9 @@
   // ---------- progress ----------
   // progress v1 field names; v2 renames them to turns / turn_failures.
   const PF = { turns: "looks", turnFailures: "look_failures" };
-  let pgText = null, pgDoc = null, pgHist = [], pgAll = false;
+  let pgText = null, pgDoc = null, pgHist = [], pgAll = false, pgSessions = null;
+  // Malformed server data: keep only the entries that are objects.
+  const objs = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
 
   function fmtDur(s) {
     if (s === null || s === undefined) return "—";
@@ -1004,7 +1006,7 @@
   function num(n) {
     return n === null || n === undefined ? "—" : Number(n).toLocaleString("en-US");
   }
-  const isReached = (m) => m.reached !== null && m.reached !== undefined;
+  const isReached = (m) => !!m.reached && typeof m.reached === "object";
 
   async function pollProgress() {
     let text;
@@ -1019,7 +1021,6 @@
       return;
     }
     if (text !== pgText) {
-      pgText = text;
       let doc = null;
       try { doc = JSON.parse(text); } catch (e) { doc = null; }
       if (!doc || typeof doc !== "object" || doc.version !== 1) {
@@ -1028,7 +1029,15 @@
       } else {
         pgDoc = doc;
         renderProgress();
+        // A new session count means a new run or service start: refresh the chart history.
+        if (doc.totals && typeof doc.totals === "object" && doc.totals.sessions !== pgSessions) {
+          const prev = pgSessions;
+          pgSessions = doc.totals.sessions;
+          if (prev !== null) run("progresshist", true);
+        }
       }
+      // Set only after a successful render, so a throw above is retried on the next poll.
+      pgText = text;
     }
     updateProgressAge();
   }
@@ -1046,14 +1055,21 @@
   function showProgressEmpty() {
     $("pg-count").hidden = true;
     $("pg-age").textContent = "";
+    pgSessions = null;
+    pgHist = [];
     clear($("pg-body")).appendChild(emptyBlock("clock", "No progress yet",
       "The bot writes it within 10 s of playing."));
   }
 
   function updateProgressAge() {
     if (!pgDoc) return;
-    const age = Date.now() / 1000 - pgDoc.updated;
     const el = $("pg-age");
+    if (typeof pgDoc.updated !== "number") {
+      el.className = "meta";
+      el.textContent = "";
+      return;
+    }
+    const age = Date.now() / 1000 - pgDoc.updated;
     if (age > 30) {
       el.className = "meta pg-stale";
       el.textContent = "Stale · as of " + hhmmss(pgDoc.updated);
@@ -1073,10 +1089,11 @@
       err.appendChild(h("span", "", "Game reader stopped: " + d.probe_error.split("\n")[0]));
       body.appendChild(err);
     }
-    body.appendChild(progressStats(d.totals || {}));
+    const t = d.totals && typeof d.totals === "object" ? d.totals : {};
+    body.appendChild(progressStats(t));
 
-    const milestones = Array.isArray(d.milestones) ? d.milestones : [];
-    const display = Array.isArray(d.display) ? d.display : [];
+    const milestones = objs(d.milestones);
+    const display = objs(d.display);
     const reached = milestones.filter(isReached);
     const count = $("pg-count");
     count.hidden = !milestones.length;
@@ -1132,7 +1149,7 @@
         right.appendChild(msList(next.map((m) => msLi(m))));
       }
     }
-    const areas = Array.isArray(d.areas) ? d.areas : [];
+    const areas = objs(d.areas);
     if (areas.length) {
       right.appendChild(h("div", "mgroup", "Areas visited · " + areas.length));
       const wrap = h("div", "areas");

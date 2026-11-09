@@ -952,7 +952,7 @@ def test_progress_history_n_must_be_an_integer(make_server, run_dir):
     assert status == 400 and json.loads(body) == {"error": "n must be an integer"}
 
 
-def test_progress_routes_check_host(make_server, run_dir, testbox):
+def test_progress_routes_check_host(make_server, run_dir):
     base = make_server(FakeController(run_dir))
     port = base.rsplit(":", 1)[1]
     assert with_host(base, "GET", "/progress", f"evil.example:{port}")[0] == 403
