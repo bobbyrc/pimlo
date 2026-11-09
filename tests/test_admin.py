@@ -231,7 +231,8 @@ def raw_post_status(base, headers: str, path: str = "/command") -> int:
     """Send only the request head (no body) and return the status code."""
     host, port = base.removeprefix("http://").split(":")
     with socket.create_connection((host, int(port)), timeout=5) as sock:
-        sock.sendall(f"POST {path} HTTP/1.1\r\nHost: x\r\n{headers}\r\n".encode())
+        head = "POST {} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n{}\r\n"
+        sock.sendall(head.format(path, headers).encode())
         status_line = sock.makefile("rb").readline()
     return int(status_line.split()[1])
 
@@ -656,6 +657,19 @@ def test_prompt_validation_error_is_400_with_its_message(make_server, run_dir):
     assert status == 400 and json.loads(body) == {"error": "missing placeholders: {fps}"}
 
 
+def test_prompt_os_error_is_400_not_a_dead_connection(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    ctl.fail = PermissionError("[Errno 1] Operation not permitted: 'x'")
+    status, _, body = post_json(base, "/prompts/reset", {"id": "player_brief"})
+    assert status == 400
+    assert json.loads(body)["error"].startswith("could not write the override:")
+    ctl.fail = OSError("disk full")
+    status, _, body = post_json(base, "/prompts/set", {"id": "player_brief", "text": "x {buttons} {fps}"})
+    assert status == 400
+    assert json.loads(body)["error"].startswith("could not write the override:")
+
+
 def test_prompt_reset_forwards_id(make_server, run_dir):
     ctl = FakeController(run_dir)
     base = make_server(ctl)
@@ -683,3 +697,86 @@ def test_prompt_bodies_are_validated(make_server, run_dir):
 def test_unknown_prompt_path_is_404(make_server, run_dir):
     base = make_server(FakeController(run_dir))
     assert post_json(base, "/prompts/explode", {})[0] == 404
+
+
+def post_with_headers(base, path, body: bytes, headers: dict) -> tuple[int, bytes]:
+    """POST raw bytes with exactly these headers; urllib adds form-urlencoded if none is given."""
+    req = urllib.request.Request(base + path, data=body, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+# One valid POST per endpoint family; each must be guarded the same way.
+GUARDED_POSTS = [
+    ("/command", {"name": "pause", "args": {}}),
+    ("/runs/switch", {"id": "r1"}),
+    ("/prompts/set", {"id": "player_brief", "text": "new {buttons} {fps}"}),
+]
+
+
+def _controller_saw_nothing(ctl: FakeController) -> bool:
+    return ctl.commands == [] and ctl.calls == [] and ctl.restarts == 0
+
+
+@pytest.mark.parametrize("path, obj", GUARDED_POSTS)
+def test_cross_origin_post_is_403_and_never_reaches_controller(make_server, run_dir, path, obj):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    body = json.dumps(obj).encode()
+    headers = {"Content-Type": "application/json", "Origin": "http://evil.example"}
+    status, resp = post_with_headers(base, path, body, headers)
+    assert status == 403 and json.loads(resp) == {"error": "cross-origin request refused"}
+    assert _controller_saw_nothing(ctl)
+
+
+@pytest.mark.parametrize("path, obj", GUARDED_POSTS)
+def test_same_origin_and_no_origin_posts_are_accepted(make_server, run_dir, path, obj):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    body = json.dumps(obj).encode()
+    same = {"Content-Type": "application/json", "Origin": base}  # e.g. http://127.0.0.1:5555
+    assert post_with_headers(base, path, body, same)[0] == 200
+    assert post_with_headers(base, path, body, {"Content-Type": "application/json"})[0] == 200
+    assert post_json(base, path, obj)[0] == 200
+
+
+@pytest.mark.parametrize("path, obj", GUARDED_POSTS)
+def test_null_or_unparsable_origin_is_403(make_server, run_dir, path, obj):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    body = json.dumps(obj).encode()
+    for origin in ["null", "http://[bad", "garbage"]:
+        headers = {"Content-Type": "application/json", "Origin": origin}
+        assert post_with_headers(base, path, body, headers)[0] == 403, origin
+    assert _controller_saw_nothing(ctl)
+
+
+@pytest.mark.parametrize("path, obj", GUARDED_POSTS)
+def test_non_json_content_type_is_415(make_server, run_dir, path, obj):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    body = json.dumps(obj).encode()
+    for ctype in ["text/plain", "application/x-www-form-urlencoded"]:
+        status, resp = post_with_headers(base, path, body, {"Content-Type": ctype})
+        assert status == 415 and json.loads(resp) == {
+            "error": "Content-Type must be application/json"
+        }, ctype
+    assert post_with_headers(base, path, body, {})[0] == 415  # urllib's default form type
+    assert _controller_saw_nothing(ctl)
+
+
+@pytest.mark.parametrize("path, obj", GUARDED_POSTS)
+def test_json_content_type_parameters_are_accepted(make_server, run_dir, path, obj):
+    base = make_server(FakeController(run_dir))
+    body = json.dumps(obj).encode()
+    headers = {"Content-Type": "application/json; charset=utf-8"}
+    assert post_with_headers(base, path, body, headers)[0] == 200
+
+
+def test_origin_check_runs_after_404(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    headers = {"Content-Type": "application/json", "Origin": "http://evil.example"}
+    assert post_with_headers(base, "/nope", b"{}", headers)[0] == 404

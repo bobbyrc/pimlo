@@ -1187,10 +1187,14 @@
     if (promptMode === "compare") renderCompare();
   }
   function renderCount() {
-    const n = prompts.filter((p) => p.overridden).length;
+    const n = prompts.filter((p) => p.overridden && !p.error).length;
     const badge = $("prompts-count");
     badge.textContent = n ? n + " edited" : "";
     badge.hidden = n === 0;
+    const broken = prompts.filter((p) => p.error).length;
+    const bb = $("prompts-broken");
+    bb.textContent = broken ? broken + " broken" : "";
+    bb.hidden = broken === 0;
   }
   function renderList() {
     const box = clear($("prompt-list"));
@@ -1206,7 +1210,12 @@
       item.setAttribute("aria-selected", String(isOn));
       const tt = h("div", "tt");
       tt.appendChild(h("span", "", p.title));
-      if (p.overridden) tt.appendChild(h("span", "badge violet", "edited"));
+      if (p.error) {
+        tt.appendChild(h("span", "badge red", "broken"));
+        item.title = p.error;
+      } else if (p.overridden) {
+        tt.appendChild(h("span", "badge violet", "edited"));
+      }
       item.appendChild(tt);
       item.appendChild(h("div", "dd", p.description));
       on(item, "click", () => choosePrompt(p.id));
@@ -1217,8 +1226,11 @@
     const sel = selectedPrompt();
     $("pe-text").disabled = !sel;
     $("pe-title").textContent = sel ? sel.title : "";
-    $("pe-desc").textContent = sel
-      ? [sel.description, sel.overridden ? "edited" : "default text"].filter(Boolean).join(" · ")
+    const state = !sel ? "" : sel.error ? "override broken" : sel.overridden ? "edited" : "default text";
+    $("pe-desc").textContent = sel ? [sel.description, state].filter(Boolean).join(" · ") : "";
+    $("pe-broken").hidden = !(sel && sel.error);
+    $("pe-broken-text").textContent = sel && sel.error
+      ? "The saved override can't be used, so the default text below is in effect (" + sel.error + "). Save a fixed version, or reset to remove the file."
       : "";
     $("pe-reset").disabled = !sel || !sel.overridden || saving || resetting;
     $("pe-save").disabled = !sel || !dirty || saving || resetting;

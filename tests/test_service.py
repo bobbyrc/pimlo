@@ -348,9 +348,17 @@ def _prompt_events(tmp_path):
 def test_list_prompts_shape_and_defaults(tmp_path):
     rows = _prompt_svc(tmp_path).list_prompts()
     assert len(rows) == 15
-    assert set(rows[0]) == {"id", "title", "description", "placeholders", "default", "text", "overridden"}
+    assert set(rows[0]) == {"id", "title", "description", "placeholders", "default", "text", "overridden", "error"}
     assert rows[0]["id"] == "player_brief" and rows[0]["placeholders"] == ["buttons", "fps"]
     assert all(r["overridden"] is False and r["text"] == r["default"] for r in rows)
+
+
+def test_list_prompts_reports_broken_override_error(tmp_path):
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / "player_brief.txt").write_text("B {buttons} only", encoding="utf-8")
+    row = next(r for r in _prompt_svc(tmp_path).list_prompts() if r["id"] == "player_brief")
+    assert row["overridden"] is True and row["text"] == row["default"]
+    assert "missing placeholders" in row["error"]
 
 
 def test_set_prompt_writes_override_and_logs_without_text(tmp_path):

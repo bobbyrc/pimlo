@@ -255,6 +255,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;heigh
 .code.ro{background:var(--surface-2);color:var(--text-2)}
 #pe-diff-default>div,#pe-diff-edit>div{white-space:pre-wrap;min-height:1.55em}
 #pe-text{min-height:460px}
+#pe-broken{margin-bottom:8px}
 #pe-diff-default,#pe-diff-edit{min-height:460px;max-height:640px;overflow-y:auto}
 .del{background:var(--red-bg);color:#ffb4b4;text-decoration:line-through}
 .ins{background:rgba(74,222,128,.12);color:#a7f3c0}

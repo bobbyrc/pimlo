@@ -53,3 +53,12 @@ Delivered: settings/secrets, read-only emulator adapter with raw memory reads (s
 - [ ] Other consoles: generalise the button set (`notebook.BUTTONS`) and memory regions (`REGIONS["GameBoy"]`) so non-Game Boy games can be enabled in the catalog.
 - [x] Game audio on stream: the game loop writes samples to `runs/<id>/audio.bin`; the streamer writes exactly rate/fps samples per video frame through a writer thread. Silent when the file is absent. Test: `test_game_audio_run_is_audible_and_locked_to_video`.
 - [ ] Parked: collapse repeated fast entries in the action log; lessons sub-label; follower loses the old file's tail on rotation; latched look_now bypasses backoff; flaky test_streamer::test_killed_ffmpeg_is_restarted under load.
+
+## Session 2026-11-09 afternoon
+- [x] Admin redesign (PR #8) and Prompts & context panel (PR #11).
+- [x] Prompt registry + anti-superstition turn prompt (PR #9,
+  docs/measurements/2026-11-turn-prompt.md).
+- [ ] Watch #9 over hours of open play: fewer superstitions? any `name`/`fast` notebook ops
+  (Laya still never called)?
+- [ ] Issue #10: emulator hang holding the GIL defeats the in-process watchdog.
+- [ ] Admin feed is ~4 MB/s per viewer (raw frames), compress if remote viewing matters.

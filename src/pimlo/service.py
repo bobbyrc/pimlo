@@ -159,7 +159,8 @@ class Service:
     def list_prompts(self) -> list[dict]:
         return [{"id": p.id, "title": p.title, "description": p.description,
                  "placeholders": list(p.placeholders), "default": p.default, "text": p.text,
-                 "overridden": p.overridden} for p in prompts.list_prompts(self.settings.data_dir)]
+                 "overridden": p.overridden, "error": p.error}
+                for p in prompts.list_prompts(self.settings.data_dir)]
 
     def set_prompt(self, prompt_id: str, text: str) -> None:
         prompts.set_prompt(self.settings.data_dir, prompt_id, text)

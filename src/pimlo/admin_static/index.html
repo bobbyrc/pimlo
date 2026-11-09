@@ -149,7 +149,7 @@
       <button class="tab on" data-tab="notebook" role="tab">Notebook <span class="badge" id="nb-count"></span></button>
       <button class="tab" data-tab="events" role="tab">Events</button>
       <button class="tab" data-tab="runs" role="tab">Runs &amp; games</button>
-      <button class="tab" data-tab="prompts" role="tab">Prompts &amp; context <span class="badge violet" id="prompts-count" hidden></span></button>
+      <button class="tab" data-tab="prompts" role="tab">Prompts &amp; context <span class="badge violet" id="prompts-count" hidden></span><span class="badge red" id="prompts-broken" hidden></span></button>
     </div>
 
     <!-- notebook -->
@@ -202,6 +202,7 @@
             <div class="seg"><button id="pe-mode-edit" class="on">Edit</button><button id="pe-mode-compare">Compare with default</button></div>
           </div>
           <div class="phs" id="pe-phs"></div>
+          <div class="err" id="pe-broken" hidden><svg width="15" height="15" aria-hidden="true"><use href="#i-warn"/></svg><span id="pe-broken-text"></span></div>
           <textarea id="pe-text" class="code" spellcheck="false" aria-label="Prompt text"></textarea>
           <div class="split" id="pe-compare" hidden>
             <div><div class="label">Default</div><div class="code ro" id="pe-diff-default"></div></div>

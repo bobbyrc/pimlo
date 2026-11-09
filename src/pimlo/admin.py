@@ -309,10 +309,29 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             raise _Reject(400, "body must be JSON")
 
+    def _post_allowed(self) -> bool:
+        """Send 403 for a cross-origin POST or 415 for a non-JSON one; True when it may proceed."""
+        # Cross-site POSTs carry Origin; a non-JSON type lets a page skip the CORS preflight.
+        origin = self.headers.get("Origin")
+        if origin is not None:
+            try:
+                netloc = urlsplit(origin).netloc.lower()
+            except ValueError:
+                netloc = ""
+            if not netloc or netloc != (self.headers.get("Host") or "").lower():
+                self._json(403, {"error": "cross-origin request refused"})
+                return False
+        if self.headers.get_content_type() != "application/json":
+            self._json(415, {"error": "Content-Type must be application/json"})
+            return False
+        return True
+
     def do_POST(self) -> None:
         path = urlsplit(self.path).path
         if path != "/command" and path not in RUN_FIELDS and path not in PROMPT_FIELDS:
             self._send(404, b"not found", "text/plain; charset=utf-8")
+            return
+        if not self._post_allowed():
             return
         try:
             body = self._read_body()
@@ -368,6 +387,9 @@ class _Handler(BaseHTTPRequestHandler):
                 ctl.reset_prompt(body["id"])
         except ValueError as e:  # validation errors show inline on the page
             self._json(400, {"error": str(e)})
+            return
+        except OSError as e:  # e.g. override path is a directory, or disk full
+            self._json(400, {"error": "could not write the override: " + str(e)})
             return
         self._json(200, {"ok": True})
 
