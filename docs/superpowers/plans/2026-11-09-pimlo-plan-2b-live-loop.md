@@ -245,3 +245,36 @@ T1, T2, T3 in parallel (disjoint files). T4 after T2 (uses `Notebook`); T5 after
 ## Done when
 
 - `uv run pytest` and `-m rom` pass; the 30-minute dry run meets Task 7's bar; the owner has the dry-run doc. Plan 3 (overlay + stream + supervisor on apple) is written next.
+
+---
+
+## Addendum (2026-11-09, owner directive before an unattended night)
+
+The goal is game-agnostic real-time play. Fast-layer rule: screenshot → input in ~0.5 s → the fast
+layer reads screenshots; otherwise add generic RAM monitoring for Laya. Task 8 measures it; Task 7's
+dry run uses whichever fast layer Task 8 selects (default: Laya as planned).
+
+### Task 8: Experiment 4 — fast vision decisions
+
+**Files:** Create `src/pimlo/experiments/fast_vision.py`, `docs/measurements/2026-11-fast-vision.md`;
+test `tests/experiments/test_fast_vision.py`. Ops on aspen: add Bonsai 2 **4B** and **2B** GGUF + Q8_0
+mmproj to LM Studio exactly as the 9B was added (`deploy/aspen/README.md`), context 8192.
+
+**Decision call (exact copy).** System: `You play an unknown video game. Reply with the single next button in JSON.`
+User: `Last button: <B or none>. Screen changed after it: <yes|no|unknown>. Which button now?` +
+the screenshot (plain, no grid, nearest-neighbour scale `--scale`, default 2).
+Schema: `{"type":"object","properties":{"button":{"type":"string","enum":["UP","DOWN","LEFT","RIGHT","A","B","START","SELECT","NONE"]}},"required":["button"]}`.
+`reasoning="off"`, `max_tokens=16`.
+
+**Measure, per model (9B, 4B, 2B) and scale (1, 2):** 60 calls on varied frames from a recorded
+session (latency p50/p95, prompt tokens, image size bytes, JSON validity); then a navigation run from
+the integration start state: 300 decisions, one press each (`hold=16, wait=0`), scored by distinct
+tiles and maps via the observation-only labels, against the seeded random baseline from Experiment 3
+(same 300-press budget).
+
+**Go (screen-based fast layer):** some model/scale has p50 ≤ 0.5 s **and** p95 ≤ 0.8 s **and** visits
+more distinct tiles than random. Otherwise **no-go → RAM monitoring for Laya** (next plan). Record which
+model/scale wins, and write a one-paragraph recommendation for the fast layer in Plan 3.
+
+**Rules:** run after the Task 2/Task 4 Bonsai work so timings are clean; track PIDs and kill only by PID;
+never leave an experiment process running; no game words in prompts (guard test as in Plan 2a).

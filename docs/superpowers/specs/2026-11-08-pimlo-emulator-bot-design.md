@@ -235,6 +235,12 @@ slow brain, teal = fast brain.
 - The bot saves in-game regularly (as a rule it is told, not a routine it is given).
 - Admin web UI with live video, restart stream, configure models, reset emulator.
 - v1 success = 24 h untouched + visible learning; Brock is a milestone.
+- **Game-agnostic goal and the fast-layer rule** (owner, 2026-11-09): pimlo is about systemic ways for
+  language models to understand a game, learn it, and choose inputs at the right moment — Pokémon Red is
+  only the first test bed; fighters, racers and other real-time games follow. **Fast-layer rule:** if a
+  screenshot → input decision can be made in about **0.5 s**, the fast layer decides from screenshots;
+  otherwise fold in generic **RAM monitoring** (code that watches memory, game-agnostic) so Laya gets
+  better live inputs. The owner explicitly allows this RAM monitoring as a generic aid.
 - **Stream the struggle** (owner's decision, 2026-11-09, after all four Plan 2a experiments were
   no-go — see `docs/measurements/2026-11-plan-2a*.md`): keep every rule (no game knowledge, no
   helpers, local models only) and accept very slow progress. The stream's value is watching the bot
