@@ -95,3 +95,28 @@ def test_concurrent_writer_process_never_tears(tmp_path):
         if proc.is_alive():
             proc.terminate()
             proc.join()
+
+
+def test_second_writer_does_not_truncate_under_reader(tmp_path, monkeypatch):
+    from pimlo import framebus
+
+    path = tmp_path / "bus.bin"
+    first = FrameBus(path, create=True)
+    first.write(np.full((H, W, 3), 5, dtype=np.uint8))
+    reader = FrameBus(path, create=False)
+    assert reader.read()[0] == 2
+
+    truncs = []
+    real = framebus.os.ftruncate
+    monkeypatch.setattr(framebus.os, "ftruncate", lambda fd, n: truncs.append(n) or real(fd, n))
+    second = FrameBus(path, create=True)
+    assert truncs == [] and path.stat().st_size == FrameBus._SIZE
+
+    # the existing mapping stays valid and sees the reset header, never a stale frame
+    seq, frame = reader.read()
+    assert (seq, frame) == (0, None)
+    second.write(np.full((H, W, 3), 9, dtype=np.uint8))
+    assert reader.read()[0] == 2
+    reader.close()
+    second.close()
+    first.close()

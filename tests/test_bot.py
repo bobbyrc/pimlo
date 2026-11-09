@@ -406,3 +406,65 @@ def test_set_models(tmp_path):
     st = bot.status()
     assert (st["slow_model"], st["escalation_model"]) == ("a", "b")
     assert json.loads((tmp_path / "models.json").read_text()) == {"slow": "a", "escalation": "b"}
+
+
+def test_failing_command_is_logged_and_bot_keeps_ticking(tmp_path):
+    brain = FakeBrain()
+    brain.settings = None  # dataclasses.replace(None, ...) raises in _set_models
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    bot.command("set_models", slow="a")
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "command_failed" in kinds(tmp_path))
+    n = bot.loop.latest().frame_no
+    wait_until(lambda: bot.loop.latest().frame_no > n + 100)
+    assert bot.loop.alive()
+    stop_join(bot, t)
+    e = next(e for e in events(tmp_path) if e["kind"] == "command_failed")
+    assert e["name"] == "set_models" and e["error"].startswith(("TypeError", "AttributeError"))
+    assert "fatal" not in kinds(tmp_path)
+
+
+def test_look_in_flight_at_pause_is_discarded(tmp_path):
+    gate = threading.Event()
+
+    class GatedBrain(FakeBrain):
+        # only the first look is held open and carries presses; later looks are empty
+        def look(self, inp, escalate):
+            self.calls.append(escalate)
+            if len(self.calls) == 1:
+                gate.wait(5)
+                presses = [Press(frozenset({"UP"}), 3, 0)]
+            else:
+                presses = []
+            return SlowDecision("t", presses, [], [], [], "m", 0.0, None, None)
+
+    emu = FakeEmu()
+    brain = GatedBrain()
+    bot = Bot(emu, brain, None, tmp_path, realtime=False, look_every_s=1e9)
+    t = run_bg(bot)
+    wait_until(lambda: len(brain.calls) == 1)
+    bot.command("pause")
+    wait_until(lambda: bot.status()["paused"])
+    gate.set()
+    time.sleep(0.2)  # the look finishes while paused; nothing may be applied yet
+    bot.command("resume")
+    wait_until(lambda: "look_discarded" in kinds(tmp_path))
+    wait_until(lambda: len(brain.calls) >= 2)
+    stop_join(bot, t)
+    assert frozenset({"UP"}) not in emu.steps
+    assert all(e["presses"] == 0 for e in events(tmp_path) if e["kind"] == "look")
+    d = next(e for e in events(tmp_path) if e["kind"] == "look_discarded")
+    assert d["reason"] == "paused"
+
+
+def test_look_png_failure_is_not_fatal(tmp_path, monkeypatch):
+    def boom(frame):
+        raise ValueError("odd frame")
+
+    monkeypatch.setattr("pimlo.bot.grid_png", boom)
+    bot = Bot(FakeEmu(), FakeBrain([A]), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "look" in kinds(tmp_path))
+    stop_join(bot, t)
+    assert kinds(tmp_path).count("look_png_failed") >= 1
+    assert "fatal" not in kinds(tmp_path)

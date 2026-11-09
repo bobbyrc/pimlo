@@ -1,5 +1,6 @@
 import io
 import json
+import socket
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -12,9 +13,10 @@ from pimlo.admin import serve
 
 
 class FakeController:
-    def __init__(self, run_dir: Path, frame: np.ndarray | None = None):
+    def __init__(self, run_dir: Path, frame: np.ndarray | None = None, models=("m-small", "m-big")):
         self.run_dir = run_dir
         self.frame = frame
+        self.models = list(models)
         self.commands: list[tuple[str, dict]] = []
         self.restarts = 0
 
@@ -31,7 +33,7 @@ class FakeController:
         self.restarts += 1
 
     def list_models(self):
-        return ["m-small", "m-big"]
+        return self.models
 
 
 @pytest.fixture
@@ -170,3 +172,53 @@ def test_unknown_command_and_bad_body_are_400(make_server, run_dir):
 def test_unknown_path_is_404(make_server, run_dir):
     base = make_server(FakeController(run_dir))
     assert request(base + "/nope")[0] == 404
+
+
+def raw_post_status(base, headers: str) -> int:
+    """Send only the request head (no body) and return the status code."""
+    host, port = base.removeprefix("http://").split(":")
+    with socket.create_connection((host, int(port)), timeout=5) as sock:
+        sock.sendall(f"POST /command HTTP/1.1\r\nHost: x\r\n{headers}\r\n".encode())
+        status_line = sock.makefile("rb").readline()
+    return int(status_line.split()[1])
+
+
+def test_bad_content_length_is_400_and_huge_is_413(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    assert raw_post_status(base, "Content-Length: -1\r\n") == 400
+    assert raw_post_status(base, "Content-Length: abc\r\n") == 400
+    assert raw_post_status(base, "Content-Length: 100000000\r\n") == 413
+    assert ctl.commands == []
+
+
+def test_set_models_rejects_unknown_id(make_server, run_dir):
+    base = make_server(FakeController(run_dir, models=["a", "b"]))
+    body = json.dumps({"name": "set_models", "args": {"slow": "zzz"}}).encode()
+    status, _, resp = request(base + "/command", data=body)
+    assert status == 400 and json.loads(resp) == {"error": "unknown model zzz"}
+
+
+def test_set_models_accepts_known_id(make_server, run_dir):
+    ctl = FakeController(run_dir, models=["a", "b"])
+    base = make_server(ctl)
+    body = json.dumps({"name": "set_models", "args": {"slow": "a"}}).encode()
+    assert request(base + "/command", data=body)[0] == 200
+    assert ctl.commands == [("set_models", {"slow": "a"})]
+
+
+def test_set_models_accepts_anything_when_no_models_listed(make_server, run_dir):
+    ctl = FakeController(run_dir, models=[])
+    base = make_server(ctl)
+    body = json.dumps({"name": "set_models", "args": {"slow": "zzz"}}).encode()
+    assert request(base + "/command", data=body)[0] == 200
+
+
+def test_events_tail_of_large_file(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    lines = [{"t": i, "kind": "k", "pad": "x" * 20} for i in range(10_000)]
+    text = "".join(json.dumps(x) + "\n" for x in lines)
+    (run_dir / "events.jsonl").write_text(text)
+    assert len(text) > 256 * 1024  # the tail path is actually taken
+    status, _, body = request(base + "/events?n=3")
+    assert status == 200 and json.loads(body) == lines[-3:]

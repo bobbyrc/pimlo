@@ -9,7 +9,6 @@ from __future__ import annotations
 import io
 import json
 import threading
-from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Protocol
@@ -37,6 +36,9 @@ COMMAND_ARGS: dict[str, frozenset[str]] = {
     "set_models": frozenset({"slow", "escalation"}),
     "restart_stream": frozenset(),
 }
+
+MAX_BODY_BYTES = 65536
+_TAIL_BYTES = 256 * 1024  # events.jsonl can be ~50 MB; only its end is needed
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -184,19 +186,29 @@ setInterval(pollEvents, 2000);
 def _last_events(path: Path, n: int) -> list[Any]:
     if not path.exists():
         return []
-    with path.open(encoding="utf-8") as f:
-        tail = deque((line for line in f if line.strip()), maxlen=n)
+    with path.open("rb") as f:
+        size = f.seek(0, io.SEEK_END)
+        start = max(0, size - _TAIL_BYTES)
+        f.seek(start)
+        lines = f.read().split(b"\n")
+    if start > 0:
+        lines = lines[1:]  # the first piece may be the end of a line we did not read
     events = []
-    for line in tail:
+    for line in reversed(lines):
+        if not line.strip():
+            continue
         try:
             events.append(json.loads(line))
-        except json.JSONDecodeError:
+        except ValueError:
             continue  # a partly written last line while the bot appends
-    return events
+        if len(events) == n:
+            break
+    return events[::-1]
 
 
 class _Handler(BaseHTTPRequestHandler):
     server: _AdminServer
+    timeout = 10  # seconds; a stalled client must not pin a thread
 
     def log_message(self, format: str, *args) -> None:
         pass
@@ -259,8 +271,18 @@ class _Handler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self._json(400, {"error": "Content-Length must be an integer"})
+            return
+        if length < 0:
+            self._json(400, {"error": "Content-Length must not be negative"})
+            return
+        if length > MAX_BODY_BYTES:
+            self._json(413, {"error": f"body over {MAX_BODY_BYTES} bytes"})
+            return
+        try:
             body = json.loads(self.rfile.read(length) or b"null")
-        except (ValueError, json.JSONDecodeError):
+        except ValueError:
             self._json(400, {"error": "body must be JSON"})
             return
         name = body.get("name") if isinstance(body, dict) else None
@@ -275,6 +297,12 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(400, {"error": "args must be strings"})
             return
         ctl = self.server.controller
+        if name == "set_models":
+            ids = ctl.list_models()  # empty when the planner is unreachable: accept unchecked
+            for v in args.values():
+                if ids and v not in ids:
+                    self._json(400, {"error": f"unknown model {v}"})
+                    return
         if name == "restart_stream":
             ctl.restart_stream()
         else:

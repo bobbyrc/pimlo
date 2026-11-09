@@ -61,6 +61,7 @@ class Bot:
         self._pool = ThreadPoolExecutor(max_workers=1)
         self._look: Future | None = None
         self._look_escalated = False
+        self._discard_look = False  # a look that was in flight at pause is dropped when it finishes
         self._last_look_t = -1e18
         self._prev_look_memory: dict[int, int] | None = None
         self._last_look_sig: str | None = None
@@ -235,21 +236,28 @@ class Bot:
             except queue.Empty:
                 return
             self._event("command", name=name, args=args)
-            if name == "pause":
-                self._paused = True
-                self.loop.clear_queue()
-                self._event("paused")
-            elif name == "resume":
-                self._paused = False
-                self._event("resumed_play")
-            elif name == "look_now":
-                self._look_now = True
-            elif name == "reset":
-                self._event("command_failed", name=name, error="console reset not supported by this emulator yet")
-            elif name == "set_models":
-                self._set_models(args)
-            else:
-                self._event("command_failed", name=name, error="unknown command")
+            try:
+                self._apply_command(name, args)
+            except Exception as e:  # a bad command must not end the run
+                self._event_quiet("command_failed", name=name, error=repr(e))
+
+    def _apply_command(self, name: str, args: dict) -> None:
+        if name == "pause":
+            self._paused = True
+            self._discard_look = self._look is not None
+            self.loop.clear_queue()
+            self._event("paused")
+        elif name == "resume":
+            self._paused = False
+            self._event("resumed_play")
+        elif name == "look_now":
+            self._look_now = True
+        elif name == "reset":
+            self._event("command_failed", name=name, error="console reset not supported by this emulator yet")
+        elif name == "set_models":
+            self._set_models(args)
+        else:
+            self._event("command_failed", name=name, error="unknown command")
 
     def _set_models(self, args: dict) -> None:
         changes = {k: args[a] for a, k in (("slow", "slow_model"), ("escalation", "escalation_model")) if args.get(a)}
@@ -312,8 +320,8 @@ class Bot:
             tmp = png.with_name("look.tmp.png")
             tmp.write_bytes(grid_png(obs.frame))
             os.replace(tmp, png)
-        except OSError:
-            pass  # the debug image must not stop the look
+        except Exception as e:  # the debug image must not stop the look
+            self._event_quiet("look_png_failed", error=repr(e))
         memory = dict(obs.memory)
         inp = LookInput(
             obs=obs,
@@ -333,6 +341,10 @@ class Bot:
 
     def _finish_look(self, obs) -> None:
         fut, self._look = self._look, None
+        if self._discard_look:  # paused while this look ran: its presses describe an old screen
+            self._discard_look = False
+            self._event("look_discarded", reason="paused")
+            return
         try:
             d = fut.result()
         except Exception as e:

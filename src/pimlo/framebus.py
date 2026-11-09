@@ -6,6 +6,7 @@ copies the frame and keeps it only if the counter was even and unchanged before 
 """
 
 import mmap
+import os
 import struct
 from pathlib import Path
 
@@ -23,10 +24,16 @@ class FrameBus:
     def __init__(self, path: Path, create: bool) -> None:
         self._path = Path(path)
         if create:
-            # shortcut: the writer always truncates, so a stale frame from an old run never leaks.
-            with self._path.open("w+b") as f:
-                f.truncate(self._SIZE)
-                self._mm = mmap.mmap(f.fileno(), self._SIZE, access=mmap.ACCESS_WRITE)
+            # Never truncate: a reader may have the file mapped. Only grow it, then zero the header
+            # so a stale frame from an old run is never read.
+            fd = os.open(self._path, os.O_CREAT | os.O_RDWR, 0o644)
+            try:
+                if os.fstat(fd).st_size != self._SIZE:
+                    os.ftruncate(fd, self._SIZE)
+                self._mm = mmap.mmap(fd, self._SIZE, access=mmap.ACCESS_WRITE)
+            finally:
+                os.close(fd)
+            _HEADER.pack_into(self._mm, 0, 0, 0, 0)
         else:
             with self._path.open("rb") as f:
                 self._mm = mmap.mmap(f.fileno(), self._SIZE, access=mmap.ACCESS_READ)
