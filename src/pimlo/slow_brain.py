@@ -241,7 +241,7 @@ class SlowBrain:
             record = {"t": time.time(), "model": model, "system": system, "user": text}
             try:
                 _write_last_prompt(inp.run_dir / "last_prompt.json", record)
-            except OSError as e:
+            except (OSError, ValueError) as e:  # ValueError: a lone surrogate in operator text
                 prompt_problems.append(f"could not write last_prompt.json: {e}")
         schema = SCHEMA
         if inp.operator_new:  # an operator message must get a "reply"; copied so SCHEMA stays unchanged

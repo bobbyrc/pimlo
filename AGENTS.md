@@ -76,6 +76,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     - admin commands: `command, command_failed, paused, resumed_play, run_switch`;
     - operator chat: `operator, reply, operator_dropped, operator_undeliverable`.
   - **`look` fields:** `thought, buttons, expect, notebook_ops, goal, model, latency_s, problems`.
+  - **`look_start` fields:** `model, escalated, screen_changed` (whether the screen changed since the previous look).
   - If you add or rename a field, update `overlay.py`'s `EventFollower` and its tests in the same
     change.
 - **Atomic files:** write temp + `os.replace` for anything another process reads.

@@ -187,3 +187,15 @@ def test_unwritable_run_dir_is_reported_not_raised(tmp_path):
     decision = SlowBrain(Recorder(), Settings(data_dir=tmp_path)).look(_inp(run_dir=blocker), False)
     assert decision.presses == []
     assert any("last_prompt.json" in p for p in decision.problems)
+
+
+def test_lone_surrogate_in_operator_text_is_reported_not_raised(tmp_path):
+    decision = SlowBrain(Recorder(), Settings(data_dir=tmp_path)).look(
+        _inp(operator_new=["hi \ud800"], run_dir=tmp_path), False)
+    assert any("last_prompt.json" in p for p in decision.problems)
+
+
+def test_set_prompt_twice_leaves_only_the_prompt_file(tmp_path):
+    prompts.set_prompt(tmp_path, "turn_stuck", "calm {x}")
+    prompts.set_prompt(tmp_path, "turn_stuck", "calm again")
+    assert sorted(p.name for p in (tmp_path / "prompts").iterdir()) == ["turn_stuck.txt"]

@@ -3,10 +3,13 @@
 Data (the notebook, memory diffs, operator messages, screen contents) is not a prompt and lives
 elsewhere. An override is a file at <data_dir>/prompts/<id>.txt and applies to every run. A bad
 override is never fatal: the default is used and the problem is reported.
+Validation feedback (the problems strings from parse and Notebook.apply) and data formatting such as
+the notebook's own headings are generated, not prompts, and are not in the registry.
 """
 
 import os
 import re
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -140,9 +143,15 @@ def set_prompt(data_dir: Path, prompt_id: str, text: str) -> None:
     _check(spec, text)
     path = _path(data_dir, prompt_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(text.encode("utf-8"))
-    os.replace(tmp, path)
+    data = text.encode("utf-8")  # before mkstemp, so a bad encode leaves no temp file behind
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def reset_prompt(data_dir: Path, prompt_id: str) -> None:
