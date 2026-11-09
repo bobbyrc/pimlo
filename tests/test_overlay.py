@@ -172,3 +172,10 @@ def test_example_png_renders(tmp_path):
     out = tmp_path / "overlay.png"
     Image.fromarray(compose(render_panels(OverlayState(), 0.0, None), frame)).save(out)
     assert out.stat().st_size > 0
+
+
+def test_compose_with_empty_frame_draws_waiting_box():
+    out = compose(np.zeros((H, W, 3), np.uint8), np.zeros((0, 0, 3), np.uint8))
+    assert out.shape == (1080, 1920, 3)
+    x, y, w, h = GAME_BOX
+    assert tuple(out[y + 5, x + 5]) == (0x9B, 0xBC, 0x0F)

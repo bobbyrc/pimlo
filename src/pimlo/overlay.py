@@ -405,7 +405,7 @@ def render_panels(state: OverlayState, now: float, look_png: bytes | None) -> np
 def compose(panels: np.ndarray, frame: np.ndarray | None) -> np.ndarray:
     """Return a copy of panels with the game frame scaled into GAME_BOX (or a waiting box)."""
     x, y, w, h = GAME_BOX
-    if frame is None:
+    if frame is None or 0 in frame.shape:  # an empty frame cannot be scaled; show the waiting box
         img = Image.fromarray(panels)
         d = ImageDraw.Draw(img)
         d.rectangle((x, y, x + w - 1, y + h - 1), fill=WAIT)

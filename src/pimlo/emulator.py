@@ -51,8 +51,17 @@ class RetroEmulator:
         mask = np.array([b in pressed for b in self._core_buttons], dtype=np.int8)
         self._env.step(mask)
 
+    _last_frame: np.ndarray | None = None  # class default so a bare instance still works in tests
+
     def frame(self) -> np.ndarray:
-        return np.asarray(self._env.em.get_screen())
+        screen = np.asarray(self._env.em.get_screen())
+        if 0 in screen.shape:  # the core can hand back an empty screen; never pass it on
+            if self._last_frame is not None:
+                return self._last_frame
+            space = getattr(self._env, "observation_space", None)
+            return np.zeros(getattr(space, "shape", None) or (144, 160, 3), np.uint8)
+        self._last_frame = np.array(screen)  # copy: the core may reuse its buffer
+        return screen
 
     def audio(self) -> np.ndarray:
         return np.asarray(self._env.em.get_audio(), dtype=np.int16)

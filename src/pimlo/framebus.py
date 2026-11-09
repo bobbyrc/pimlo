@@ -43,6 +43,8 @@ class FrameBus:
         h, w, c = frame.shape
         if c != 3 or h > self.MAX_H or w > self.MAX_W:
             raise ValueError(f"frame shape {frame.shape} does not fit {self.MAX_H}x{self.MAX_W}x3")
+        if h == 0 or w == 0:  # an empty frame would be published as-is and crash readers; keep the last
+            return
         seq, _, _ = _HEADER.unpack_from(self._mm, 0)
         _HEADER.pack_into(self._mm, 0, seq + 1, h, w)  # odd: write in progress
         view = np.ndarray((h, w, 3), dtype=np.uint8, buffer=self._mm, offset=_HDR_SIZE)

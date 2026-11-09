@@ -120,3 +120,14 @@ def test_second_writer_does_not_truncate_under_reader(tmp_path, monkeypatch):
     reader.close()
     second.close()
     first.close()
+
+
+def test_empty_frame_is_not_published(tmp_path):
+    bus = FrameBus(tmp_path / "bus.bin", create=True)
+    frame = np.full((H, W, 3), 5, dtype=np.uint8)
+    bus.write(frame)
+    bus.write(np.zeros((0, 0, 3), dtype=np.uint8))
+    seq, got = bus.read()
+    assert seq == 2
+    assert np.array_equal(got, frame)
+    bus.close()
