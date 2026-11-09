@@ -1061,3 +1061,28 @@ def test_next_turn_screenshot_is_settled_after_presses(tmp_path):
         checked += 1
     assert checked >= 2
 
+
+def test_other_triggers_still_start_a_turn_while_presses_are_queued(tmp_path):
+    for setup in (
+        lambda b: setattr(b, "_turn_now", True),
+        lambda b: setattr(b, "_stuck_pending", True),
+        lambda b: setattr(b, "_handed_back", True),
+        lambda b: setattr(b, "_last_turn_t", -1000.0),  # the turn_every_s timer has expired
+    ):
+        bot = _bot_with_queue(tmp_path, [5])
+        setup(bot)
+        assert bot._want_turn(_obs(100), 0.0) is True
+
+
+def test_turns_without_presses_do_not_wait_again(tmp_path):
+    brain = RecordingBrain([])  # every answer has no presses
+    # real time, so a needless settle would show as a 30-frame gap between turns
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=True)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 4, timeout=10)
+    bot.stop()
+    t.join(5)
+    frames = [inp.obs.frame_no for inp in brain.inputs]
+    # turn 1 starts on the startup timer and turn 2 waits one settle; after that no-press turns follow at once
+    gaps = [b - a for a, b in zip(frames[1:], frames[2:])]
+    assert gaps and max(gaps) < SETTLE_FRAMES, frames

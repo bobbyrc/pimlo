@@ -283,7 +283,7 @@ def test_dropped_audio_is_logged_once_and_counted(tmp_path, monkeypatch):
 
 @needs_ffmpeg
 def test_game_audio_is_not_dropped_at_ffmpeg_start(tmp_path):
-    # with -shortest, ffmpeg stops reading audio ~3.7-10 s in and chunks are dropped; 8 s covers that
+    # with -shortest, ffmpeg stops reading audio and chunks are dropped from ~3.7 s in; an 8 s run saw 130 drops
     run = tmp_path / "run"
     run.mkdir()
     out = tmp_path / "tmp" / "out.flv"
