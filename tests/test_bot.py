@@ -880,3 +880,98 @@ def test_operator_escalation_does_not_halve_votes(tmp_path):
     _start_one_look(bot)
     assert [e.votes for e in sorted(bot.notebook.entries.values(), key=lambda e: e.created)] == \
         [20, 3, 1, 7, 8, 9, 10, 11]
+
+
+def test_progress_never_reaches_the_model(tmp_path):
+    from pimlo.progress import Probe
+    from pimlo.slow_brain import SYSTEM, build_prompt
+    sentinel = "SENTINEL-PROGRESS"
+    catalog = [{"id": f"{sentinel}-badge", "label": f"{sentinel} badge", "kind": "badge"}]
+    probe = Probe(fn=lambda memory: {
+        "state": {"note": sentinel}, "display": [{"key": "k", "label": sentinel, "value": "1"}],
+        "position": [0, 1, 2], "area": {"id": "0", "label": f"{sentinel} area"},
+        "phase": "overworld", "reached": [f"{sentinel}-badge"]}, catalog=catalog)
+    brain = RecordingBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False, progress_probe=probe)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2 and (tmp_path / "progress.json").exists(),
+               timeout=10)
+    bot.stop()
+    t.join(5)
+    assert sentinel in (tmp_path / "progress.json").read_text()  # the probe really ran
+    for inp in brain.inputs:
+        assert sentinel not in repr(inp)
+        assert sentinel not in build_prompt(inp)[0]
+    assert sentinel not in SYSTEM
+
+
+class PatternEmu(FakeEmu):
+    def __init__(self):
+        super().__init__()
+        self.pattern = (np.arange(144 * 160 * 3) % 251).astype(np.uint8).reshape(144, 160, 3)
+
+    def frame(self):
+        return self.pattern
+
+
+def test_model_image_is_raw_game_frame(tmp_path):
+    from pimlo.screen import grid_png
+    from pimlo.slow_brain import build_prompt
+    emu = PatternEmu()
+    brain = RecordingBrain()
+    bot = Bot(emu, brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 1, timeout=10)
+    bot.stop()
+    t.join(5)
+    inp = brain.inputs[0]
+    assert np.array_equal(inp.obs.frame, emu.pattern)
+    assert build_prompt(inp)[1] == grid_png(emu.pattern)
+
+
+def test_progress_file_written_without_probe(tmp_path):
+    brain = RecordingBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2, timeout=10)
+    bot.stop()
+    t.join(5)
+    doc = json.loads((tmp_path / "progress.json").read_text())  # final flush at exit
+    assert doc["game_probe"] is False
+    assert doc["totals"]["looks"] >= 1
+    assert doc["totals"]["steps"] is None
+
+
+def test_probe_crash_does_not_stop_play(tmp_path):
+    from pimlo.progress import Probe
+
+    def boom(memory):
+        raise RuntimeError("probe broke")
+
+    brain = RecordingBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False,
+              progress_probe=Probe(fn=boom, catalog=[]))
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2, timeout=10)
+    bot.stop()
+    t.join(5)
+    assert any(e["kind"] == "progress_failed" for e in events(tmp_path))
+    doc = json.loads((tmp_path / "progress.json").read_text())
+    assert "probe broke" in doc["probe_error"]
+
+
+def test_broken_probe_module_does_not_stop_play(tmp_path):
+    from pimlo.progress import load_probe
+    integ = tmp_path / "integ"
+    integ.mkdir()
+    (integ / "progress_probe.json").write_text('{"module": "no_such_probe_module_for_test"}')
+    brain = RecordingBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path / "run", realtime=False,
+              progress_probe=load_probe(integ))
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2, timeout=10)
+    bot.stop()
+    t.join(5)
+    assert any(e["kind"] == "progress_failed" for e in events(tmp_path / "run"))
+    doc = json.loads((tmp_path / "run" / "progress.json").read_text())
+    assert "failed to load" in doc["probe_error"]

@@ -325,6 +325,34 @@ def test_games_search_the_folder_of_the_rom_path(tmp_path, monkeypatch):
     assert seen["roms"] == tmp_path / "elsewhere"
 
 
+class _StopAfterBot(Exception):
+    pass
+
+
+def test_service_passes_progress_probe_to_bot(tmp_path, monkeypatch):
+    sentinel = object()
+    seen = {}
+
+    def fake_load_probe(path):
+        seen["path"] = path
+        return sentinel
+
+    class RecordingBot:
+        def __init__(self, *args, **kwargs):
+            seen["kwargs"] = kwargs
+            raise _StopAfterBot
+
+    settings = Settings(data_dir=tmp_path)
+    monkeypatch.setattr(service, "load_settings", lambda: settings)
+    monkeypatch.setattr(service, "load_probe", fake_load_probe)
+    monkeypatch.setattr(botmod, "build_parts", lambda s, no_laya, integration_dir=None: (FakeEmu(), SlowBrain(None, s), None))
+    monkeypatch.setattr(botmod, "Bot", RecordingBot)
+    with pytest.raises(_StopAfterBot):
+        service.main(["--no-laya", "--no-stream", "--port", "0", "--run-dir", str(tmp_path / "run")])
+    assert seen["kwargs"]["progress_probe"] is sentinel
+    assert seen["path"] == botmod._integration_dir(settings, None)
+
+
 class _PromptBot:
     """Stands in for Bot: _event_quiet appends to events.jsonl the way the real Bot does."""
 

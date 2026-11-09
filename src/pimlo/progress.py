@@ -1,0 +1,318 @@
+"""Generic progress collector: play time, turns, presses and (when the game supplies a probe)
+game progress, written per run for the admin page, the overlay and the benchmark. Knows nothing
+about any game: the game's probe module is named by its integration folder, read as data.
+Nothing here is ever given to the model."""
+
+import dataclasses
+import importlib
+import json
+import os
+import time
+import traceback
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from pimlo.runtime import FPS
+
+PROGRESS_FILE = "progress.json"
+HISTORY_FILE = "progress.jsonl"
+PROBE_DECL = "progress_probe.json"
+VERSION = 1
+PROBE_EVERY_FRAMES = 8
+WRITE_EVERY_S = 10.0
+SAMPLE_EVERY_S = 60.0
+# Data names (progress format v1 and event kinds). A later version renames them to turns,
+# turn_failures and turn / turn_failed; keep every use behind these constants.
+F_LOOKS = "looks"
+F_LOOK_FAILURES = "look_failures"
+EV_LOOK = "look"
+EV_LOOK_FAILED = "look_failed"
+
+
+@dataclass(frozen=True)
+class Probe:
+    fn: Callable[[Mapping[int, int]], dict]
+    catalog: list[dict]  # [{"id", "label", "kind"}], game order
+
+
+@dataclass
+class Counts:
+    looks: int = 0
+    look_failures: int = 0
+    escalations: int = 0
+    presses: int = 0
+    fast_presses: int = 0
+    stuck: int = 0
+    sessions: int = 0
+    wall_s: float = 0.0
+
+
+def read_events(run_dir: Path) -> Iterator[dict]:
+    """Events oldest first: the rotated events.jsonl.1, then events.jsonl. Bad lines are skipped."""
+    for name in ("events.jsonl.1", "events.jsonl"):
+        try:
+            f = open(Path(run_dir) / name, encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        with f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict):
+                    yield e
+
+
+def _num(x) -> float | None:
+    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+
+def _session_wall(start: float | None, last: float | None) -> float:
+    return max(0.0, last - start) if start is not None and last is not None else 0.0
+
+
+def _apply(c: Counts, kind, fields: Mapping) -> None:
+    """One event's effect on the counts; shared by the bootstrap count and the live collector."""
+    if kind == EV_LOOK:
+        c.looks += 1
+        p = fields.get("presses")
+        if isinstance(p, int) and not isinstance(p, bool):
+            c.presses += p
+    elif kind == "fast":
+        c.presses += 1
+        c.fast_presses += 1
+    elif kind == EV_LOOK_FAILED:
+        c.look_failures += 1
+    elif kind == "escalate":
+        c.escalations += 1
+    elif kind == "stuck":
+        c.stuck += 1
+    elif kind == "start":
+        c.sessions += 1
+
+
+def count_events(events: Iterable[dict]) -> Counts:
+    c = Counts()
+    start = last = None  # t of the open session's "start", and the latest numeric t since then
+    for e in events:
+        kind, t = e.get("kind"), _num(e.get("t"))
+        if kind == "start":
+            c.wall_s += _session_wall(start, last)
+            start, last = t, t
+        elif start is not None and t is not None:
+            last = t
+        _apply(c, kind, e)
+    c.wall_s += _session_wall(start, last)
+    return c
+
+
+def _broken(msg: str) -> Callable[[Mapping[int, int]], dict]:
+    def probe(memory: Mapping[int, int]) -> dict:
+        raise RuntimeError(msg)
+    return probe
+
+
+def load_probe(integration_dir: Path | None) -> Probe | None:
+    """None when there is no declaration. A declaration that cannot be loaded gives a probe that
+    fails on its first call, so the collector reports it and keeps the generic totals going."""
+    if integration_dir is None:
+        return None
+    decl = Path(integration_dir) / PROBE_DECL
+    if not decl.exists():
+        return None
+    try:
+        mod = importlib.import_module(json.loads(decl.read_text(encoding="utf-8"))["module"])
+        catalog = [{"id": e["id"], "label": str(e.get("label", e["id"])),
+                    "kind": str(e.get("kind", "other"))}
+                   for e in mod.CATALOG if isinstance(e, dict) and isinstance(e.get("id"), str)]
+        return Probe(fn=mod.probe, catalog=catalog)
+    except Exception as e:  # a broken integration must not stop the bot at startup
+        msg = f"progress probe failed to load from {decl}: {type(e).__name__}: {e}"
+        return Probe(fn=_broken(msg), catalog=[])
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _load_saved(run_dir: Path) -> tuple | None:
+    """The state a previous process saved in progress.json, or None if there is none usable."""
+    try:
+        doc = json.loads((run_dir / PROGRESS_FILE).read_text(encoding="utf-8"))
+        if doc["version"] != VERSION:
+            return None
+        t = doc["totals"]
+        keys = {"looks": F_LOOKS, "look_failures": F_LOOK_FAILURES}  # Counts name -> JSON key
+        counts = Counts(**{f.name: (float if f.name == "wall_s" else int)(
+            t[keys.get(f.name, f.name)]) for f in dataclasses.fields(Counts)})
+        return (
+            counts,
+            int(t["frames"]),
+            bool(t["emulated_estimated"]),
+            None if t["steps"] is None else int(t["steps"]),
+            {str(k): int(v) for k, v in doc["phases"].items()},
+            doc["state"],
+            list(doc["display"]),
+            {m["id"]: m["reached"] for m in doc["milestones"] if m["reached"] is not None},
+            [{"id": a["id"], "label": a["label"], "reached": a["reached"]} for a in doc["areas"]],
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+class ProgressCollector:
+    def __init__(self, run_dir: Path, probe: Probe | None,
+                 on_error: Callable[[str], None] = lambda msg: None, clock=time.time):
+        self.run_dir = Path(run_dir)
+        self.probe = probe
+        self.catalog = list(probe.catalog) if probe is not None else []  # kept if the probe is disabled
+        self.on_error = on_error
+        self.clock = clock
+        self.probe_error: str | None = None
+        self.session_start: float | None = None
+        self.frame_no = 0
+        self.last_probe_frame = float("-inf")
+        self.last_write = float("-inf")
+        self.last_sample = float("-inf")
+        self.prev_position = None
+        self.prev_phase = None
+        self.failing = {"progress": False, "history": False}
+        saved = _load_saved(self.run_dir)
+        if saved is None:  # bootstrap from the event log (R4: emulated time estimated)
+            self.counts = count_events(read_events(self.run_dir))
+            self.base_frames = round(self.counts.wall_s * FPS)
+            self.emulated_estimated = self.counts.wall_s > 0
+            self.steps, self.state, self.display = None, None, []
+            self.phases, self.milestones, self.areas = {}, {}, []
+        else:
+            (self.counts, self.base_frames, self.emulated_estimated, self.steps, self.phases,
+             self.state, self.display, self.milestones, self.areas) = saved
+
+    # -- events and frames ----------------------------------------------------------------
+    def on_event(self, kind: str, fields: dict) -> None:
+        if kind == "start":
+            if self.session_start is not None:
+                self.counts.wall_s += self.clock() - self.session_start
+            self.session_start = self.clock()
+        _apply(self.counts, kind, fields)
+
+    def observe(self, frame_no: int, memory: Mapping[int, int]) -> None:
+        if self.session_start is None:
+            self.session_start = self.clock()
+        self.frame_no = frame_no
+        milestone_new = False
+        if self.probe is not None and frame_no - self.last_probe_frame >= PROBE_EVERY_FRAMES:
+            self.last_probe_frame = frame_no
+            try:
+                milestone_new = self._apply_probe(self.probe.fn(memory))
+            except Exception as e:  # the game's probe is a bug, not a reason to stop play
+                self.probe_error = f"{type(e).__name__}: {e}"
+                self.probe = None
+                self.on_error(traceback.format_exc())
+        now = self.clock()
+        if milestone_new or now - self.last_write >= WRITE_EVERY_S:
+            self._write()
+        if milestone_new or now - self.last_sample >= SAMPLE_EVERY_S:
+            self._sample()
+
+    def flush(self) -> None:
+        self._write()
+        self._sample()
+
+    # -- internals ------------------------------------------------------------------------
+    def _apply_probe(self, r: dict) -> bool:
+        """Apply one probe result; returns True when a milestone was reached for the first time."""
+        if self.steps is None:
+            self.steps = 0
+        self.state = r.get("state", {})
+        self.display = list(r.get("display", []))
+        if r.get("position") is not None:
+            pos = list(r["position"])
+            if self.prev_position is not None and pos != self.prev_position:
+                self.steps += 1
+            self.prev_position = pos
+        area = r.get("area")
+        if area is not None and not any(a["id"] == area["id"] for a in self.areas):
+            self.areas.append({"id": area["id"], "label": area.get("label", area["id"]),
+                               "reached": self._reached_now()})
+        if r.get("phase") is not None:
+            phase = r["phase"]
+            if self.prev_phase is not None and phase != self.prev_phase:
+                self.phases[phase] = self.phases.get(phase, 0) + 1
+            self.prev_phase = phase
+        new = False
+        for rid in r.get("reached", []):
+            if rid not in self.milestones:
+                self.milestones[rid] = self._reached_now()
+                new = True
+        return new
+
+    def _totals(self) -> dict:
+        now = self.clock()
+        wall = self.counts.wall_s + (now - self.session_start if self.session_start is not None else 0.0)
+        frames = self.base_frames + self.frame_no
+        c = self.counts
+        return {"wall_s": wall, "emulated_s": frames / FPS,
+                "emulated_estimated": self.emulated_estimated, "frames": frames,
+                F_LOOKS: c.looks, F_LOOK_FAILURES: c.look_failures, "escalations": c.escalations,
+                "presses": c.presses, "fast_presses": c.fast_presses, "stuck": c.stuck,
+                "sessions": c.sessions, "steps": self.steps}
+
+    def _reached_now(self) -> dict:
+        t = self._totals()
+        return {"t": self.clock(), "wall_s": t["wall_s"], "emulated_s": t["emulated_s"],
+                F_LOOKS: t[F_LOOKS], "presses": t["presses"]}
+
+    def _milestones(self) -> list[dict]:
+        out, seen = [], set()
+        for entry in self.catalog:
+            rid = entry["id"]
+            out.append({"id": rid, "label": entry.get("label", rid), "kind": entry.get("kind", "other"),
+                        "reached": self.milestones.get(rid)})
+            seen.add(rid)
+        for rid, rec in self.milestones.items():
+            if rid not in seen:
+                out.append({"id": rid, "label": rid, "kind": "other", "reached": rec})
+        return out
+
+    def _document(self) -> dict:
+        return {"version": VERSION, "updated": self.clock(), "game_probe": self.probe is not None,
+                "probe_error": self.probe_error, "totals": self._totals(),
+                "phases": self.phases, "state": self.state or {}, "display": self.display,
+                "milestones": self._milestones(), "areas": self.areas}
+
+    def _sample_line(self) -> dict:
+        t = self._totals()
+        return {"t": self.clock(), "wall_s": t["wall_s"], "emulated_s": t["emulated_s"],
+                F_LOOKS: t[F_LOOKS], "presses": t["presses"], "steps": self.steps,
+                "milestones": len(self.milestones), "areas": len(self.areas), "state": self.state}
+
+    def _write(self) -> None:
+        self.last_write = self.clock()
+        try:
+            _atomic_write(self.run_dir / PROGRESS_FILE, json.dumps(self._document(), default=str))
+        except OSError as e:
+            self._failed("progress", e)
+        else:
+            self.failing["progress"] = False
+
+    def _sample(self) -> None:
+        """Appends one line to progress.jsonl. Readers skip a partial last line."""
+        self.last_sample = self.clock()
+        try:
+            line = json.dumps(self._sample_line(), default=str)
+            with open(self.run_dir / HISTORY_FILE, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except OSError as e:
+            self._failed("history", e)
+        else:
+            self.failing["history"] = False
+
+    def _failed(self, kind: str, e: OSError) -> None:
+        if not self.failing[kind]:  # once per streak of failures, not once per cadence
+            self.failing[kind] = True
+            self.on_error(f"{kind} write failed: {type(e).__name__}: {e}")
