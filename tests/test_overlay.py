@@ -262,3 +262,22 @@ def test_operator_line_is_teal_under_goal():
     assert np.any(np.all(band == np.array(FAST_RGB, np.uint8), axis=-1))
     plain = render_panels(OverlayState(), now=0.0, look_png=None)
     assert not np.any(np.all(plain[100:170, 44:520] == np.array(FAST_RGB, np.uint8), axis=-1))
+
+
+def test_prompt_edit_events_are_ignored(tmp_path):
+    normal = [
+        {"t": 1000.0, "kind": "start", "resumed": False, "fast": True},
+        {"t": 1010.0, "kind": "look_start", "model": "big-1", "escalated": True},
+        {"t": 1015.0, "kind": "look", "thought": "go left", "presses": 2, "ops": 1,
+         "buttons": ["A", "B+UP"], "model": "big-1", "latency_s": 4.0, "prompt_tokens": 900,
+         "completion_tokens": 200, "problems": [], "escalated": True, "goal": "reach the door"},
+        {"t": 1019.0, "kind": "stuck"},
+    ]
+    edits = [{"t": 1012.0, "kind": "prompt_edit", "id": "player_brief", "action": "set"},
+             {"t": 1018.0, "kind": "prompt_edit", "id": "player_brief", "action": "reset"}]
+    plain, with_edits = tmp_path / "plain", tmp_path / "edits"
+    plain.mkdir()
+    with_edits.mkdir()
+    _ev(plain / "events.jsonl", *normal)
+    _ev(with_edits / "events.jsonl", normal[0], normal[1], edits[0], normal[2], normal[3], edits[1])
+    assert EventFollower(with_edits).poll(now=1100.0) == EventFollower(plain).poll(now=1100.0)

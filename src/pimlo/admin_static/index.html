@@ -149,7 +149,7 @@
       <button class="tab on" data-tab="notebook" role="tab">Notebook <span class="badge" id="nb-count"></span></button>
       <button class="tab" data-tab="events" role="tab">Events</button>
       <button class="tab" data-tab="runs" role="tab">Runs &amp; games</button>
-      <button class="tab" data-tab="prompts" role="tab" hidden>Prompts &amp; context</button>
+      <button class="tab" data-tab="prompts" role="tab">Prompts &amp; context <span class="badge violet" id="prompts-count" hidden></span></button>
     </div>
 
     <!-- notebook -->
@@ -189,9 +189,45 @@
       </form>
     </div>
 
-    <!-- prompts (placeholder until the editor lands) -->
+    <!-- prompts and context -->
     <div class="pane" id="p-prompts">
-      <div class="empty">Prompts &amp; context arrives in the next update.</div>
+      <div class="prompts">
+        <div class="plist" id="prompt-list" role="listbox" aria-label="Prompts"></div>
+        <div class="editor" id="prompt-editor">
+          <div class="head">
+            <div class="pe-titles">
+              <h3 id="pe-title"></h3>
+              <div class="muted" id="pe-desc"></div>
+            </div>
+            <div class="seg"><button id="pe-mode-edit" class="on">Edit</button><button id="pe-mode-compare">Compare with default</button></div>
+          </div>
+          <div class="phs" id="pe-phs"></div>
+          <textarea id="pe-text" class="code" spellcheck="false" aria-label="Prompt text"></textarea>
+          <div class="split" id="pe-compare" hidden>
+            <div><div class="label">Default</div><div class="code ro" id="pe-diff-default"></div></div>
+            <div><div class="label">Your edit</div><div class="code ro" id="pe-diff-edit"></div></div>
+          </div>
+          <div class="err" id="pe-error" hidden><svg width="15" height="15" aria-hidden="true"><use href="#i-warn"/></svg><span id="pe-error-text"></span></div>
+          <div class="pe-actions">
+            <span class="note">Edits are logged, not shown on stream. Used from the next look.</span>
+            <div class="spacer"></div>
+            <button class="btn ghost danger" id="pe-reset" disabled>Reset to default</button>
+            <button class="btn primary" id="pe-save" disabled>Save</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="lastturn">
+        <div class="lt-head"><h3>Last turn, as the model saw it</h3> <span class="badge" id="lt-model"></span> <span class="muted" id="lt-time"></span></div>
+        <div class="lt-grid" id="lt-body" hidden>
+          <img id="lt-img" src="data:," alt="Screen sent with the last turn" hidden>
+          <div>
+            <details class="blk" open id="lt-sys"><summary>System <span class="muted mono" id="lt-system-len"></span><span class="spacer"></span><button class="icon-btn" id="lt-copy-system" aria-label="Copy system prompt"><svg><use href="#i-copy"/></svg></button></summary><pre id="lt-system"></pre></details>
+            <details class="blk" id="lt-user-blk"><summary>User <span class="muted mono" id="lt-user-len"></span><span class="spacer"></span><button class="icon-btn" id="lt-copy-user" aria-label="Copy user message"><svg><use href="#i-copy"/></svg></button></summary><pre id="lt-user"></pre></details>
+          </div>
+        </div>
+        <div class="empty" id="lt-empty" hidden><svg><use href="#i-eye"/></svg><b>No turn recorded yet</b><span>The full prompt of the next look shows up here.</span></div>
+      </div>
     </div>
   </section>
 </main>

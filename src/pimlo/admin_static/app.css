@@ -233,6 +233,43 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;heigh
 .help{font-size:12.5px;color:var(--muted);margin-top:10px}
 .help:empty{display:none}
 
+/* prompts and context */
+.prompts{display:grid;grid-template-columns:280px minmax(0,1fr);gap:var(--s4);align-items:start}
+.plist{display:flex;flex-direction:column;gap:4px;min-width:0;max-height:640px;overflow-y:auto;padding-right:4px}
+.pitem{display:block;width:100%;padding:10px 12px;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--text);text-align:left;cursor:pointer}
+.pitem:hover{background:var(--surface-2)}
+.pitem.on{background:var(--surface-2);border-color:var(--line-strong)}
+.pitem .tt{display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:600;font-size:13.5px}
+.pitem .dd{font-size:12.5px;color:var(--muted);margin-top:2px;overflow-wrap:anywhere}
+.editor{display:flex;flex-direction:column;gap:12px;min-width:0}
+.editor .head{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.editor .head h3{margin:0;font-size:15px}
+.pe-titles{flex:1;min-width:0}
+.pe-titles .muted{font-size:13px}
+.phs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px}
+.ph{font:12px var(--mono);padding:2px 7px;border-radius:5px;background:var(--teal-bg);color:var(--teal)}
+.ph.missing{background:var(--red-bg);color:var(--red);text-decoration:line-through}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:12px;min-width:0}
+.split .label{margin-bottom:6px}
+.code{width:100%;min-height:260px;border-radius:10px;border:1px solid var(--line-strong);background:#0f1117;padding:12px;font:12.5px/1.55 var(--mono);color:var(--text);resize:vertical;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere}
+.code.ro{background:var(--surface-2);color:var(--text-2)}
+#pe-diff-default>div,#pe-diff-edit>div{white-space:pre-wrap;min-height:1.55em}
+#pe-text{min-height:460px}
+#pe-diff-default,#pe-diff-edit{min-height:460px;max-height:640px;overflow-y:auto}
+.del{background:var(--red-bg);color:#ffb4b4;text-decoration:line-through}
+.ins{background:rgba(74,222,128,.12);color:#a7f3c0}
+.pe-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.note{display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--muted)}
+.lastturn{margin-top:var(--s5);border-top:1px solid var(--line);padding-top:var(--s4)}
+.lt-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.lt-head h3{margin:0;font-size:14px}
+.lt-grid{display:grid;grid-template-columns:200px minmax(0,1fr);gap:var(--s4);min-width:0}
+#lt-img{width:200px;height:auto;image-rendering:pixelated;border-radius:8px;background:#000}
+details.blk{border:1px solid var(--line);border-radius:10px;background:var(--surface-2);margin-bottom:8px;min-width:0}
+details.blk summary{list-style:none;cursor:pointer;padding:10px 12px;display:flex;align-items:center;gap:10px;font-weight:600;font-size:13.5px;min-width:0}
+details.blk summary::-webkit-details-marker{display:none}
+details.blk pre{margin:0;padding:0 12px 12px;font:12px/1.55 var(--mono);color:var(--text-2);white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;max-height:260px;overflow:auto}
+
 /* empty states, errors, toasts */
 .empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:28px 16px;color:var(--muted);font-size:13.5px}
 .empty>svg{width:28px;height:28px;color:var(--line-strong)}
@@ -277,6 +314,13 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;heigh
   #nb-body .nbgrid:not(.nbgrid + .nbgrid) .nbcol{max-height:420px}
   #ev-list{max-height:480px}
   .formrow{grid-template-columns:minmax(0,1fr)}
+  .prompts,.lt-grid,.split{grid-template-columns:minmax(0,1fr)}
+  .plist{max-height:300px}
+  .editor .head{flex-wrap:wrap;row-gap:8px}
+  .editor .head .seg{flex:none}
+  #pe-text{min-height:320px}
+  #pe-diff-default,#pe-diff-edit{min-height:0;max-height:360px}
+  #lt-img{max-width:100%}
   .ev{grid-template-columns:60px minmax(0,1fr)}
   .ev .sum{grid-column:1/-1}
   .runs .hide-sm{display:none}

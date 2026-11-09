@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from pimlo import bot as botmod
-from pimlo import service
+from pimlo import prompts, service
 from pimlo.runs import RunStore, list_games
 from pimlo.config import Settings
 from pimlo.framebus import FrameBus
@@ -323,3 +323,67 @@ def test_games_search_the_folder_of_the_rom_path(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "list_games", lambda roms, roots: seen.update(roms=roms) or [])
     service._games(Settings(data_dir=tmp_path / "data", rom_path=tmp_path / "elsewhere" / "x.gb"))
     assert seen["roms"] == tmp_path / "elsewhere"
+
+
+class _PromptBot:
+    """Stands in for Bot: _event_quiet appends to events.jsonl the way the real Bot does."""
+
+    def __init__(self, run_dir):
+        self.run_dir = run_dir
+
+    def _event_quiet(self, kind, **fields):
+        with open(self.run_dir / "events.jsonl", "a") as f:
+            f.write(json.dumps({"t": 1.0, "kind": kind, **fields}) + "\n")
+
+
+def _prompt_svc(tmp_path):
+    return service.Service(_PromptBot(tmp_path), Settings(data_dir=tmp_path), tmp_path, "libx264")
+
+
+def _prompt_events(tmp_path):
+    p = tmp_path / "events.jsonl"
+    return [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
+
+
+def test_list_prompts_shape_and_defaults(tmp_path):
+    rows = _prompt_svc(tmp_path).list_prompts()
+    assert len(rows) == 15
+    assert set(rows[0]) == {"id", "title", "description", "placeholders", "default", "text", "overridden"}
+    assert rows[0]["id"] == "player_brief" and rows[0]["placeholders"] == ["buttons", "fps"]
+    assert all(r["overridden"] is False and r["text"] == r["default"] for r in rows)
+
+
+def test_set_prompt_writes_override_and_logs_without_text(tmp_path):
+    svc = _prompt_svc(tmp_path)
+    text = "Rules for {buttons} at {fps} fps, edited."
+    svc.set_prompt("player_brief", text)
+    assert prompts.get_text(tmp_path, "player_brief") == text
+    row = next(r for r in svc.list_prompts() if r["id"] == "player_brief")
+    assert row["overridden"] is True and row["text"] == text
+    assert _prompt_events(tmp_path) == [{"t": 1.0, "kind": "prompt_edit", "id": "player_brief", "action": "set"}]
+
+
+def test_set_prompt_missing_placeholder_raises_and_logs_nothing(tmp_path):
+    svc = _prompt_svc(tmp_path)
+    with pytest.raises(ValueError, match="missing placeholders"):
+        svc.set_prompt("player_brief", "no placeholders here")
+    assert _prompt_events(tmp_path) == []
+    assert not any(r["overridden"] for r in svc.list_prompts())
+
+
+def test_reset_prompt_removes_override_and_logs_reset(tmp_path):
+    svc = _prompt_svc(tmp_path)
+    svc.set_prompt("player_brief", "Edited {buttons} {fps}")
+    svc.reset_prompt("player_brief")
+    row = next(r for r in svc.list_prompts() if r["id"] == "player_brief")
+    assert row["overridden"] is False and row["text"] == row["default"]
+    assert [e["action"] for e in _prompt_events(tmp_path)] == ["set", "reset"]
+
+
+def test_unknown_prompt_id_raises_and_logs_nothing(tmp_path):
+    svc = _prompt_svc(tmp_path)
+    with pytest.raises(ValueError):
+        svc.set_prompt("nope", "text")
+    with pytest.raises(ValueError):
+        svc.reset_prompt("nope")
+    assert _prompt_events(tmp_path) == []

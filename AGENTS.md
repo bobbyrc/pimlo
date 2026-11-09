@@ -73,7 +73,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     - looks: `look_start, look, look_failed, escalate` (escalate has `reason` when it is `operator`);
     - fast layer: `fast, handback`;
     - stuck flag and notebook: `stuck, notebook_drop`;
-    - admin commands: `command, command_failed, paused, resumed_play, run_switch`;
+    - admin commands: `command, command_failed, paused, resumed_play, run_switch, prompt_edit` (`prompt_edit` has `id` and `action` set|reset; logged only, never shown on stream);
     - operator chat: `operator, reply, operator_dropped, operator_undeliverable`.
   - **`look` fields:** `thought, buttons, expect, notebook_ops, goal, model, latency_s, problems`.
   - **`look_start` fields:** `model, escalated, screen_changed` (whether the screen changed since the previous look).

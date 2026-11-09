@@ -38,6 +38,9 @@ class Controller(Protocol):
     def switch_run(self, run_id: str) -> None: ...
     def rename_run(self, run_id: str, name: str) -> None: ...
     def archive_run(self, run_id: str) -> None: ...
+    def list_prompts(self) -> list[dict]: ...
+    def set_prompt(self, prompt_id: str, text: str) -> None: ...
+    def reset_prompt(self, prompt_id: str) -> None: ...
     run_dir: Path
 
 
@@ -58,6 +61,12 @@ RUN_FIELDS: dict[str, tuple[str, ...]] = {
     "/runs/switch": ("id",),
     "/runs/rename": ("id", "name"),
     "/runs/archive": ("id",),
+}
+
+# POST /prompts... path -> the string fields its JSON body must carry.
+PROMPT_FIELDS: dict[str, tuple[str, ...]] = {
+    "/prompts/set": ("id", "text"),
+    "/prompts/reset": ("id",),
 }
 
 MAX_BODY_BYTES = 65536
@@ -261,6 +270,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, ctl.status())
         elif url.path == "/notebook":
             self._file(run_dir / "notebook.json", "application/json")
+        elif url.path == "/prompts":
+            self._json(200, ctl.list_prompts())
+        elif url.path == "/last_prompt":
+            self._file(run_dir / "last_prompt.json", "application/json")
         elif url.path in ("/events", "/chat"):
             try:
                 n = int(parse_qs(url.query).get("n", ["50"])[0])
@@ -298,7 +311,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlsplit(self.path).path
-        if path != "/command" and path not in RUN_FIELDS:
+        if path != "/command" and path not in RUN_FIELDS and path not in PROMPT_FIELDS:
             self._send(404, b"not found", "text/plain; charset=utf-8")
             return
         try:
@@ -308,8 +321,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == "/command":
             self._command(body)
-        else:
+        elif path in RUN_FIELDS:
             self._run_post(path, body)
+        else:
+            self._prompt_post(path, body)
 
     def _command(self, body: Any) -> None:
         name = body.get("name") if isinstance(body, dict) else None
@@ -336,10 +351,28 @@ class _Handler(BaseHTTPRequestHandler):
             ctl.command(name, **args)
         self._json(200, {"ok": True})
 
+    def _fields_ok(self, body: Any, fields: tuple[str, ...]) -> bool:
+        if isinstance(body, dict) and all(isinstance(body.get(f), str) for f in fields):
+            return True
+        self._json(400, {"error": f"body needs string fields: {', '.join(fields)}"})
+        return False
+
+    def _prompt_post(self, path: str, body: Any) -> None:
+        if not self._fields_ok(body, PROMPT_FIELDS[path]):
+            return
+        ctl = self.server.controller
+        try:
+            if path == "/prompts/set":
+                ctl.set_prompt(body["id"], body["text"])
+            else:
+                ctl.reset_prompt(body["id"])
+        except ValueError as e:  # validation errors show inline on the page
+            self._json(400, {"error": str(e)})
+            return
+        self._json(200, {"ok": True})
+
     def _run_post(self, path: str, body: Any) -> None:
-        fields = RUN_FIELDS[path]
-        if not isinstance(body, dict) or not all(isinstance(body.get(f), str) for f in fields):
-            self._json(400, {"error": f"body needs string fields: {', '.join(fields)}"})
+        if not self._fields_ok(body, RUN_FIELDS[path]):
             return
         switch = body.get("switch", False) if path == "/runs" else False
         if not isinstance(switch, bool):

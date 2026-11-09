@@ -30,6 +30,9 @@ class FakeController:
         self.runs = [{"id": "r1", "name": "First", "game": "PokemonRed-GameBoy",
                       "created": 1.0, "current": True}]
         self.games = [{"id": "PokemonRed-GameBoy", "playable": True, "supported": True}]
+        self.prompts = [{"id": "player_brief", "title": "Player brief", "description": "d",
+                         "placeholders": ["buttons", "fps"], "default": "D {buttons} {fps}",
+                         "text": "D {buttons} {fps}", "overridden": False}]
 
     def command(self, name, **args):
         self.commands.append((name, args))
@@ -69,6 +72,15 @@ class FakeController:
 
     def archive_run(self, run_id):
         self._record("archive_run", run_id)
+
+    def list_prompts(self):
+        return self.prompts
+
+    def set_prompt(self, prompt_id, text):
+        self._record("set_prompt", prompt_id, text)
+
+    def reset_prompt(self, prompt_id):
+        self._record("reset_prompt", prompt_id)
 
 
 @pytest.fixture
@@ -610,3 +622,64 @@ def test_feed_costs_nothing_without_a_viewer(make_server, run_dir, static_dir, m
         time.sleep(0.05)
     assert status == 200
     frame_bus.close()
+
+
+def test_prompts_get_returns_the_list(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    status, ctype, body = request(base + "/prompts")
+    assert status == 200 and ctype == "application/json"
+    assert json.loads(body) == ctl.prompts
+
+
+def test_last_prompt_is_404_then_the_raw_file(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    assert request(base + "/last_prompt")[0] == 404
+    raw = b'{"look": 3, "text": "hi"}'
+    (run_dir / "last_prompt.json").write_bytes(raw)
+    assert request(base + "/last_prompt") == (200, "application/json", raw)
+
+
+def test_prompt_set_forwards_id_and_text(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    status, _, body = post_json(base, "/prompts/set", {"id": "player_brief", "text": "new {buttons} {fps}"})
+    assert status == 200 and json.loads(body) == {"ok": True}
+    assert ctl.calls == [("set_prompt", "player_brief", "new {buttons} {fps}")]
+
+
+def test_prompt_validation_error_is_400_with_its_message(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    ctl.fail = ValueError("missing placeholders: {fps}")
+    base = make_server(ctl)
+    status, _, body = post_json(base, "/prompts/set", {"id": "player_brief", "text": "x {buttons}"})
+    assert status == 400 and json.loads(body) == {"error": "missing placeholders: {fps}"}
+
+
+def test_prompt_reset_forwards_id(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    status, _, body = post_json(base, "/prompts/reset", {"id": "player_brief"})
+    assert status == 200 and json.loads(body) == {"ok": True}
+    assert ctl.calls == [("reset_prompt", "player_brief")]
+
+
+def test_prompt_bodies_are_validated(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    bad = [
+        ("/prompts/set", {"id": "player_brief"}),
+        ("/prompts/set", {"id": 1, "text": "x"}),
+        ("/prompts/reset", {}),
+        ("/prompts/reset", {"id": None}),
+    ]
+    for path, obj in bad:
+        assert post_json(base, path, obj)[0] == 400, (path, obj)
+    assert request(base + "/prompts/reset", data=b"{not json")[0] == 400
+    assert ctl.calls == []
+    assert raw_post_status(base, "Content-Length: 100000000\r\n", "/prompts/set") == 413
+
+
+def test_unknown_prompt_path_is_404(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    assert post_json(base, "/prompts/explode", {})[0] == 404
