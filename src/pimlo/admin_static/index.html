@@ -35,7 +35,7 @@
   <button class="runchip" title="Runs"><span class="name" id="run-name">—</span><span class="game only-desk" id="run-game"></span></button>
   <div class="status-pills">
     <span class="pill off keep" id="pill-state">Connecting…</span>
-    <span class="pill think" id="pill-look" hidden><svg width="12" height="12" class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg>Looking</span>
+    <span class="pill think" id="pill-look" hidden><svg width="12" height="12" class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg>Taking a turn</span>
     <span class="pill warn" id="pill-fails" hidden></span>
     <span class="pill" id="pill-stream">—</span>
     <span class="pill off" id="pill-uptime">—</span>
@@ -43,12 +43,12 @@
   <div class="spacer"></div>
   <div class="actions">
     <button class="btn" id="btn-pause"><svg><use href="#i-pause"/></svg><span class="lbl">Pause</span></button>
-    <button class="btn only-desk" id="btn-look"><svg><use href="#i-eye"/></svg>Look now</button>
+    <button class="btn only-desk" id="btn-look"><svg><use href="#i-eye"/></svg>Take a turn now</button>
     <span class="sep only-desk"></span>
     <span class="menu-anchor">
       <button class="icon-btn" id="btn-menu" aria-label="Stream and emulator actions" title="Restart stream · Reset emulator" aria-haspopup="menu" aria-expanded="false" aria-controls="menu"><svg><use href="#i-more"/></svg></button>
       <div class="menu" id="menu" role="menu" hidden>
-        <button id="menu-look" class="only-phone" role="menuitem">Look now<small>Asks pimlo to look at the screen now</small></button>
+        <button id="menu-look" class="only-phone" role="menuitem">Take a turn now<small>Asks pimlo to take a turn now</small></button>
         <button id="menu-restart" role="menuitem">Restart stream<small>Reconnects Twitch · ~10 s off air</small></button>
         <hr>
         <button id="menu-reset" class="danger" role="menuitem">Reset emulator…<small>Restarts the console; asks to confirm</small></button>
@@ -101,18 +101,18 @@
     </div>
   </section>
 
-  <!-- ============ LATEST LOOK ============ -->
-  <section class="card" id="look" aria-label="Latest look">
+  <!-- ============ LATEST TURN ============ -->
+  <section class="card" id="look" aria-label="Latest turn">
     <div class="card-h">
-      <h2>Latest look</h2>
+      <h2>Latest turn</h2>
       <span class="meta" id="look-age"></span>
       <div class="spacer"></div>
-      <span class="pill think" id="look-flight" hidden><svg width="11" height="11" class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg>Looking…</span>
+      <span class="pill think" id="look-flight" hidden><svg width="11" height="11" class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg>Taking a turn…</span>
       <span class="badge" id="look-model"></span>
       <span class="badge" id="look-latency"></span>
     </div>
     <div class="card-b" id="look-body">
-      <div class="empty"><svg><use href="#i-eye"/></svg><b>No look yet</b></div>
+      <div class="empty"><svg><use href="#i-eye"/></svg><b>No turn yet</b></div>
     </div>
   </section>
 
@@ -129,7 +129,7 @@
       <div class="role">
         <div class="rl"><span>Slow brain</span><span class="badge teal" id="model-slow-badge" hidden></span></div>
         <select id="model-slow" aria-label="Slow brain model"></select>
-        <span class="why" id="model-slow-why">Every look.</span>
+        <span class="why" id="model-slow-why">Every turn.</span>
       </div>
       <div class="role">
         <div class="rl"><span>Escalation</span><span class="badge amber" id="model-esc-badge" hidden></span></div>
@@ -141,6 +141,17 @@
         <button class="btn primary sm" id="models-apply" disabled>Apply · next call</button>
       </div>
     </div>
+  </section>
+
+  <!-- ============ PROGRESS ============ -->
+  <section class="card full" id="progress" aria-label="Progress">
+    <div class="card-h">
+      <h2>Progress</h2>
+      <span class="meta" id="pg-age"></span>
+      <div class="spacer"></div>
+      <span class="badge violet" id="pg-count" hidden></span>
+    </div>
+    <div class="card-b" id="pg-body"></div>
   </section>
 
   <!-- ============ WORKBENCH TABS ============ -->
@@ -160,7 +171,7 @@
     <!-- events -->
     <div class="pane" id="p-events">
       <div class="evtools" role="group" aria-label="Event filter">
-        <button class="chip on" data-filter="all">All</button><button class="chip" data-filter="looks">Looks</button><button class="chip" data-filter="operator">Operator</button><button class="chip" data-filter="stuck">Stuck &amp; notebook</button><button class="chip" data-filter="problems">Problems</button><button class="chip" data-filter="lifecycle">Lifecycle</button>
+        <button class="chip on" data-filter="all">All</button><button class="chip" data-filter="looks">Turns</button><button class="chip" data-filter="operator">Operator</button><button class="chip" data-filter="stuck">Stuck &amp; notebook</button><button class="chip" data-filter="problems">Problems</button><button class="chip" data-filter="lifecycle">Lifecycle</button>
         <div class="spacer"></div><span class="muted">Newest first · live</span>
       </div>
       <div class="evlist" id="ev-list"></div>
@@ -210,7 +221,7 @@
           </div>
           <div class="err" id="pe-error" hidden><svg width="15" height="15" aria-hidden="true"><use href="#i-warn"/></svg><span id="pe-error-text"></span></div>
           <div class="pe-actions">
-            <span class="note">Edits are logged, not shown on stream. Used from the next look.</span>
+            <span class="note">Edits are logged, not shown on stream. Used from the next turn.</span>
             <div class="spacer"></div>
             <button class="btn ghost danger" id="pe-reset" disabled>Reset to default</button>
             <button class="btn primary" id="pe-save" disabled>Save</button>
@@ -227,7 +238,7 @@
             <details class="blk" id="lt-user-blk"><summary>User <span class="muted mono" id="lt-user-len"></span><span class="spacer"></span><button class="icon-btn" id="lt-copy-user" aria-label="Copy user message"><svg><use href="#i-copy"/></svg></button></summary><pre id="lt-user"></pre></details>
           </div>
         </div>
-        <div class="empty" id="lt-empty" hidden><svg><use href="#i-eye"/></svg><b>No turn recorded yet</b><span>The full prompt of the next look shows up here.</span></div>
+        <div class="empty" id="lt-empty" hidden><svg><use href="#i-eye"/></svg><b>No turn recorded yet</b><span>The full prompt of the next turn shows up here.</span></div>
       </div>
     </div>
   </section>

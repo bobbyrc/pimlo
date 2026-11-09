@@ -23,6 +23,7 @@ from pimlo import admin, bot as botmod, prompts
 from pimlo.audiobus import AudioBus
 from pimlo.config import load_settings
 from pimlo.framebus import FrameBus
+from pimlo.progress import load_probe
 from pimlo.runs import Game, RunStore, list_games
 from pimlo.runtime import GameLoopError
 
@@ -300,10 +301,11 @@ def main(argv: list[str] | None = None, ready: Callable[[Service, object], None]
             log.exception("models_json_ignored")
 
     emu, brain, fast_loop = botmod.build_parts(s, args.no_laya, integration_dir=integration_dir)
+    probe = load_probe(botmod._integration_dir(s, integration_dir))
     bus = FrameBus(run_dir / "frame.bin", create=True)
     abus = AudioBus(run_dir / "audio.bin", create=True, rate=int(emu.audio_rate))
     bot = botmod.Bot(emu, brain, fast_loop, run_dir, realtime=not args.fast, frame_sink=bus.write,
-                     audio_sink=abus.write)
+                     audio_sink=abus.write, progress_probe=probe)
     svc = Service(bot, s, run_dir, args.encoder, store, run)
     server = admin.serve(svc, "0.0.0.0", args.port, s.admin_hosts)
     if not args.no_stream:
