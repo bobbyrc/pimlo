@@ -336,3 +336,30 @@ def test_page_has_runs_panel(make_server, run_dir):
     for needle in (b"<h2>Runs</h2>", b"New run", b"/runs/switch", b"/runs/rename",
                    b"/runs/archive", b"/games"):
         assert needle in body, needle
+
+
+def test_say_forwards_text_and_rejects_bad_args(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    assert post_json(base, "/command", {"name": "say", "args": {"text": "hi"}})[0] == 200
+    assert ctl.commands == [("say", {"text": "hi"})]
+    assert post_json(base, "/command", {"name": "say", "args": {"slow": "x"}})[0] == 400
+    assert post_json(base, "/command", {"name": "say", "args": {"text": 5}})[0] == 400
+    assert ctl.commands == [("say", {"text": "hi"})]
+
+
+def test_chat_endpoint_tails_operator_log(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    assert json.loads(request(base + "/chat")[2]) == []  # no log yet
+    rows = [{"t": 1.0, "from": "operator", "text": "a"}, {"t": 2.0, "from": "pimlo", "text": "b"},
+            {"t": 3.0, "from": "operator", "text": "c"}]
+    (run_dir / "operator.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n")
+    status, _, body = request(base + "/chat?n=2")
+    assert status == 200 and json.loads(body) == rows[1:]
+    assert request(base + "/chat?n=x")[0] == 400
+
+
+def test_page_has_operator_chat(make_server, run_dir):
+    body = request(make_server(FakeController(run_dir)) + "/")[2]
+    for needle in (b"Operator chat", b'id="say"', b'maxlength="1000"', b"/chat?n=50", b"sayKey", b"pending: "):
+        assert needle in body, needle

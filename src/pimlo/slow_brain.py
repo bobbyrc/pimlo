@@ -17,6 +17,8 @@ from pimlo.screen import grid_png
 
 MAX_READ_BYTES = 2048
 MAX_RECENT_TURNS = 6
+MAX_OPERATOR_HISTORY = 8
+MAX_HISTORY_CHARS = 300
 SYSTEM = player_brief(BUTTONS, FPS)
 SCHEMA = {
     "type": "object",
@@ -49,6 +51,7 @@ SCHEMA = {
                 "required": ["start", "length"],
             },
         },
+        "reply": {"type": "string"},
     },
     "required": ["thought", "presses"],
 }
@@ -75,6 +78,8 @@ class LookInput:
     read_results: str
     feedback: list[str]
     recent_turns: list[Turn] = field(default_factory=list)
+    operator_new: list[str] = field(default_factory=list)  # operator messages not yet answered, oldest first
+    operator_history: list[tuple[str, str]] = field(default_factory=list)  # (who, text), oldest first
 
 
 @dataclass
@@ -89,6 +94,7 @@ class SlowDecision:
     prompt_tokens: int | None
     completion_tokens: int | None
     expect: str = ""
+    reply: str = ""  # answer to the operator, shown on stream and in the chat
 
 
 def _turn_line(t: Turn) -> str:
@@ -103,6 +109,15 @@ def _turn_line(t: Turn) -> str:
 
 def build_prompt(inp: LookInput) -> tuple[str, bytes]:
     parts = []
+    if inp.operator_new:
+        lines = "\n".join(" ".join(m.split()) for m in inp.operator_new)
+        parts.append('New message from your operator (the person running this stream). Read it, follow it, '
+                     f'and answer it in "reply":\n{lines}')
+    if inp.operator_history:
+        who = {"operator": "operator", "pimlo": "you"}
+        hist = "\n".join(f"- {who.get(w, w)}: {' '.join(t.split())[:MAX_HISTORY_CHARS]}"
+                         for w, t in inp.operator_history[-MAX_OPERATOR_HISTORY:])
+        parts.append("Earlier conversation with your operator (oldest first):\n" + hist)
     if rendered := inp.notebook.render():
         parts.append(f"Your notebook:\n{rendered}")
     if inp.recent_turns:
@@ -178,9 +193,10 @@ def parse(data: dict, notebook: Notebook, valid_buttons) -> SlowDecision:
         except (ValueError, TypeError, KeyError) as e:
             problems.append(f"bad read {item!r}: {e}")
     ops = [o for o in _items(data, "notebook", problems) if isinstance(o, dict)]
-    expect = data.get("expect")
+    expect, reply = data.get("expect"), data.get("reply")
     return SlowDecision(str(data.get("thought", "")), presses, ops, reads, problems, "", 0.0, None, None,
-                        expect=expect if isinstance(expect, str) else "")
+                        expect=expect if isinstance(expect, str) else "",
+                        reply=reply if isinstance(reply, str) else "")
 
 
 def serve_reads(memory: dict[int, int], reads: list[tuple[int, int]]) -> str:

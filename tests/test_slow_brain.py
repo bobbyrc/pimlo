@@ -165,3 +165,40 @@ def test_prompt_turns_section_after_notebook_and_absent_when_empty():
     assert text.index("Your notebook:") < text.index("Your recent turns") < text.index("Your last actions:")
     text2, _ = build_prompt(inp(recent_turns=[]))
     assert "Your recent turns" not in text2
+
+
+OPERATOR_HEAD = ('New message from your operator (the person running this stream). Read it, follow it, '
+                 'and answer it in "reply":\n')
+
+
+def test_operator_message_is_first_and_exact():
+    text, _ = build_prompt(inp(operator_new=["go left", "  now  up "]))
+    assert text.startswith(OPERATOR_HEAD + "go left\nnow up\n\n")
+    assert text.index("New message") < text.index("Your last actions:")
+    plain, _ = build_prompt(inp(operator_new=[]))
+    assert "operator" not in plain.lower()
+
+
+def test_operator_history_is_last_eight_oldest_first_and_truncated():
+    hist = [("operator", f"m{i}") for i in range(10)] + [("pimlo", "x" * 400)]
+    text, _ = build_prompt(inp(operator_history=hist))
+    head = "Earlier conversation with your operator (oldest first):\n"
+    assert text.count(head) == 1
+    section = text.split(head)[1].split("\n\n")[0]
+    lines = section.split("\n")
+    assert lines[0] == "- operator: m3" and len(lines) == 8
+    assert lines[-1] == "- you: " + "x" * 300
+
+
+def test_operator_history_section_comes_after_new_message():
+    text, _ = build_prompt(inp(operator_new=["hi"], operator_history=[("operator", "old")]))
+    assert text.index("New message") < text.index("Earlier conversation") < text.index("Your last actions:")
+    text2, _ = build_prompt(inp(operator_history=[]))
+    assert "Earlier conversation" not in text2
+
+
+def test_parse_reply_string_or_empty():
+    assert parse({"thought": "t", "presses": [], "reply": "on it"}, Notebook(), BUTTONS).reply == "on it"
+    assert parse({"thought": "t", "presses": []}, Notebook(), BUTTONS).reply == ""
+    assert parse({"thought": "t", "presses": [], "reply": 5}, Notebook(), BUTTONS).reply == ""
+    assert "reply" in SCHEMA["properties"] and "reply" not in SCHEMA["required"]

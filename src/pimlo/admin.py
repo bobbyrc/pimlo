@@ -40,6 +40,7 @@ COMMAND_ARGS: dict[str, frozenset[str]] = {
     "look_now": frozenset(),
     "reset": frozenset(),
     "set_models": frozenset({"slow", "escalation"}),
+    "say": frozenset({"text"}),
     "restart_stream": frozenset(),
 }
 
@@ -94,6 +95,13 @@ PAGE = """<!doctype html>
   .sub { color:var(--dim); margin:4px 0 8px; }
   input[type=text] { font:inherit; color:var(--text); background:#1f2230; min-width:0;
                      border:1px solid var(--border); border-radius:4px; padding:6px 10px; }
+  textarea { box-sizing:border-box; width:100%; font:inherit; color:var(--text); background:#1f2230;
+             border:1px solid var(--border); border-radius:4px; padding:6px 10px; resize:vertical; }
+  .chat { max-height:300px; overflow-y:auto; margin-bottom:8px; }
+  .msg { margin:4px 0; max-width:85%; white-space:pre-wrap; word-break:break-word; }
+  .msg.op { margin-left:auto; text-align:right; color:var(--accent); }
+  .msg.pimlo { margin-right:auto; color:var(--teal); }
+  .msg .t { color:var(--dim); font-size:12px; }
 </style></head>
 <body>
 <div class="wrap">
@@ -122,6 +130,14 @@ PAGE = """<!doctype html>
         <button onclick="resetEmu()">Reset emulator</button>
       </div>
       <div id="msg"></div>
+    </div>
+    <div class="panel">
+      <h2>Operator chat</h2>
+      <div class="chat" id="chat"></div>
+      <textarea id="say" maxlength="1000" rows="2" placeholder="Message pimlo (Enter sends, Shift+Enter adds a line)"
+        onkeydown="sayKey(event)"></textarea>
+      <div class="row"><button class="primary" onclick="sendSay()">Send</button>
+        <span class="dim" id="pending"></span></div>
     </div>
     <div class="panel">
       <h2>Models</h2>
@@ -166,6 +182,31 @@ async function post(name, args) {
 }
 function cmd(name) { post(name); }
 function resetEmu() { if (confirm("Reset the emulator? The console restarts.")) cmd("reset"); }
+function sendSay() {
+  const text = $("say").value.trim();
+  if (!text) return;
+  post("say", {text: text}).then((ok) => { if (ok) { $("say").value = ""; loadChat(); } });
+}
+function sayKey(ev) {
+  if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); sendSay(); }
+}
+async function loadChat() {
+  let items;
+  try { items = await (await fetch("/chat?n=50")).json(); } catch (e) { return; }
+  const box = $("chat");
+  const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
+  box.textContent = "";
+  for (const e of items) {
+    const div = document.createElement("div");
+    div.className = "msg " + (e.from === "operator" ? "op" : "pimlo");
+    const t = document.createElement("span");
+    t.className = "t"; t.textContent = new Date(e.t * 1000).toLocaleTimeString() + " ";
+    div.appendChild(t);
+    div.appendChild(document.createTextNode(e.text));
+    box.appendChild(div);
+  }
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
 function applyModels() {
   post("set_models", {slow: $("slow").value, escalation: $("esc").value});
 }
@@ -196,7 +237,9 @@ setInterval(() => bump("stream", "/stream.jpg"), 2000);
 async function pollStatus() {
   try {
     const r = await fetch("/status");
-    $("status").textContent = JSON.stringify(await r.json(), null, 2);
+    const st = await r.json();
+    $("status").textContent = JSON.stringify(st, null, 2);
+    $("pending").textContent = "pending: " + (st.operator_pending || 0);
   } catch (e) { $("status").textContent = "status unavailable"; }
 }
 async function pollNotebook() {
@@ -299,8 +342,9 @@ async function createRun(ev) {
 
 loadModels();
 loadGames(); loadRuns();
-pollStatus(); pollNotebook(); pollEvents();
+pollStatus(); pollNotebook(); pollEvents(); loadChat();
 setInterval(pollStatus, 1000);
+setInterval(loadChat, 2000);
 setInterval(pollNotebook, 5000);
 setInterval(pollEvents, 2000);
 setInterval(loadRuns, 5000);
@@ -386,14 +430,15 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, ctl.status())
         elif url.path == "/notebook":
             self._file(run_dir / "notebook.json", "application/json")
-        elif url.path == "/events":
+        elif url.path in ("/events", "/chat"):
             try:
                 n = int(parse_qs(url.query).get("n", ["50"])[0])
             except ValueError:
                 self._json(400, {"error": "n must be an integer"})
                 return
             n = min(max(n, 1), 500)
-            self._json(200, _last_events(run_dir / "events.jsonl", n))
+            name = "events.jsonl" if url.path == "/events" else "operator.jsonl"
+            self._json(200, _last_events(run_dir / name, n))
         elif url.path == "/models":
             self._json(200, ctl.list_models())
         elif url.path == "/runs":

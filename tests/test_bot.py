@@ -5,6 +5,7 @@ import sys
 import textwrap
 import threading
 import time
+from types import SimpleNamespace
 from pathlib import Path
 
 import numpy as np
@@ -579,3 +580,98 @@ def test_notebook_save_failure_is_logged_not_fatal(tmp_path, monkeypatch):
     wait_until(lambda: (tmp_path / "events.jsonl").exists() and "notebook_save_failed" in kinds(tmp_path))
     stop_join(bot, t)
     assert "fatal" not in kinds(tmp_path)
+
+
+class ChatBrain:
+    """Records every look's input; answers only a new operator message. Fails the first look if asked."""
+
+    def __init__(self, fail_first=False):
+        self.inputs, self.fail_first = [], fail_first
+
+    def look(self, inp, escalate):
+        self.inputs.append(inp)
+        if self.fail_first and len(self.inputs) == 1:
+            return SlowDecision("", [], [], [], ["planner call failed: boom"], "m", 0.0, None, None)
+        return SlowDecision("t", [], [], [], [], "m", 0.0, None, None, reply="ok" if inp.operator_new else "")
+
+
+def chat_lines(run_dir):
+    p = run_dir / "operator.jsonl"
+    return [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
+
+
+def test_say_is_delivered_once_and_reply_appended(tmp_path):
+    brain = ChatBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    bot.command("say", text="  hello  ")
+    wait_until(lambda: any(i.operator_new for i in brain.inputs) and len(chat_lines(tmp_path)) == 2)
+    wait_until(lambda: any(i.operator_new == [] and ("operator", "hello") in i.operator_history for i in brain.inputs))
+    stop_join(bot, t)
+    assert [i.operator_new for i in brain.inputs if i.operator_new] == [["hello"]]
+    assert chat_lines(tmp_path)[0]["from"] == "operator" and chat_lines(tmp_path)[0]["text"] == "hello"
+    assert chat_lines(tmp_path)[1]["from"] == "pimlo" and chat_lines(tmp_path)[1]["text"] == "ok"
+    assert bot.status()["operator_pending"] == 0
+    assert any(e["kind"] == "reply" and e["text"] == "ok" for e in events(tmp_path))
+    assert any(e["kind"] == "operator" and e["text"] == "hello" for e in events(tmp_path))
+
+
+def test_failed_look_requeues_operator_message(tmp_path, monkeypatch):
+    monkeypatch.setattr("pimlo.bot.BACKOFF_START_S", 0.0)  # retry at once
+    brain = ChatBrain(fail_first=True)
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    bot.command("say", text="hi")
+    wait_until(lambda: len(brain.inputs) >= 2 and "ok" in [c["text"] for c in chat_lines(tmp_path)])
+    stop_join(bot, t)
+    assert brain.inputs[0].operator_new == ["hi"] and brain.inputs[1].operator_new == ["hi"]
+    assert "look_failed" in kinds(tmp_path)
+    assert [c["text"] for c in chat_lines(tmp_path)].count("hi") == 1
+
+
+def test_empty_say_is_ignored_and_logged(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    bot.command("say", text="   ")
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "command_failed" in kinds(tmp_path))
+    stop_join(bot, t)
+    e = next(e for e in events(tmp_path) if e["kind"] == "command_failed")
+    assert e["name"] == "say" and e["error"] == "empty message"
+    assert bot.status()["operator_pending"] == 0 and not (tmp_path / "operator.jsonl").exists()
+
+
+def test_say_is_truncated_to_1000_chars(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    bot.command("say", text="x" * 1500)
+    wait_until(lambda: len(chat_lines(tmp_path)) == 1)
+    stop_join(bot, t)
+    assert chat_lines(tmp_path)[0]["text"] == "x" * 1000
+
+
+def test_chat_loads_last_50_lines_and_skips_bad_ones(tmp_path):
+    lines = ["junk"] + [json.dumps({"t": 1.0, "from": "operator", "text": f"m{i}"}) for i in range(60)]
+    (tmp_path / "operator.jsonl").write_text("\n".join(lines) + "\n")
+    brain = ChatBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    bot.command("say", text="new")
+    wait_until(lambda: any(i.operator_new for i in brain.inputs))
+    stop_join(bot, t)
+    hist = next(i.operator_history for i in brain.inputs if i.operator_new)
+    assert hist == [("operator", f"m{i}") for i in range(52, 60)]  # the last 8, the new message excluded
+
+
+def test_screens_seen_counts_new_screens_and_survives_seen_reset(tmp_path, monkeypatch):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    sigs = iter(["a", "b", "a"])
+    monkeypatch.setattr(bot.stuck, "signature", lambda frame: next(sigs))
+    obs = SimpleNamespace(frame=np.zeros((2, 2, 3), np.uint8), memory={})
+    bot._track_progress(obs)
+    bot._track_progress(obs)
+    bot._track_progress(obs)  # "a" already seen: not counted
+    assert bot.status()["screens_seen"] == 2
+    sigs = iter(["a"])
+    bot._seen_sigs.clear()
+    bot._track_progress(obs)  # "a" is new again after the clear: counted
+    assert bot.status()["screens_seen"] == 3

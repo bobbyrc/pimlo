@@ -27,12 +27,14 @@ import numpy as np
 from pimlo.screen import grid_png
 from pimlo.runtime import FPS, GameLoop, GameLoopError
 from pimlo.notebook import Notebook, describe_op
-from pimlo.slow_brain import LookInput, Turn, serve_reads
+from pimlo.slow_brain import MAX_OPERATOR_HISTORY, LookInput, Turn, serve_reads
 from pimlo.stuck import StuckFlag
 
 KEEP_SNAPSHOTS = 3
 EVENTS_MAX_BYTES = 50_000_000
 BACKOFF_START_S, BACKOFF_MAX_S = 5.0, 60.0
+OPERATOR_FILE, OPERATOR_LOAD = "operator.jsonl", 50  # the operator chat log, and how much of it is loaded
+CHAT_MAX_CHARS = 1000
 
 
 def _fmt(press, source: str) -> str:
@@ -95,6 +97,11 @@ class Bot:
         self._last_frame_no = -1
         self._last_sig: str | None = None
         self._actions: deque[str] = deque(maxlen=10)
+        self._screens_seen_total = 0  # never reset, unlike _seen_sigs
+        # operator chat: _chat holds dicts {"t", "from", "text"}; pending/inflight hold the same dicts
+        self._chat: deque = self._load_chat()
+        self._operator_pending: list[dict] = []
+        self._operator_inflight: list[dict] = []  # handed to the look now running
 
     # -- public ---------------------------------------------------------------------------
     def stop(self) -> None:
@@ -111,6 +118,7 @@ class Bot:
             "fails": self._fails, "slow_model": getattr(s, "slow_model", None),
             "escalation_model": getattr(s, "escalation_model", None),
             "fast_enabled": self.fast_loop is not None, "started_t": self._started_t,
+            "screens_seen": self._screens_seen_total, "operator_pending": len(self._operator_pending),
         }
 
     def run(self, duration_s: float | None) -> None:
@@ -233,6 +241,32 @@ class Bot:
         if self.fast_loop and self.notebook.fast and not self._handed_back and self.loop.pending() == 0:
             self._fast_step(obs)
 
+    def _load_chat(self) -> deque:
+        chat: deque = deque(maxlen=OPERATOR_LOAD)
+        try:
+            lines = (self.run_dir / OPERATOR_FILE).read_text().splitlines()[-OPERATOR_LOAD:]
+        except (OSError, ValueError):
+            return chat
+        for line in lines:
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue  # a bad line is skipped, not fatal
+            if isinstance(e, dict) and e.get("from") in ("operator", "pimlo") and isinstance(e.get("text"), str):
+                chat.append(e)
+        return chat
+
+    def _record(self, who: str, text: str) -> dict:
+        """Append one chat line to operator.jsonl and memory. A failed write is logged, not raised."""
+        entry = {"t": time.time(), "from": who, "text": text}
+        try:
+            with open(self.run_dir / OPERATOR_FILE, "a") as f:
+                f.write(json.dumps(entry) + "\n")
+        except OSError as e:
+            self._event_quiet("operator_save_failed", error=repr(e))
+        self._chat.append(entry)
+        return entry
+
     def _sink(self, frame) -> None:
         if self.frame_sink is None:
             return
@@ -270,6 +304,14 @@ class Bot:
             self._event("command_failed", name=name, error="console reset not supported by this emulator yet")
         elif name == "set_models":
             self._set_models(args)
+        elif name == "say":
+            text = args["text"].strip()[:CHAT_MAX_CHARS]
+            if not text:
+                self._event("command_failed", name=name, error="empty message")
+                return
+            self._operator_pending.append(self._record("operator", text))
+            self._event("operator", text=text)
+            self._look_now = True  # react on the very next turn
         else:
             self._event("command_failed", name=name, error="unknown command")
 
@@ -290,6 +332,7 @@ class Bot:
             if len(self._seen_sigs) > 5000:
                 self._seen_sigs.clear()
             self._seen_sigs.add(sig)
+            self._screens_seen_total += 1
         named = {n: obs.memory.get(a) for n, a in self.notebook.named.items()}
         named_new = self._prev_named is not None and named != self._prev_named
         self._prev_named = named
@@ -337,6 +380,10 @@ class Bot:
         except Exception as e:  # the debug image must not stop the look
             self._event_quiet("look_png_failed", error=repr(e))
         memory = dict(obs.memory)
+        new, self._operator_pending = self._operator_pending, []
+        self._operator_inflight = new
+        new_ids = {id(e) for e in new}
+        history = [e for e in self._chat if id(e) not in new_ids][-MAX_OPERATOR_HISTORY:]
         screen_changed = self._last_sig != self._last_look_sig
         if self._turns and self._turns[-1].screen_changed is None:  # the screen since that look is now known
             self._turns[-1] = dataclasses.replace(self._turns[-1], screen_changed=screen_changed)
@@ -351,6 +398,8 @@ class Bot:
             read_results=serve_reads(memory, self._reads),
             feedback=self._feedback,
             recent_turns=list(self._turns),
+            operator_new=[e["text"] for e in new],
+            operator_history=[(e["from"], e["text"]) for e in history],
         )
         self._last_look_sig, self._prev_look_memory = self._last_sig, memory
         self._recent.append(memory)
@@ -359,16 +408,20 @@ class Bot:
 
     def _finish_look(self, obs) -> None:
         fut, self._look = self._look, None
+        inflight, self._operator_inflight = self._operator_inflight, []
         if self._discard_look:  # paused while this look ran: its presses describe an old screen
             self._discard_look = False
+            self._operator_pending[:0] = inflight
             self._event("look_discarded", reason="paused")
             return
         try:
             d = fut.result()
         except Exception as e:
+            self._operator_pending[:0] = inflight
             self._fail(f"{type(e).__name__}: {e}")
             return
         if any(p.startswith("planner call failed") for p in d.problems):
+            self._operator_pending[:0] = inflight
             self._fail("; ".join(d.problems))
             return
         self._fails = 0
@@ -391,6 +444,10 @@ class Bot:
         buttons = ["+".join(sorted(p.buttons)) for p in d.presses]
         notebook_ops = [describe_op(o) for o in d.ops]
         self._turns.append(Turn(d.thought, buttons, d.expect, None, notebook_ops))
+        if d.reply:
+            reply = d.reply[:CHAT_MAX_CHARS]
+            self._record("pimlo", reply)
+            self._event("reply", text=reply)
         self._event("look", thought=d.thought, presses=len(d.presses),
                     buttons=buttons, expect=d.expect, notebook_ops=notebook_ops, ops=len(d.ops), model=d.model,
                     latency_s=d.latency_s, prompt_tokens=d.prompt_tokens, completion_tokens=d.completion_tokens,
