@@ -87,7 +87,7 @@ PAGE = """<!doctype html>
   table { width:100%; border-collapse:collapse; margin-bottom:12px; }
   th, td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--border); }
   th { color:var(--dim); font-weight:normal; }
-  td.wrap { word-break:break-word; }
+  td.brk { word-break:break-word; }
   td.acts { white-space:nowrap; }
   td.acts button { padding:2px 8px; margin-left:4px; }
   .cur { color:var(--teal); margin-right:4px; }
@@ -238,8 +238,8 @@ async function loadRuns() {
   tbody.textContent = "";
   for (const r of runs) {
     const tr = document.createElement("tr");
-    tr.appendChild(cell(r.name, "wrap"));
-    tr.appendChild(cell(r.game, "wrap"));
+    tr.appendChild(cell(r.name, "brk"));
+    tr.appendChild(cell(r.game, "brk"));
     tr.appendChild(cell(new Date(r.created * 1000).toLocaleString()));
     const acts = cell("", "acts");
     if (r.current) {
