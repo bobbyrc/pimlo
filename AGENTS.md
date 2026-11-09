@@ -68,9 +68,8 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   handback, stuck, escalate, snapshot, command, command_failed, paused, resumed_play, fatal`. If you
   add or rename a field, update `overlay.py`'s `EventFollower` and its tests in the same change.
 - **Atomic files:** write temp + `os.replace` for anything another process reads.
-- **Commits** end with a blank line and `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
-  (or the attribution your harness gives). Working branch so far: `bobbyrc/plan-2b` (not yet merged
-  to `main`; the owner merges).
+- **Branches and commits:** work on a feature branch, never directly on `main`; the owner decides
+  when to merge. End commits with the co-author attribution your harness gives.
 - **Process:** plans in `docs/superpowers/plans/`, executed with subagent-driven development; per-
   plan ledgers and briefs in `.superpowers/sdd/<plan>/` (gitignored — local only). Record decisions
   as `Ruling Rn: what — why — cost if wrong`. Keep `tasks/todo.md` current and add to
