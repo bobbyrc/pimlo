@@ -12,7 +12,7 @@ CONTROLS
 Buttons: {buttons}.
 Find out what you control: press one direction and watch what moves, or what the scene moves around.
 A press is {"buttons": ["A"], "hold": 8, "wait": 4}. Buttons listed together are pressed at the same time. A game may act on only one of several buttons pressed together: before you rely on a combination, compare it with each of its buttons pressed alone. The game runs at {fps} frames per second: hold is how many frames the buttons stay down (1-60; about 8 is a tap, longer keeps something going), and wait is how many frames to pause before the next press (0-120). Both are optional: hold defaults to 8 and wait to 0.
-Send up to 12 presses per turn in "presses"; they run in order. {"routine": "name"} in place of a press runs a routine you saved.
+Send up to 12 presses per turn in "presses"; they run in order. {"routine": "name"} in place of a press runs a routine you saved. Your next screen is taken about half a second after your last press ends.
 The game may ignore presses while it is busy, for example while something on screen is still moving or changing. A press that seemed to do nothing may simply have come too early.
 
 EVIDENCE

@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pimlo.bot import Bot
+from pimlo.bot import SETTLE_FRAMES, Bot
 from pimlo.buttons import Press
 from pimlo.fast_brain import FastQuestion
 from pimlo.fast_loop import FastOutcome
@@ -985,3 +985,104 @@ def test_broken_probe_module_does_not_stop_play(tmp_path):
     assert any(e["kind"] == "progress_failed" for e in events(tmp_path / "run"))
     doc = json.loads((tmp_path / "run" / "progress.json").read_text())
     assert "failed to load" in doc["probe_error"]
+
+
+def _bot_with_queue(tmp_path, pending):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    bot.loop = SimpleNamespace(pending=lambda: pending[0])
+    bot._last_turn_t = 0.0  # keep the turn_every_s timer from firing (pass t=0.0)
+    return bot
+
+
+def _obs(frame_no):
+    return SimpleNamespace(frame_no=frame_no)
+
+
+def test_queue_empty_turn_waits_settle_frames(tmp_path):
+    pending = [3]
+    bot = _bot_with_queue(tmp_path, pending)
+    assert bot._want_turn(_obs(100), 0.0) is False
+    pending[0] = 0
+    assert bot._want_turn(_obs(101), 0.0) is False
+    assert bot._want_turn(_obs(101 + SETTLE_FRAMES - 1), 0.0) is False
+    assert bot._want_turn(_obs(101 + SETTLE_FRAMES), 0.0) is True
+
+
+def test_settle_counts_from_the_frame_before_the_last_step(tmp_path):
+    # The game thread pops the last queued frame before stepping it, so the queue can look
+    # empty while the screenshot is still one frame behind the last held frame (k + 1).
+    k = 200
+    pending = [1]
+    bot = _bot_with_queue(tmp_path, pending)
+    assert bot._want_turn(_obs(k - 1), 0.0) is False
+    pending[0] = 0
+    assert bot._want_turn(_obs(k), 0.0) is False
+    assert bot._want_turn(_obs(k + SETTLE_FRAMES - 1), 0.0) is False
+    assert bot._want_turn(_obs(k + SETTLE_FRAMES), 0.0) is True
+
+
+def test_new_presses_restart_the_settle(tmp_path):
+    pending = [0]
+    bot = _bot_with_queue(tmp_path, pending)
+    assert bot._want_turn(_obs(100), 0.0) is False
+    assert bot._want_turn(_obs(100 + SETTLE_FRAMES), 0.0) is True
+    pending[0] = 2
+    assert bot._want_turn(_obs(101 + SETTLE_FRAMES), 0.0) is False
+    pending[0] = 0
+    first_empty = 102 + SETTLE_FRAMES
+    assert bot._want_turn(_obs(first_empty), 0.0) is False
+    assert bot._want_turn(_obs(first_empty + SETTLE_FRAMES - 1), 0.0) is False
+    assert bot._want_turn(_obs(first_empty + SETTLE_FRAMES), 0.0) is True
+
+
+def test_no_presses_means_no_extra_wait(tmp_path):
+    bot = _bot_with_queue(tmp_path, [0])
+    assert bot._want_turn(_obs(100), 0.0) is False
+    assert bot._want_turn(_obs(100 + SETTLE_FRAMES), 0.0) is True
+    for f in (100 + SETTLE_FRAMES + 1, 500, 501):
+        assert bot._want_turn(_obs(f), 0.0) is True
+
+
+def test_next_turn_screenshot_is_settled_after_presses(tmp_path):
+    brain = RecordingBrain([Press(frozenset({"A"}), 4, 0)])
+    # real time: unthrottled, the game runs hundreds of frames per bot tick and hides the bug
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=True)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 5, timeout=10)
+    bot.stop()
+    t.join(5)
+    checked = 0
+    for frame_no, _source, press in bot.loop.pressed_log():
+        later = [inp for inp in brain.inputs if inp.obs.frame_no > frame_no]
+        if not later:  # the newest presses have no following turn yet
+            continue
+        last_held = frame_no + press.hold
+        assert later[0].obs.frame_no - last_held >= SETTLE_FRAMES - 1
+        checked += 1
+    assert checked >= 2
+
+
+def test_other_triggers_still_start_a_turn_while_presses_are_queued(tmp_path):
+    for setup in (
+        lambda b: setattr(b, "_turn_now", True),
+        lambda b: setattr(b, "_stuck_pending", True),
+        lambda b: setattr(b, "_handed_back", True),
+        lambda b: setattr(b, "_last_turn_t", -1000.0),  # the turn_every_s timer has expired
+    ):
+        bot = _bot_with_queue(tmp_path, [5])
+        setup(bot)
+        assert bot._want_turn(_obs(100), 0.0) is True
+
+
+def test_turns_without_presses_do_not_wait_again(tmp_path):
+    brain = RecordingBrain([])  # every answer has no presses
+    # real time, so a needless settle would show as a 30-frame gap between turns
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=True)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 4, timeout=10)
+    bot.stop()
+    t.join(5)
+    frames = [inp.obs.frame_no for inp in brain.inputs]
+    # turn 1 starts on the startup timer and turn 2 waits one settle; after that no-press turns follow at once
+    gaps = [b - a for a, b in zip(frames[1:], frames[2:])]
+    assert gaps and max(gaps) < SETTLE_FRAMES, frames

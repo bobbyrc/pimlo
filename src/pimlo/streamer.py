@@ -37,10 +37,14 @@ def ffmpeg_args(out: str, fps: int, encoder: str, audio: tuple[str, int] | None 
     if audio is None:
         audio_in = ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
         audio_out = []
+        end = ["-shortest"]  # anullsrc never ends: stop when the video does
     else:
         url, rate = audio
         audio_in = ["-f", "s16le", "-ar", str(rate), "-ac", "2", "-i", url]
         audio_out = ["-ar", "44100"]  # Twitch-friendly output rate
+        # -shortest stops ffmpeg reading this pipe for up to 10 s at start; the dropped audio
+        # put sound 6.4 s ahead of video (docs/measurements/2026-11-av-sync.md)
+        end = []
     args = [
         "ffmpeg", "-hide_banner", "-loglevel", "warning",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "1920x1080", "-r", str(fps), "-i", "-",
@@ -52,7 +56,7 @@ def ffmpeg_args(out: str, fps: int, encoder: str, audio: tuple[str, int] | None 
     args += [
         "-b:v", "4500k", "-maxrate", "4500k", "-bufsize", "9000k",
         "-g", str(fps * 2), "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "128k", *audio_out, "-shortest", "-f", "flv", out,
+        "-c:a", "aac", "-b:a", "128k", *audio_out, *end, "-f", "flv", out,
     ]
     return args
 
@@ -89,11 +93,13 @@ class _AudioPipe:
             with contextlib.suppress(OSError):
                 f.close()
 
-    def put(self, data: bytes) -> None:
+    def put(self, data: bytes) -> bool:
+        """Queue a chunk; False means the queue was full and the chunk was dropped (the caller logs it)."""
         try:
             self._q.put_nowait(data)
+            return True
         except queue.Full:
-            pass  # ffmpeg has not read audio for 3 s, so it is broken and the restart path handles it
+            return False  # ffmpeg has stopped reading audio; the caller counts and logs the drop
 
     def close(self) -> None:
         try:
@@ -150,6 +156,8 @@ class _Streamer:
         self.proc: subprocess.Popen | None = None
         self._audio: _AudioPipe | None = None
         self._sent = 0  # video frames written to the current ffmpeg
+        self.audio_dropped = 0  # audio chunks dropped over the whole run, all ffmpeg processes
+        self._drop_logged = False  # the first drop per ffmpeg is logged; later ones only counted
         self.started_at = 0.0
         self.retry_at = 0.0
         self.backoff = BACKOFF_START
@@ -179,7 +187,7 @@ class _Streamer:
             return
         if r is not None:
             os.close(r)  # ffmpeg holds its own copy now
-            self._audio, self._sent = _AudioPipe(w), 0
+            self._audio, self._sent, self._drop_logged = _AudioPipe(w), 0, False
         self.log(f"ffmpeg started pid={self.proc.pid}")
 
     def _close_audio(self) -> None:
@@ -256,7 +264,11 @@ class _Streamer:
                                 # ffmpeg stamps audio by count, so each video frame gets exactly its share
                                 rate, fps = self.abus.rate, self.args.fps
                                 n = (self._sent + 1) * rate // fps - self._sent * rate // fps
-                                self._audio.put(self.abus.read(n).tobytes())
+                                if not self._audio.put(self.abus.read(n).tobytes()):
+                                    self.audio_dropped += 1
+                                    if not self._drop_logged:
+                                        self.log("audio dropped: ffmpeg is not reading the audio pipe, so sound now runs ahead of video")
+                                        self._drop_logged = True
                                 self._sent += 1
 
                 if now - last_jpg >= JPG_EVERY_S:
@@ -277,7 +289,7 @@ class _Streamer:
                     next_tick = time.monotonic()
                 # small overrun: no sleep, so later frames catch up to the schedule
                 if now - last_stats >= STATS_EVERY_S:
-                    self.log(f"stats frames={frames} fps={(frames - stats_frames) / (now - last_stats):.2f}")
+                    self.log(f"stats frames={frames} fps={(frames - stats_frames) / (now - last_stats):.2f} audio_dropped={self.audio_dropped}")
                     last_stats, stats_frames = now, frames
         finally:
             if self.proc is not None:
@@ -287,7 +299,7 @@ class _Streamer:
             avg_ms = work_s / frames * 1000 if frames else 0.0
             elapsed = time.monotonic() - run_t0
             fps = frames / elapsed if elapsed > 0 else 0.0
-            self.log(f"stopped frames={frames} avg_frame_ms={avg_ms:.2f} fps={fps:.2f}")
+            self.log(f"stopped frames={frames} avg_frame_ms={avg_ms:.2f} fps={fps:.2f} audio_dropped={self.audio_dropped}")
             bus.close()
             if self.abus is not None:
                 self.abus.close()
