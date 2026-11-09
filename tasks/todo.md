@@ -48,4 +48,7 @@ Delivered: settings/secrets, read-only emulator adapter with raw memory reads (s
 - [ ] Streamer ZeroDivisionError (empty frame from the bus): guarded at three layers, root cause not found (see Plan 3 ledger).
 - [x] Laya idle on stream: the 9B wrote one unusable fast question (empty options, no named bytes) → 281 low-confidence hand-backs. Now rejected with feedback, and the brief has a worked fast-question example (c69b138). Watch whether it names bytes.
 - [x] LM Studio request logs (~100 MB/day, screenshots inline) pruned after 7 days on aspen.
+- [x] Plan 4: runs (create/switch/rename/archive from admin; game catalog from stable-retro + pimlo integrations; legacy run migrated) and memory tooling (edit/merge ops, dedupe-as-vote, vote cap 20, recent turns with `expect`, hex addresses without 0x). See docs/measurements/2026-11-memory-tools.md.
+- [ ] **Owner:** merge PR #5. Consider the 27B as slow brain or earlier escalation (the 9B's reasoning is now the limit).
+- [ ] Other consoles: generalise the button set (`notebook.BUTTONS`) and memory regions (`REGIONS["GameBoy"]`) so non-Game Boy games can be enabled in the catalog.
 - [ ] Parked: collapse repeated fast entries in the action log; lessons sub-label; follower loses the old file's tail on rotation; latched look_now bypasses backoff; game audio (stream is silent, R13); flaky test_streamer::test_killed_ffmpeg_is_restarted under load.

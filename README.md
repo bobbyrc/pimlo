@@ -137,7 +137,7 @@ launchctl bootout gui/$(id -u)/com.bcraig.pimlo.agent                           
   - `frame.bin` (latest frame, fixed 0.9 MB), `stream.jpg`, `look.png` (overwritten),
   - `snapshot-*.state` (newest 3 kept, every 5 game-minutes and on shutdown),
   - `notebook.json` (saved after every look that changes it), `models.json` (admin model overrides),
-  - `events.jsonl` (rotates at 50 MB, one old copy kept).
+  - `events.jsonl` (rotates at 50 MB, one old copy kept). Since Plan 4 these live per run in `runs/<id>/`.
 - Self-healing: the watchdog loop restarts the service; the service respawns a dead or stalled
   streamer (stall = no `stream.jpg` for 30 s); the service exits if the bot stops producing frames
   for 30 s (then the watchdog restarts it and it resumes from the newest snapshot).

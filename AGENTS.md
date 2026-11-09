@@ -101,6 +101,11 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 - **LM Studio logs** every request with the screenshot inline (~100 MB/day); pruned after 7 days by
   `deploy/aspen/com.bcraig.lmstudio-log-cleanup.plist`.
 - **Worktree subagents** can't write files outside their worktree; have them return reports inline.
+- **Hex addresses:** the brief tells the model to write `C0F3`; `parse_address` must accept hex with or
+  without `0x`. Python's `int(s, 0)` rejects bare hex, which silently broke every memory read and
+  `name` op until it was fixed.
+- **Runs:** each run's data lives in `~/.local/share/pimlo/runs/<id>/`; `runs/current` names the
+  playing run. Switching exits the service with code 4 and the watchdog restarts into the new run.
 - `apple.local` doesn't resolve from hyperion; use `apple.local.example.com`.
 
 ## Where to look
