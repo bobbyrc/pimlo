@@ -1134,6 +1134,264 @@
     }
   }
 
+  // ---------- prompts and context tab ----------
+  const PROMPT_KEY = "pimlo.prompt";
+  let prompts = [];
+  let selectedId = null;
+  let promptMode = "edit"; // "edit" or "compare"
+  let dirty = false; // the textarea differs from the selected prompt's saved text
+  let saving = false;
+  let resetting = false; // a reset request is in flight; set and reset must not race
+  let shownTurn = null; // t of the last turn whose screen image is on the page
+
+  function selectedPrompt() {
+    return prompts.find((p) => p.id === selectedId) || null;
+  }
+  // The server lists placeholders by name; they are shown and checked in braces.
+  function placeholderName(raw) {
+    const s = String(raw);
+    return s.charAt(0) === "{" ? s : "{" + s + "}";
+  }
+
+  async function loadPrompts() {
+    const list = await api("/prompts");
+    prompts = Array.isArray(list) ? list : [];
+    if (!selectedPrompt()) {
+      const saved = storeGet(PROMPT_KEY);
+      const pick = prompts.find((p) => p.id === saved) || prompts[0] || null;
+      selectedId = pick ? pick.id : null;
+      loadEditorText();
+    }
+    renderPrompts();
+  }
+  // Only selection, save and reset load text into the editor, so a refresh never eats typing.
+  function loadEditorText() {
+    const sel = selectedPrompt();
+    $("pe-text").value = sel ? sel.text : "";
+    dirty = false;
+    $("pe-error").hidden = true;
+  }
+  function choosePrompt(id) {
+    if (id === selectedId) return;
+    const cur = selectedPrompt();
+    if (dirty && cur && !confirm("Discard unsaved changes to '" + cur.title + "'?")) return;
+    selectedId = id;
+    storeSet(PROMPT_KEY, id);
+    loadEditorText();
+    renderPrompts();
+  }
+  function renderPrompts() {
+    renderCount();
+    renderList();
+    renderEditor();
+    if (promptMode === "compare") renderCompare();
+  }
+  function renderCount() {
+    const n = prompts.filter((p) => p.overridden && !p.error).length;
+    const badge = $("prompts-count");
+    badge.textContent = n ? n + " edited" : "";
+    badge.hidden = n === 0;
+    const broken = prompts.filter((p) => p.error).length;
+    const bb = $("prompts-broken");
+    bb.textContent = broken ? broken + " broken" : "";
+    bb.hidden = broken === 0;
+  }
+  function renderList() {
+    const box = clear($("prompt-list"));
+    if (!prompts.length) {
+      box.appendChild(h("div", "muted", "No prompts"));
+      return;
+    }
+    for (const p of prompts) {
+      const isOn = p.id === selectedId;
+      const item = h("button", isOn ? "pitem on" : "pitem");
+      item.type = "button";
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", String(isOn));
+      const tt = h("div", "tt");
+      tt.appendChild(h("span", "", p.title));
+      if (p.error) {
+        tt.appendChild(h("span", "badge red", "broken"));
+        item.title = p.error;
+      } else if (p.overridden) {
+        tt.appendChild(h("span", "badge violet", "edited"));
+      }
+      item.appendChild(tt);
+      item.appendChild(h("div", "dd", p.description));
+      on(item, "click", () => choosePrompt(p.id));
+      box.appendChild(item);
+    }
+  }
+  function renderEditor() {
+    const sel = selectedPrompt();
+    $("pe-text").disabled = !sel;
+    $("pe-title").textContent = sel ? sel.title : "";
+    const state = !sel ? "" : sel.error ? "override broken" : sel.overridden ? "edited" : "default text";
+    $("pe-desc").textContent = sel ? [sel.description, state].filter(Boolean).join(" · ") : "";
+    $("pe-broken").hidden = !(sel && sel.error);
+    $("pe-broken-text").textContent = sel && sel.error
+      ? "The saved override can't be used, so the default text below is in effect (" + sel.error + "). Save a fixed version, or reset to remove the file."
+      : "";
+    $("pe-reset").disabled = !sel || !sel.overridden || saving || resetting;
+    $("pe-save").disabled = !sel || !dirty || saving || resetting;
+    renderPlaceholders();
+  }
+  function renderPlaceholders() {
+    const box = clear($("pe-phs"));
+    const sel = selectedPrompt();
+    const names = sel ? sel.placeholders || [] : [];
+    if (!names.length) {
+      box.appendChild(h("span", "muted", "No placeholders"));
+      return;
+    }
+    box.appendChild(h("span", "muted", "Must contain:"));
+    const text = $("pe-text").value;
+    for (const raw of names) {
+      const name = placeholderName(raw);
+      box.appendChild(h("span", text.includes(name) ? "ph" : "ph missing", name));
+    }
+  }
+
+  // Line-level LCS: for each line of a and of b, whether it belongs to the common subsequence.
+  function commonLines(a, b) {
+    const n = a.length;
+    const m = b.length;
+    const t = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        t[i][j] = a[i] === b[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]);
+      }
+    }
+    const inA = new Array(n).fill(false);
+    const inB = new Array(m).fill(false);
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (a[i] === b[j]) {
+        inA[i] = true;
+        inB[j] = true;
+        i++;
+        j++;
+      } else if (t[i + 1][j] >= t[i][j + 1]) {
+        i++;
+      } else {
+        j++;
+      }
+    }
+    return { inA, inB };
+  }
+  function fillLines(el, lines, common, cls) {
+    clear(el);
+    lines.forEach((line, i) => {
+      el.appendChild(h("div", common[i] ? "" : cls, line === "" ? " " : line));
+    });
+  }
+  function renderCompare() {
+    const sel = selectedPrompt();
+    const a = String((sel && sel.default) || "").split("\n");
+    const b = $("pe-text").value.split("\n");
+    const common = commonLines(a, b);
+    fillLines($("pe-diff-default"), a, common.inA, "del");
+    fillLines($("pe-diff-edit"), b, common.inB, "ins");
+  }
+  function setMode(next) {
+    promptMode = next;
+    const edit = next === "edit";
+    $("pe-text").hidden = !edit;
+    $("pe-compare").hidden = edit;
+    const buttons = [["pe-mode-edit", edit], ["pe-mode-compare", !edit]];
+    for (const [id, active] of buttons) {
+      $(id).classList.toggle("on", active);
+      $(id).setAttribute("aria-pressed", String(active));
+    }
+    if (!edit) renderCompare();
+  }
+
+  async function savePrompt() {
+    const sel = selectedPrompt();
+    if (!sel || !dirty || saving || resetting) return;
+    const ta = $("pe-text");
+    const sent = ta.value;
+    saving = true;
+    renderEditor();
+    const res = await post("/prompts/set", { id: sel.id, text: sent });
+    saving = false;
+    if (!res.ok) {
+      // A validation error from the server (400) is shown in the editor; network failures toast.
+      if (res.data && res.data.error) {
+        $("pe-error-text").textContent = String(res.data.error);
+        $("pe-error").hidden = false;
+      } else {
+        toast(res.error, "err");
+      }
+      renderEditor();
+      return;
+    }
+    toast("Saved — used from the next look", "ok");
+    await loadPrompts();
+    const after = selectedPrompt();
+    if (after && ta.value === sent) ta.value = after.text;
+    dirty = !!after && ta.value !== after.text;
+    $("pe-error").hidden = true;
+    renderPrompts();
+  }
+
+  async function resetPrompt() {
+    const sel = selectedPrompt();
+    if (!sel || !sel.overridden || saving || resetting) return;
+    const warn = dirty ? " Your unsaved changes will be lost too." : "";
+    if (!confirm("Reset '" + sel.title + "' to the default text?" + warn)) return;
+    resetting = true;
+    renderEditor();
+    try {
+      const res = await post("/prompts/reset", { id: sel.id });
+      if (!res.ok) {
+        toast("Reset failed: " + res.error, "err");
+        return;
+      }
+      toast("Reset to default", "ok");
+      await loadPrompts();
+      loadEditorText();
+      renderPrompts();
+    } finally {
+      resetting = false;
+      renderEditor();
+    }
+  }
+
+  // Last turn: GET /last_prompt every 5 s while this tab is open. Details elements are never
+  // rebuilt, so their open or closed state survives refreshes.
+  async function pollLastTurn() {
+    let lt;
+    try {
+      lt = await api("/last_prompt");
+    } catch (e) {
+      if (e.status !== 404) throw e;
+      shownTurn = null;
+      $("lt-empty").hidden = false;
+      $("lt-body").hidden = true;
+      $("lt-model").textContent = "";
+      $("lt-time").textContent = "";
+      return;
+    }
+    const system = String(lt.system || "");
+    const user = String(lt.user || "");
+    $("lt-empty").hidden = true;
+    $("lt-body").hidden = false;
+    $("lt-model").textContent = lt.model || "";
+    $("lt-time").textContent = hhmmss(lt.t) + " · read-only";
+    $("lt-system").textContent = system;
+    $("lt-user").textContent = user;
+    $("lt-system-len").textContent = system.length.toLocaleString() + " chars";
+    $("lt-user-len").textContent = user.length.toLocaleString() + " chars";
+    if (lt.t !== shownTurn) {
+      shownTurn = lt.t;
+      const img = $("lt-img");
+      img.hidden = false;
+      img.src = "/look.png?t=" + encodeURIComponent(lt.t);
+    }
+  }
+
   // ---------- tabs ----------
   function tabButtons() {
     return $$(".tab[data-tab]");
@@ -1159,6 +1417,10 @@
       run("runs", true);
       loadGames(false);
     }
+    if (name === "prompts" && !quiet) {
+      loadPrompts().catch(report);
+      run("lastturn", true);
+    }
   }
 
   // ---------- ticker and timers ----------
@@ -1173,6 +1435,7 @@
     events: pollEvents,
     notebook: pollNotebook,
     runs: pollRuns,
+    lastturn: pollLastTurn,
   };
 
   function startTimers() {
@@ -1181,6 +1444,7 @@
     setInterval(() => run("events"), 2000);
     setInterval(() => run("notebook"), 5000);
     setInterval(() => { if (currentTab === "runs") run("runs"); }, 5000);
+    setInterval(() => { if (currentTab === "prompts") run("lastturn"); }, 5000);
     setInterval(() => { try { tick(); } catch (e) { report(e); } }, 1000);
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) return;
@@ -1189,6 +1453,7 @@
       run("events", true);
       run("notebook", true);
       if (currentTab === "runs") run("runs", true);
+      if (currentTab === "prompts") run("lastturn", true);
     });
   }
 
@@ -1300,6 +1565,38 @@
       });
     }
 
+    // prompts and context
+    on($("pe-mode-edit"), "click", () => setMode("edit"));
+    on($("pe-mode-compare"), "click", () => setMode("compare"));
+    on($("pe-text"), "input", () => {
+      const sel = selectedPrompt();
+      dirty = !!sel && $("pe-text").value !== sel.text;
+      $("pe-error").hidden = true;
+      renderEditor();
+    });
+    on($("pe-text"), "keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && String(e.key).toLowerCase() === "s" && dirty) {
+        e.preventDefault();
+        return savePrompt();
+      }
+    });
+    on($("pe-save"), "click", () => savePrompt());
+    on($("pe-reset"), "click", () => resetPrompt());
+    on($("lt-img"), "error", () => { $("lt-img").hidden = true; });
+    for (const [btn, src] of [["lt-copy-system", "lt-system"], ["lt-copy-user", "lt-user"]]) {
+      on($(btn), "click", async (e) => {
+        // The button sits inside <summary>: keep the click from toggling the section.
+        e.preventDefault();
+        e.stopPropagation();
+        try {
+          await navigator.clipboard.writeText($(src).textContent);
+          toast("Copied", "ok");
+        } catch (err) {
+          toast("Copy failed", "err");
+        }
+      });
+    }
+
     // runs and games
     on($("rescan"), "click", () => loadGames(true));
     on($("newrun"), "submit", async (e) => {
@@ -1328,9 +1625,12 @@
     input.value = storeGet(DRAFT_KEY) || "";
     sizeComposer();
     bind();
+    setMode("edit");
     selectTab(storeGet(TAB_KEY) || "notebook", true);
     loadModels("load").catch(report);
     loadGames(false);
+    loadPrompts().catch(report);
+    if (currentTab === "prompts") run("lastturn", true);
     run("status", true);
     run("chat", true);
     run("events", true);

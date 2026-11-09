@@ -14,6 +14,7 @@ to be game-agnostic so fighters, racers and other consoles can follow.
   - the latest look, the notebook, and filterable recent events;
   - model hot-swap per role, with a refresh of LM Studio's model list;
   - runs (switch games, saves and everything learned); new runs list only games whose ROM is in the ROMs folder, with a Rescan button.
+  - access control: no login; requests are refused (403) unless the Host is an IP address, localhost, the machine's own name (and name.local), or a name in PIMLO_ADMIN_HOSTS (comma-separated; apple's LaunchAgent sets apple.local.example.com). This blocks DNS-rebinding pages; POSTs must also be same-origin JSON.
 - **Agents working here:** read [AGENTS.md](AGENTS.md) first; it has the binding owner rules.
 
 ## How it works
@@ -119,7 +120,8 @@ cp secrets.env.example ~/.config/pimlo/secrets.env && chmod 600 ~/.config/pimlo/
   `~/.local/share/pimlo/roms/pokemon_red.gb`; it is never committed.
 - Settings come from environment variables first, then `~/.config/pimlo/secrets.env`
   (`src/pimlo/config.py`): `PIMLO_PLANNER_URL`, `PIMLO_SLOW_MODEL`, `PIMLO_ESCALATION_MODEL`,
-  `PIMLO_DATA_DIR`, `PIMLO_ROM_PATH`, `PIMLO_PLANNER_TIMEOUT_S`, `PIMLO_LAYA_BUNDLE`.
+  `PIMLO_DATA_DIR`, `PIMLO_ROM_PATH`, `PIMLO_PLANNER_TIMEOUT_S`, `PIMLO_LAYA_BUNDLE`,
+  `PIMLO_ADMIN_HOSTS`.
 
 ### Tests
 

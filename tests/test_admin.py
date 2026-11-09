@@ -30,6 +30,9 @@ class FakeController:
         self.runs = [{"id": "r1", "name": "First", "game": "PokemonRed-GameBoy",
                       "created": 1.0, "current": True}]
         self.games = [{"id": "PokemonRed-GameBoy", "playable": True, "supported": True}]
+        self.prompts = [{"id": "player_brief", "title": "Player brief", "description": "d",
+                         "placeholders": ["buttons", "fps"], "default": "D {buttons} {fps}",
+                         "text": "D {buttons} {fps}", "overridden": False}]
 
     def command(self, name, **args):
         self.commands.append((name, args))
@@ -70,6 +73,15 @@ class FakeController:
     def archive_run(self, run_id):
         self._record("archive_run", run_id)
 
+    def list_prompts(self):
+        return self.prompts
+
+    def set_prompt(self, prompt_id, text):
+        self._record("set_prompt", prompt_id, text)
+
+    def reset_prompt(self, prompt_id):
+        self._record("reset_prompt", prompt_id)
+
 
 @pytest.fixture
 def run_dir(tmp_path):
@@ -92,8 +104,8 @@ def static_dir(tmp_path, monkeypatch):
 def make_server(run_dir):
     servers = []
 
-    def make(ctl: FakeController):
-        server = serve(ctl, "127.0.0.1", 0)
+    def make(ctl: FakeController, admin_hosts=()):
+        server = serve(ctl, "127.0.0.1", 0, admin_hosts)
         servers.append(server)
         return f"http://127.0.0.1:{server.server_address[1]}"
 
@@ -219,7 +231,8 @@ def raw_post_status(base, headers: str, path: str = "/command") -> int:
     """Send only the request head (no body) and return the status code."""
     host, port = base.removeprefix("http://").split(":")
     with socket.create_connection((host, int(port)), timeout=5) as sock:
-        sock.sendall(f"POST {path} HTTP/1.1\r\nHost: x\r\n{headers}\r\n".encode())
+        head = "POST {} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n{}\r\n"
+        sock.sendall(head.format(path, headers).encode())
         status_line = sock.makefile("rb").readline()
     return int(status_line.split()[1])
 
@@ -610,3 +623,283 @@ def test_feed_costs_nothing_without_a_viewer(make_server, run_dir, static_dir, m
         time.sleep(0.05)
     assert status == 200
     frame_bus.close()
+
+
+def test_prompts_get_returns_the_list(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    status, ctype, body = request(base + "/prompts")
+    assert status == 200 and ctype == "application/json"
+    assert json.loads(body) == ctl.prompts
+
+
+def test_last_prompt_is_404_then_the_raw_file(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    assert request(base + "/last_prompt")[0] == 404
+    raw = b'{"look": 3, "text": "hi"}'
+    (run_dir / "last_prompt.json").write_bytes(raw)
+    assert request(base + "/last_prompt") == (200, "application/json", raw)
+
+
+def test_prompt_set_forwards_id_and_text(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    status, _, body = post_json(base, "/prompts/set", {"id": "player_brief", "text": "new {buttons} {fps}"})
+    assert status == 200 and json.loads(body) == {"ok": True}
+    assert ctl.calls == [("set_prompt", "player_brief", "new {buttons} {fps}")]
+
+
+def test_prompt_validation_error_is_400_with_its_message(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    ctl.fail = ValueError("missing placeholders: {fps}")
+    base = make_server(ctl)
+    status, _, body = post_json(base, "/prompts/set", {"id": "player_brief", "text": "x {buttons}"})
+    assert status == 400 and json.loads(body) == {"error": "missing placeholders: {fps}"}
+
+
+def test_prompt_os_error_is_400_not_a_dead_connection(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    ctl.fail = PermissionError("[Errno 1] Operation not permitted: 'x'")
+    status, _, body = post_json(base, "/prompts/reset", {"id": "player_brief"})
+    assert status == 400
+    assert json.loads(body)["error"].startswith("could not write the override:")
+    ctl.fail = OSError("disk full")
+    status, _, body = post_json(base, "/prompts/set", {"id": "player_brief", "text": "x {buttons} {fps}"})
+    assert status == 400
+    assert json.loads(body)["error"].startswith("could not write the override:")
+
+
+def test_prompt_reset_forwards_id(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    status, _, body = post_json(base, "/prompts/reset", {"id": "player_brief"})
+    assert status == 200 and json.loads(body) == {"ok": True}
+    assert ctl.calls == [("reset_prompt", "player_brief")]
+
+
+def test_prompt_bodies_are_validated(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    bad = [
+        ("/prompts/set", {"id": "player_brief"}),
+        ("/prompts/set", {"id": 1, "text": "x"}),
+        ("/prompts/reset", {}),
+        ("/prompts/reset", {"id": None}),
+    ]
+    for path, obj in bad:
+        assert post_json(base, path, obj)[0] == 400, (path, obj)
+    assert request(base + "/prompts/reset", data=b"{not json")[0] == 400
+    assert ctl.calls == []
+    assert raw_post_status(base, "Content-Length: 100000000\r\n", "/prompts/set") == 413
+
+
+def test_unknown_prompt_path_is_404(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    assert post_json(base, "/prompts/explode", {})[0] == 404
+
+
+def post_with_headers(base, path, body: bytes, headers: dict) -> tuple[int, bytes]:
+    """POST raw bytes with exactly these headers; urllib adds form-urlencoded if none is given."""
+    req = urllib.request.Request(base + path, data=body, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+# One valid POST per endpoint family; each must be guarded the same way.
+GUARDED_POSTS = [
+    ("/command", {"name": "pause", "args": {}}),
+    ("/runs/switch", {"id": "r1"}),
+    ("/prompts/set", {"id": "player_brief", "text": "new {buttons} {fps}"}),
+]
+
+
+def _controller_saw_nothing(ctl: FakeController) -> bool:
+    return ctl.commands == [] and ctl.calls == [] and ctl.restarts == 0
+
+
+@pytest.mark.parametrize("path, obj", GUARDED_POSTS)
+def test_cross_origin_post_is_403_and_never_reaches_controller(make_server, run_dir, path, obj):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    body = json.dumps(obj).encode()
+    headers = {"Content-Type": "application/json", "Origin": "http://evil.example"}
+    status, resp = post_with_headers(base, path, body, headers)
+    assert status == 403 and json.loads(resp) == {"error": "cross-origin request refused"}
+    assert _controller_saw_nothing(ctl)
+
+
+@pytest.mark.parametrize("path, obj", GUARDED_POSTS)
+def test_same_origin_and_no_origin_posts_are_accepted(make_server, run_dir, path, obj):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    body = json.dumps(obj).encode()
+    same = {"Content-Type": "application/json", "Origin": base}  # e.g. http://127.0.0.1:5555
+    assert post_with_headers(base, path, body, same)[0] == 200
+    assert post_with_headers(base, path, body, {"Content-Type": "application/json"})[0] == 200
+    assert post_json(base, path, obj)[0] == 200
+
+
+@pytest.mark.parametrize("path, obj", GUARDED_POSTS)
+def test_null_or_unparsable_origin_is_403(make_server, run_dir, path, obj):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    body = json.dumps(obj).encode()
+    for origin in ["null", "http://[bad", "garbage"]:
+        headers = {"Content-Type": "application/json", "Origin": origin}
+        assert post_with_headers(base, path, body, headers)[0] == 403, origin
+    assert _controller_saw_nothing(ctl)
+
+
+@pytest.mark.parametrize("path, obj", GUARDED_POSTS)
+def test_non_json_content_type_is_415(make_server, run_dir, path, obj):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    body = json.dumps(obj).encode()
+    for ctype in ["text/plain", "application/x-www-form-urlencoded"]:
+        status, resp = post_with_headers(base, path, body, {"Content-Type": ctype})
+        assert status == 415 and json.loads(resp) == {
+            "error": "Content-Type must be application/json"
+        }, ctype
+    assert post_with_headers(base, path, body, {})[0] == 415  # urllib's default form type
+    assert _controller_saw_nothing(ctl)
+
+
+@pytest.mark.parametrize("path, obj", GUARDED_POSTS)
+def test_json_content_type_parameters_are_accepted(make_server, run_dir, path, obj):
+    base = make_server(FakeController(run_dir))
+    body = json.dumps(obj).encode()
+    headers = {"Content-Type": "application/json; charset=utf-8"}
+    assert post_with_headers(base, path, body, headers)[0] == 200
+
+
+def test_origin_check_runs_after_404(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    headers = {"Content-Type": "application/json", "Origin": "http://evil.example"}
+    assert post_with_headers(base, "/nope", b"{}", headers)[0] == 404
+
+
+HOST_NAMES = {"localhost", "testbox", "testbox.local", "apple.local.example.com"}
+
+
+@pytest.mark.parametrize("header", [
+    "127.0.0.1", "10.0.0.5:8787", "[::1]", "[::1]:8787", "localhost", "LOCALHOST:8787",
+    "localhost.", "testbox:8787", "Apple.Local.Example.COM:8787",
+])
+def test_host_allowed_accepts_ips_and_known_names(header):
+    assert admin.host_allowed(header, frozenset(HOST_NAMES))
+
+
+@pytest.mark.parametrize("header", [
+    "evil.example", "evil.example:8787", "", None, "::1", "[::1", "localhost:abc",
+    "1.2.3.4.5", "localhost:", "localhost..", "testbox.evil.example", "[::1]x",
+])
+def test_host_allowed_refuses_everything_else(header):
+    assert not admin.host_allowed(header, frozenset(HOST_NAMES))
+
+
+def with_host(base, method, path, host, body: bytes | None = None):
+    """Send one request with an explicit Host header; return (status, body bytes)."""
+    port = int(base.rsplit(":", 1)[1])
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    headers = {"Host": host}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    conn.request(method, path, body=body, headers=headers)
+    resp = conn.getresponse()
+    data = resp.read()
+    conn.close()
+    return resp.status, data
+
+
+@pytest.fixture
+def testbox(monkeypatch):
+    monkeypatch.setattr(admin.socket, "gethostname", lambda: "testbox")
+
+
+@pytest.mark.parametrize("name", ["127.0.0.1", "localhost", "testbox", "testbox.local",
+                                  "apple.local.example.com"])
+def test_listed_hosts_get_200(make_server, run_dir, testbox, name):
+    base = make_server(FakeController(run_dir), admin_hosts=["apple.local.example.com"])
+    port = base.rsplit(":", 1)[1]
+    assert with_host(base, "GET", "/status", f"{name}:{port}")[0] == 200
+
+
+def test_unlisted_host_gets_403_json_on_get(make_server, run_dir, testbox):
+    base = make_server(FakeController(run_dir), admin_hosts=["apple.local.example.com"])
+    port = base.rsplit(":", 1)[1]
+    status, data = with_host(base, "GET", "/status", f"evil.example:{port}")
+    assert status == 403 and json.loads(data) == {"error": "host not allowed"}
+
+
+def test_unlisted_host_post_never_reaches_controller(make_server, run_dir, testbox):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl, admin_hosts=["apple.local.example.com"])
+    port = base.rsplit(":", 1)[1]
+    body = json.dumps({"name": "pause", "args": {}}).encode()
+    status, data = with_host(base, "POST", "/command", f"evil.example:{port}", body)
+    assert status == 403 and json.loads(data) == {"error": "host not allowed"}
+    assert _controller_saw_nothing(ctl)
+
+
+def test_request_without_host_header_is_403(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    port = int(base.rsplit(":", 1)[1])
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+        sock.sendall(b"GET /status HTTP/1.0\r\n\r\n")
+        data = b""
+        while chunk := sock.recv(4096):
+            data += chunk
+    assert int(data.split()[1]) == 403
+    assert json.loads(data.split(b"\r\n\r\n", 1)[1]) == {"error": "host not allowed"}
+
+
+def raw_status(base, request: bytes) -> int:
+    """Send raw request bytes over a socket; return the status code from the status line."""
+    port = int(base.rsplit(":", 1)[1])
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+        sock.sendall(request)
+        status_line = sock.makefile("rb").readline()
+    return int(status_line.split()[1])
+
+
+@pytest.mark.parametrize("method, path", [("HEAD", "/status"), ("OPTIONS", "/")])
+def test_every_method_checks_host_before_anything_else(make_server, run_dir, testbox, method, path):
+    base = make_server(FakeController(run_dir))
+    port = base.rsplit(":", 1)[1]
+    request = f"{method} {path} HTTP/1.1\r\nHost: evil.example:{port}\r\nConnection: close\r\n\r\n"
+    assert raw_status(base, request.encode()) == 403
+
+
+def test_head_with_allowed_host_is_served(make_server, run_dir, testbox):
+    base = make_server(FakeController(run_dir))
+    port = base.rsplit(":", 1)[1]
+    # no do_HEAD exists, so the base class answers 501; the point is only that Host passes
+    assert with_host(base, "HEAD", "/status", f"testbox:{port}")[0] != 403
+
+
+def test_two_host_headers_are_refused(make_server, run_dir, testbox):
+    base = make_server(FakeController(run_dir))
+    port = base.rsplit(":", 1)[1]
+    request = (f"GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nHost: evil.example\r\n"
+               f"Connection: close\r\n\r\n")
+    assert raw_status(base, request.encode()) == 403
+
+
+def test_trailing_dot_in_configured_host_matches(make_server, run_dir, testbox):
+    base = make_server(FakeController(run_dir), admin_hosts=["apple.local.example.com."])
+    port = base.rsplit(":", 1)[1]
+    assert with_host(base, "GET", "/status", f"apple.local.example.com:{port}")[0] == 200
+
+
+@pytest.mark.parametrize("hostname", ["apple.lan", "apple.lan."])
+def test_trailing_dot_in_gethostname_matches_without_adding_local(make_server, run_dir,
+                                                                  monkeypatch, hostname):
+    monkeypatch.setattr(admin.socket, "gethostname", lambda: hostname)
+    base = make_server(FakeController(run_dir))
+    port = base.rsplit(":", 1)[1]
+    assert with_host(base, "GET", "/status", f"apple.lan:{port}")[0] == 200
+    assert with_host(base, "GET", "/status", f"apple.lan.local:{port}")[0] == 403

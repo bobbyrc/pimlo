@@ -35,7 +35,8 @@ class Prompt:
     placeholders: tuple[str, ...]
     default: str
     text: str  # effective text: the override if one is in effect, else default
-    overridden: bool  # True only when a valid, readable override file is in effect
+    overridden: bool  # True when an override file exists (see error)
+    error: str | None = None  # set when that file cannot be used; then text is the default
 
 
 REGISTRY: tuple[_Spec, ...] = (
@@ -162,11 +163,12 @@ def reset_prompt(data_dir: Path, prompt_id: str) -> None:
 def list_prompts(data_dir: Path) -> list[Prompt]:
     out = []
     for s in REGISTRY:
+        error = None
         try:
             text, overridden = _load(data_dir, s)
-        except ValueError:
-            text, overridden = s.default, False
-        out.append(Prompt(s.id, s.title, s.description, s.placeholders, s.default, text, overridden))
+        except ValueError as e:
+            text, overridden, error = s.default, True, str(e)
+        out.append(Prompt(s.id, s.title, s.description, s.placeholders, s.default, text, overridden, error))
     return out
 
 

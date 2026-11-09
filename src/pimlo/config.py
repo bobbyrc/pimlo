@@ -17,6 +17,7 @@ class Settings:
     escalation_model: str = "ternary-bonsai-2-27b"
     planner_timeout_s: float = 180.0
     laya_bundle: str = "aac6fef/laya-multilingual-coreml-ane"
+    admin_hosts: tuple[str, ...] = ()
     bonsai_server_api_key: str | None = field(default=None, repr=False)
     twitch_stream_key: str | None = field(default=None, repr=False)
 
@@ -53,6 +54,9 @@ def load_settings(
         escalation_model=env.get("PIMLO_ESCALATION_MODEL", Settings.escalation_model),
         planner_timeout_s=float(env.get("PIMLO_PLANNER_TIMEOUT_S", Settings.planner_timeout_s)),
         laya_bundle=env.get("PIMLO_LAYA_BUNDLE", Settings.laya_bundle),
+        admin_hosts=tuple(
+            h.strip().lower() for h in env.get("PIMLO_ADMIN_HOSTS", "").split(",") if h.strip()
+        ),
         bonsai_server_api_key=secret("BONSAI_SERVER_API_KEY"),
         twitch_stream_key=secret("TWITCH_STREAM_KEY"),
     )

@@ -1,19 +1,21 @@
 """LAN admin web page: live game view, status, bot controls, notebook and events.
 
 The page lives in admin_static/ and is served from there; /feed streams live video and audio.
-No login: the deployment binds this to a LAN address. Everything is served from one process
+No login: access is limited by the Host header (IP addresses, localhost, this machine's name,
+PIMLO_ADMIN_HOSTS) and POSTs must be same-origin JSON. Everything is served from one process
 with the stdlib HTTP server, each request on its own daemon thread.
 """
 
 from __future__ import annotations
 
 import io
+import ipaddress
 import json
 import socket
 import struct
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Protocol
@@ -38,6 +40,9 @@ class Controller(Protocol):
     def switch_run(self, run_id: str) -> None: ...
     def rename_run(self, run_id: str, name: str) -> None: ...
     def archive_run(self, run_id: str) -> None: ...
+    def list_prompts(self) -> list[dict]: ...
+    def set_prompt(self, prompt_id: str, text: str) -> None: ...
+    def reset_prompt(self, prompt_id: str) -> None: ...
     run_dir: Path
 
 
@@ -58,6 +63,12 @@ RUN_FIELDS: dict[str, tuple[str, ...]] = {
     "/runs/switch": ("id",),
     "/runs/rename": ("id", "name"),
     "/runs/archive": ("id",),
+}
+
+# POST /prompts... path -> the string fields its JSON body must carry.
+PROMPT_FIELDS: dict[str, tuple[str, ...]] = {
+    "/prompts/set": ("id", "text"),
+    "/prompts/reset": ("id",),
 }
 
 MAX_BODY_BYTES = 65536
@@ -140,12 +151,51 @@ class _Reject(Exception):
         self.code, self.error = code, error
 
 
+def host_allowed(host_header: str | None, allowed: frozenset[str]) -> bool:
+    """True when a Host header names an IP literal or one of the allowed names (port ignored)."""
+    if not host_header:
+        return False
+    if host_header.startswith("["):  # bracketed IPv6, optionally with a port
+        end = host_header.find("]")
+        if end < 0:
+            return False
+        name, rest = host_header[1:end], host_header[end + 1:]
+        if rest and not (rest[0] == ":" and rest[1:].isdigit()):
+            return False
+    else:
+        if host_header.count(":") > 1:  # an unbracketed IPv6 address is ambiguous
+            return False
+        name, sep, port = host_header.partition(":")
+        if sep and not port.isdigit():
+            return False
+    name = name.lower().removesuffix(".")
+    if not name:
+        return False
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return name in allowed
+
+
 class _Handler(BaseHTTPRequestHandler):
     server: _AdminServer
     timeout = 10  # seconds; a stalled client must not pin a thread
 
     def log_message(self, format: str, *args) -> None:
         pass
+
+    def parse_request(self) -> bool:
+        # Runs before any method dispatch, so HEAD/OPTIONS/unknown methods are Host-checked too.
+        if not super().parse_request():
+            return False
+        hosts = self.headers.get_all("Host") or []
+        # A rebound attacker page reaches us under its own hostname; IPs and known names can't be rebound.
+        if len(hosts) != 1 or not host_allowed(hosts[0], self.server.allowed_hosts):
+            self.close_connection = True  # a HEAD reply carries bytes the client won't read
+            self._json(403, {"error": "host not allowed"})
+            return False
+        return True
 
     def _send(self, code: int, body: bytes, content_type: str) -> None:
         self.send_response(code)
@@ -261,6 +311,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, ctl.status())
         elif url.path == "/notebook":
             self._file(run_dir / "notebook.json", "application/json")
+        elif url.path == "/prompts":
+            self._json(200, ctl.list_prompts())
+        elif url.path == "/last_prompt":
+            self._file(run_dir / "last_prompt.json", "application/json")
         elif url.path in ("/events", "/chat"):
             try:
                 n = int(parse_qs(url.query).get("n", ["50"])[0])
@@ -296,10 +350,29 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             raise _Reject(400, "body must be JSON")
 
+    def _post_allowed(self) -> bool:
+        """Send 403 for a cross-origin POST or 415 for a non-JSON one; True when it may proceed."""
+        # Cross-site POSTs carry Origin; a non-JSON type lets a page skip the CORS preflight.
+        origin = self.headers.get("Origin")
+        if origin is not None:
+            try:
+                netloc = urlsplit(origin).netloc.lower()
+            except ValueError:
+                netloc = ""
+            if not netloc or netloc != (self.headers.get("Host") or "").lower():
+                self._json(403, {"error": "cross-origin request refused"})
+                return False
+        if self.headers.get_content_type() != "application/json":
+            self._json(415, {"error": "Content-Type must be application/json"})
+            return False
+        return True
+
     def do_POST(self) -> None:
         path = urlsplit(self.path).path
-        if path != "/command" and path not in RUN_FIELDS:
+        if path != "/command" and path not in RUN_FIELDS and path not in PROMPT_FIELDS:
             self._send(404, b"not found", "text/plain; charset=utf-8")
+            return
+        if not self._post_allowed():
             return
         try:
             body = self._read_body()
@@ -308,8 +381,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == "/command":
             self._command(body)
-        else:
+        elif path in RUN_FIELDS:
             self._run_post(path, body)
+        else:
+            self._prompt_post(path, body)
 
     def _command(self, body: Any) -> None:
         name = body.get("name") if isinstance(body, dict) else None
@@ -336,10 +411,31 @@ class _Handler(BaseHTTPRequestHandler):
             ctl.command(name, **args)
         self._json(200, {"ok": True})
 
+    def _fields_ok(self, body: Any, fields: tuple[str, ...]) -> bool:
+        if isinstance(body, dict) and all(isinstance(body.get(f), str) for f in fields):
+            return True
+        self._json(400, {"error": f"body needs string fields: {', '.join(fields)}"})
+        return False
+
+    def _prompt_post(self, path: str, body: Any) -> None:
+        if not self._fields_ok(body, PROMPT_FIELDS[path]):
+            return
+        ctl = self.server.controller
+        try:
+            if path == "/prompts/set":
+                ctl.set_prompt(body["id"], body["text"])
+            else:
+                ctl.reset_prompt(body["id"])
+        except ValueError as e:  # validation errors show inline on the page
+            self._json(400, {"error": str(e)})
+            return
+        except OSError as e:  # e.g. override path is a directory, or disk full
+            self._json(400, {"error": "could not write the override: " + str(e)})
+            return
+        self._json(200, {"ok": True})
+
     def _run_post(self, path: str, body: Any) -> None:
-        fields = RUN_FIELDS[path]
-        if not isinstance(body, dict) or not all(isinstance(body.get(f), str) for f in fields):
-            self._json(400, {"error": f"body needs string fields: {', '.join(fields)}"})
+        if not self._fields_ok(body, RUN_FIELDS[path]):
             return
         switch = body.get("switch", False) if path == "/runs" else False
         if not isinstance(switch, bool):
@@ -371,10 +467,21 @@ class _AdminServer(ThreadingHTTPServer):
     daemon_threads = True
     controller: Controller
     feed_slots: threading.BoundedSemaphore
+    allowed_hosts: frozenset[str]
 
 
-def serve(controller: Controller, host: str, port: int) -> ThreadingHTTPServer:
+def _norm_host_name(name: str) -> str:
+    """Lowercase, and drop surrounding space and a trailing dot (FQDN form: "apple.lan.")."""
+    return name.strip().lower().rstrip(".")
+
+
+def serve(controller: Controller, host: str, port: int,
+          admin_hosts: Iterable[str] = ()) -> ThreadingHTTPServer:
+    name = _norm_host_name(socket.gethostname())
+    names = {"localhost", name} | ({name + ".local"} if name and "." not in name else set())
+    names |= {_norm_host_name(h) for h in admin_hosts}
     server = _AdminServer((host, port), _Handler)
+    server.allowed_hosts = frozenset(n for n in names if n)
     server.controller = controller
     server.feed_slots = threading.BoundedSemaphore(FEED_MAX_VIEWERS)
     threading.Thread(target=server.serve_forever, daemon=True, name="admin-http").start()

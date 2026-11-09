@@ -165,7 +165,50 @@ def test_broken_overrides_fall_back_and_are_reported(tmp_path):
     assert "turn_stuck" in notes and "player_brief" in notes
     listed = {p.id: p for p in prompts.list_prompts(tmp_path)}
     for pid in ("turn_stuck", "player_brief"):
-        assert listed[pid].overridden is False and listed[pid].text == prompts.defaults()[pid]
+        assert listed[pid].overridden is True and listed[pid].text == prompts.defaults()[pid]
+        assert listed[pid].error
+
+
+@pytest.mark.parametrize("pid, content, cause", [
+    ("turn_stuck", b"\xff\xfe", "unreadable"),
+    ("player_brief", b"B {buttons} only", "missing placeholders"),
+])
+def test_broken_override_is_listed_with_error_and_default_text(tmp_path, pid, content, cause):
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / f"{pid}.txt").write_bytes(content)
+    (p,) = [p for p in prompts.list_prompts(tmp_path) if p.id == pid]
+    assert p.overridden is True and p.text == p.default == prompts.defaults()[pid]
+    assert cause in p.error
+    texts, problems = prompts.effective_texts(tmp_path)
+    assert texts[pid] == prompts.defaults()[pid] and any(pid in m for m in problems)
+
+
+def test_unreadable_override_is_listed_with_error(tmp_path):
+    (tmp_path / "prompts" / "turn_stuck.txt").mkdir(parents=True)  # a directory: read_bytes raises OSError
+    (p,) = [p for p in prompts.list_prompts(tmp_path) if p.id == "turn_stuck"]
+    assert p.overridden is True and p.text == p.default
+    assert "unreadable" in p.error
+    texts, problems = prompts.effective_texts(tmp_path)
+    assert texts["turn_stuck"] == prompts.defaults()["turn_stuck"] and any("turn_stuck" in m for m in problems)
+
+
+@pytest.mark.parametrize("pid, content", [
+    ("turn_stuck", b"\xff\xfe"),
+    ("player_brief", b"B {buttons} only"),
+])
+def test_reset_clears_broken_override(tmp_path, pid, content):
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / f"{pid}.txt").write_bytes(content)
+    prompts.reset_prompt(tmp_path, pid)
+    (p,) = [p for p in prompts.list_prompts(tmp_path) if p.id == pid]
+    assert p.overridden is False and p.error is None and p.text == p.default
+
+
+def test_error_is_none_for_valid_and_absent_overrides(tmp_path):
+    prompts.set_prompt(tmp_path, "turn_closing", "CLOSE NOW {x}")
+    listed = {p.id: p for p in prompts.list_prompts(tmp_path)}
+    assert listed["turn_closing"].overridden is True and listed["turn_closing"].error is None
+    assert listed["turn_stuck"].overridden is False and listed["turn_stuck"].error is None
 
 
 def test_last_prompt_json_is_written(tmp_path):

@@ -29,3 +29,12 @@
   pick the recommended option, and keep going. Only the four hard stops (irreversible/destructive
   beyond what they already approved, security-sensitive, outward-facing beyond their allowance, or every
   path a guess) wait for them; batch those for the morning summary.
+
+## Coordinators split work; streams investigate (2026-11-09)
+- Mistake: in an Orca worktree-delegation session the coordinator diagnosed the Laya question itself
+  (reading live data and explaining the behaviour) instead of handing it to a stream. The owner
+  corrected it.
+- Rule: Coordinator sessions (Orca worktree delegation): the coordinator does not investigate.
+  Root causes, live-data reads and explaining behaviour belong to the stream orchestrators; the
+  coordinator looks only far enough to split file ownership and puts why-questions into a stream
+  brief.

@@ -47,6 +47,25 @@ def test_model_env_overrides(tmp_path):
     assert (s.slow_model, s.escalation_model) == ("x", "y")
 
 
+def test_admin_hosts_unset_is_empty(tmp_path):
+    assert load_settings(env={}, secrets_path=tmp_path / "x").admin_hosts == ()
+
+
+def test_admin_hosts_single_name(tmp_path):
+    s = load_settings(
+        env={"PIMLO_ADMIN_HOSTS": "apple.local.example.com"}, secrets_path=tmp_path / "x"
+    )
+    assert s.admin_hosts == ("apple.local.example.com",)
+
+
+def test_admin_hosts_normalised_and_split(tmp_path):
+    s = load_settings(
+        env={"PIMLO_ADMIN_HOSTS": " Apple.Local.Example.COM , other.lan,, "},
+        secrets_path=tmp_path / "x",
+    )
+    assert s.admin_hosts == ("apple.local.example.com", "other.lan")
+
+
 def test_repr_hides_secrets(tmp_path):
     s = load_settings(
         env={"BONSAI_SERVER_API_KEY": "sekret-one", "TWITCH_STREAM_KEY": "sekret-two"},
