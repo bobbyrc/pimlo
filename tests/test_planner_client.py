@@ -186,6 +186,22 @@ def test_timeout_raises_within_deadline(fake_server):
     assert time.monotonic() - start < 1.5
 
 
+def test_deadline_timer_is_daemon(fake_server, monkeypatch):
+    # A non-daemon timer would keep the process alive for up to timeout_s after the call returns.
+    timers = []
+
+    class RecordingTimer(threading.Timer):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            timers.append(self)
+
+    monkeypatch.setattr(threading, "Timer", RecordingTimer)
+    fake_server.reply(DEFAULT_BODY, delay_s=2)
+    with pytest.raises(PlannerError):
+        PlannerClient(fake_server.url, "m", None, 0.3).complete_json("s", "u", None, {})
+    assert len(timers) == 1 and timers[0].daemon is True
+
+
 def test_connection_refused():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

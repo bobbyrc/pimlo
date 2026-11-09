@@ -1,0 +1,198 @@
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from subprocess import DEVNULL, PIPE
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from pimlo import streamer
+from pimlo.config import Settings
+from pimlo.framebus import FrameBus
+from pimlo.streamer import ffmpeg_args, main
+
+needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not on PATH")
+
+
+def test_ffmpeg_args_h264_videotoolbox_is_exact():
+    assert ffmpeg_args("rtmp://x/y", 30, "h264_videotoolbox") == [
+        "ffmpeg", "-hide_banner", "-loglevel", "warning", "-f", "rawvideo", "-pix_fmt", "rgb24",
+        "-s", "1920x1080", "-r", "30", "-i", "-",
+        "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-c:v", "h264_videotoolbox",
+        "-b:v", "4500k", "-maxrate", "4500k", "-bufsize", "9000k", "-g", "60", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "128k", "-shortest", "-f", "flv", "rtmp://x/y",
+    ]
+
+
+def test_ffmpeg_args_libx264_adds_preset_after_encoder():
+    args = ffmpeg_args("out.flv", 30, "libx264")
+    i = args.index("libx264")
+    assert args[i - 1] == "-c:v"
+    assert args[i + 1 : i + 3] == ["-preset", "veryfast"]
+    assert args[-1] == "out.flv"
+
+
+def test_twitch_without_key_exits_2(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(streamer, "load_settings", lambda: Settings(twitch_stream_key=None))
+    with pytest.raises(SystemExit) as exc:
+        main(["--run-dir", str(tmp_path), "--twitch"])
+    assert exc.value.code == 2
+    assert "no TWITCH_STREAM_KEY" in capsys.readouterr().err
+
+
+def _start_feed(run_dir):
+    """Write a moving 144x160 test frame to run_dir/frame.bin at 30 fps, on a background thread."""
+    bus = FrameBus(run_dir / "frame.bin", create=True)
+    stop = threading.Event()
+
+    def loop():
+        i = 0
+        while not stop.is_set():
+            i += 1
+            bus.write(np.full((144, 160, 3), i % 256, dtype=np.uint8))
+            time.sleep(1 / 30)
+
+    feeder = threading.Thread(target=loop, daemon=True)
+    feeder.start()
+    return bus, stop, feeder
+
+
+def _cli(run_dir, out, seconds):
+    return [
+        sys.executable, "-m", "pimlo.streamer", "--run-dir", str(run_dir), "--fps", "30",
+        "--out", str(out), "--encoder", "libx264", "--seconds", str(seconds),
+    ]
+
+
+def _wait_log(path, pattern, count=1, timeout=15.0):
+    deadline = time.monotonic() + timeout
+    while True:
+        text = path.read_text() if path.exists() else ""
+        found = re.findall(pattern, text)
+        if len(found) >= count:
+            return found
+        if time.monotonic() > deadline:
+            raise AssertionError(f"{pattern!r} seen {len(found)} times in streamer.log:\n{text}")
+        time.sleep(0.05)
+
+
+@needs_ffmpeg
+def test_three_second_file_run_is_playable(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    out = tmp_path / "tmp" / "out.flv"
+    out.parent.mkdir()
+    (run / "events.jsonl").write_text(json.dumps({"t": time.time(), "kind": "start"}) + "\n")
+    Image.new("RGB", (160, 144), (200, 30, 30)).save(run / "look.png")  # exercises the thumbnail path
+    bus, stop, feeder = _start_feed(run)
+    try:
+        proc = subprocess.run(_cli(run, out, 3), capture_output=True, text=True, timeout=60, check=False)
+    finally:
+        stop.set()
+        feeder.join()
+        bus.close()
+    assert proc.returncode == 0, proc.stderr
+
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height", "-of", "json", str(out)],
+        capture_output=True, text=True, check=True,
+    )
+    streams = json.loads(probe.stdout)["streams"]
+    video = [s for s in streams if s["codec_type"] == "video"]
+    assert video and (video[0]["width"], video[0]["height"]) == (1920, 1080)
+    assert any(s["codec_type"] == "audio" for s in streams)
+
+    jpg = (run / "stream.jpg").read_bytes()
+    assert jpg[:2] == b"\xff\xd8"  # JPEG start-of-image marker
+
+    avg_ms = float(_wait_log(run / "streamer.log", r"avg_frame_ms=([\d.]+)")[-1])
+    print(f"\nmeasured avg frame-loop time at 30 fps: {avg_ms:.2f} ms")
+
+
+PARENT_CODE = (
+    "import subprocess, sys, time\n"
+    "child = subprocess.Popen([sys.executable, '-m', 'pimlo.streamer', '--run-dir', sys.argv[1],"
+    " '--fps', '30', '--out', sys.argv[2], '--encoder', 'libx264'],"
+    " stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+    "print(child.pid, flush=True)\n"
+    "time.sleep(60)\n"
+)
+
+
+def _alive(pid):
+    stat = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout
+    return bool(stat.strip()) and not stat.strip().startswith("Z")  # a zombie has exited
+
+
+def _kill_quietly(pid):
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+@needs_ffmpeg
+def test_streamer_exits_when_parent_is_killed(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    out = tmp_path / "out.flv"
+    log = run / "streamer.log"
+    bus, stop, feeder = _start_feed(run)
+    parent = subprocess.Popen(
+        [sys.executable, "-c", PARENT_CODE, str(run), str(out)], stdout=PIPE, stderr=DEVNULL, text=True
+    )
+    streamer_pid = None
+    try:
+        streamer_pid = int(parent.stdout.readline())
+        _wait_log(log, r"ffmpeg started pid=\d+")
+        parent.kill()  # SIGKILL: the parent gets no chance to clean up
+        parent.wait(timeout=5)
+        deadline = time.monotonic() + 10
+        while _alive(streamer_pid):
+            assert time.monotonic() < deadline, f"streamer {streamer_pid} still running 10 s after parent kill"
+            time.sleep(0.1)
+        assert "parent exited" in log.read_text()
+    finally:
+        stop.set()
+        feeder.join()
+        bus.close()
+        if parent.poll() is None:
+            parent.kill()
+        if streamer_pid is not None:
+            _kill_quietly(streamer_pid)
+        for ffmpeg_pid in re.findall(r"ffmpeg started pid=(\d+)", log.read_text() if log.exists() else ""):
+            _kill_quietly(int(ffmpeg_pid))
+
+
+@needs_ffmpeg
+def test_killed_ffmpeg_is_restarted(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    out = tmp_path / "out.flv"
+    log = run / "streamer.log"
+    bus, stop, feeder = _start_feed(run)
+    proc = subprocess.Popen(_cli(run, out, 6), stdout=DEVNULL, stderr=PIPE, text=True)
+    try:
+        pid = int(_wait_log(log, r"ffmpeg started pid=(\d+)")[0])
+        os.kill(pid, signal.SIGKILL)
+        _wait_log(log, r"ffmpeg exited -9")
+        # ffmpeg refuses to overwrite an existing file without -y, which the fixed args omit
+        out.unlink(missing_ok=True)
+        _wait_log(log, r"ffmpeg started pid=\d+", count=2)
+        _, err = proc.communicate(timeout=30)
+    finally:
+        stop.set()
+        feeder.join()
+        bus.close()
+        if proc.poll() is None:
+            proc.kill()
+    assert proc.returncode == 0, err
+    assert out.stat().st_size > 0
+    assert len(re.findall(r"ffmpeg started pid=\d+", log.read_text())) == 2

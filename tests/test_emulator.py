@@ -102,3 +102,31 @@ def test_read_memory(emu):
         emu.read_memory(0x0000, 4)
     with pytest.raises(ValueError):
         emu.read_memory(0xDFFE, 4)
+
+
+class _FakeEm:
+    def __init__(self, screens):
+        self._screens = list(screens)
+
+    def get_screen(self):
+        return self._screens.pop(0)
+
+
+def _emu_with_screens(*screens):
+    emu = object.__new__(RetroEmulator)  # skip the ROM and core setup
+    emu._env = type("FakeEnv", (), {"em": _FakeEm(screens)})()
+    return emu
+
+
+def test_empty_screen_returns_last_good_frame():
+    good = np.full((144, 160, 3), 9, np.uint8)
+    emu = _emu_with_screens(good, np.zeros((0, 0, 3), np.uint8))
+    emu.frame()
+    assert np.array_equal(emu.frame(), good)
+
+
+def test_empty_screen_before_any_frame_is_black_frame():
+    emu = _emu_with_screens(np.zeros((0, 0, 3), np.uint8))
+    out = emu.frame()
+    assert out.shape == (144, 160, 3)
+    assert not out.any()

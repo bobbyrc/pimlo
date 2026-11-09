@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  User LaunchAgent: starts at login (apple auto-logs-in bcraig, FileVault off), so pimlo survives
+  reboots without sudo. Detached Homebrew Python can't reach aspen's LAN address (Local Network
+  privacy), so it uses aspen's Tailscale address.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.bcraig.pimlo.agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/you/code/pimlo/deploy/apple/run-forever.sh</string>
+    <string>--encoder</string>
+    <string>h264_videotoolbox</string>
+  </array>
+  <key>WorkingDirectory</key><string>/Users/you/code/pimlo</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HOME</key><string>/Users/you</string>
+    <key>PIMLO_PLANNER_URL</key><string>http://100.64.0.1:1234</string>
+  </dict>
+  <key>StandardOutPath</key><string>/Users/you/.local/share/pimlo/launchd.log</string>
+  <key>StandardErrorPath</key><string>/Users/you/.local/share/pimlo/launchd.log</string>
+  <key>ProcessType</key><string>Interactive</string>
+</dict>
+</plist>

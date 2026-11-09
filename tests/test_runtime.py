@@ -1,0 +1,201 @@
+import threading
+import time
+
+import numpy as np
+import pytest
+
+from pimlo.buttons import Press
+from pimlo.runtime import GameLoop, GameLoopError
+
+
+class FakeEmu:
+    buttons = ("A", "B", "UP")
+
+    def __init__(self):
+        self.steps: list[frozenset[str]] = []
+        self.threads: set[int] = set()
+
+    def _touch(self):
+        self.threads.add(threading.get_ident())
+
+    def step(self, pressed=frozenset()):
+        self._touch()
+        self.steps.append(pressed)
+
+    def frame(self):
+        self._touch()
+        f = np.zeros((2, 2, 3), dtype=np.uint8)
+        f[0, 0, 0] = len(self.steps) % 256
+        return f
+
+    def read_memory(self, address, length):
+        self._touch()
+        return bytes(length)
+
+    def snapshot(self):
+        self._touch()
+        return b"state"
+
+    def restore(self, blob):
+        self._touch()
+        self.restored = blob
+
+
+def wait_until(predicate, timeout=5):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if predicate():
+            return
+        time.sleep(0.001)
+    raise AssertionError("timed out")
+
+
+def test_presses_expand_to_hold_then_wait():
+    g = GameLoop(FakeEmu(), realtime=False)
+    # submit before start: a fast-mode loop would otherwise step idle frames first
+    g.submit([Press(frozenset({"A"}), 2, 1), Press(frozenset({"B"}), 1, 0)], "slow")
+    g.start()
+    wait_until(lambda: g.latest().frame_no >= 10)
+    g.stop()
+    assert g.emu.steps[:4] == [frozenset({"A"}), frozenset({"A"}), frozenset(), frozenset({"B"})]
+    assert [(s, p.buttons) for _, s, p in g.pressed_log()] == [
+        ("slow", frozenset({"A"})),
+        ("slow", frozenset({"B"})),
+    ]
+
+
+def test_idle_when_queue_empty():
+    g = GameLoop(FakeEmu(), realtime=False)
+    g.start()
+    wait_until(lambda: g.latest().frame_no >= 5)
+    g.stop()
+    assert all(s == frozenset() for s in g.emu.steps)
+
+
+def test_clear_queue_drops_pending_frames():
+    g = GameLoop(FakeEmu(), realtime=True)
+    g.start()
+    g.submit([Press(frozenset({"A"}), 60, 0)], "x")
+    g.clear_queue()
+    wait_until(lambda: g.latest().queued_frames == 0)
+    g.stop()
+
+
+def test_realtime_paces_to_fps():
+    g = GameLoop(FakeEmu(), realtime=True)
+    g.start()
+    time.sleep(1.0)
+    g.stop()
+    print("frames in 1s:", g.latest().frame_no)
+    assert 54 <= g.latest().frame_no <= 66
+
+
+def test_snapshot_served_between_frames():
+    g = GameLoop(FakeEmu(), realtime=False)
+    g.start()
+    assert g.request_snapshot().result(timeout=2) == b"state"
+    g.request_restore(b"blob").result(timeout=2)
+    g.stop()
+    assert g.emu.restored == b"blob"
+
+
+def test_submit_rejects_unknown_button():
+    g = GameLoop(FakeEmu(), realtime=False)
+    with pytest.raises(ValueError):
+        g.submit([Press(frozenset({"TURBO"}), 1, 0)], "slow")
+
+
+def test_only_game_thread_touches_emulator():
+    emu = FakeEmu()
+    g = GameLoop(emu, realtime=False)
+    g.start()
+    for _ in range(50):
+        g.latest()
+        g.submit([Press(frozenset({"A"}), 1, 0)], "x")
+    g.stop()
+    assert emu.threads == {g.thread_ident}
+
+
+@pytest.mark.rom
+def test_real_emulator_runs_and_publishes_memory(emu):
+    g = GameLoop(emu, realtime=False)
+    g.start()
+    wait_until(lambda: g.latest().frame_no >= 120, timeout=30)
+    g.stop()
+    obs = g.latest()
+    assert len(obs.memory) == 0x2000 + 0x7F
+    assert obs.frame.ndim == 3
+
+
+def test_thread_death_surfaces_and_fails_pending_futures():
+    gate = threading.Event()
+
+    class Boom(FakeEmu):
+        def step(self, pressed=frozenset()):
+            gate.wait(2)
+            raise RuntimeError("boom")
+
+    g = GameLoop(Boom(), realtime=False)
+    g.start()
+    fut = g.request_snapshot()
+    gate.set()
+    with pytest.raises(RuntimeError, match="boom"):
+        fut.result(timeout=1)
+    t0 = time.monotonic()
+    with pytest.raises(GameLoopError):
+        g.latest()
+    assert time.monotonic() - t0 < 1
+    wait_until(lambda: not g.alive())
+
+
+def test_start_raises_when_first_frame_fails():
+    class Boom(FakeEmu):
+        def frame(self):
+            raise RuntimeError("no frame")
+
+    with pytest.raises(GameLoopError):
+        GameLoop(Boom(), realtime=False).start()
+
+
+def test_requests_after_stop_raise_and_racing_requests_resolve():
+    g = GameLoop(FakeEmu(), realtime=False)
+    g.start()
+    futs = []
+
+    def spam():
+        for _ in range(200):
+            try:
+                futs.append(g.request_snapshot())
+            except RuntimeError:
+                return
+
+    t = threading.Thread(target=spam)
+    t.start()
+    g.stop()
+    t.join()
+    for f in futs:
+        f.exception(timeout=1)  # resolved either way; a hang raises TimeoutError
+    with pytest.raises(RuntimeError, match="not running"):
+        g.request_snapshot()
+    with pytest.raises(RuntimeError, match="not running"):
+        g.request_restore(b"x")
+
+
+def test_observations_are_immutable_copies():
+    g = GameLoop(FakeEmu(), realtime=False)
+    g.start()
+    a = g.latest()
+    wait_until(lambda: g.latest().frame_no > a.frame_no)
+    b = g.latest()
+    g.stop()
+    with pytest.raises(ValueError):
+        b.frame[0, 0, 0] = 1
+    assert a.memory is not b.memory
+    with pytest.raises(TypeError):
+        b.memory[0xC000] = 1
+
+
+def test_pending_counts_hold_and_wait_before_any_frame():
+    g = GameLoop(FakeEmu(), realtime=False)
+    g.submit([Press(frozenset({"A"}), 3, 2)], "slow")
+    assert g.pending() == 5

@@ -50,3 +50,28 @@ The existing `ternary-bonsai-2-9b-mlx` is not used (MLX builds may lack vision);
   (239 prompt tokens, so the image was encoded).
 - Reasoning off: this server rejects `reasoning_effort: "off"`; it accepts `"none"` (valid: none, minimal, low, medium, high, xhigh).
 - Measurements: `docs/measurements/2026-11-bonsai-9b.md`.
+
+# Bonsai 2 4B and 2B on aspen (Experiment 4, fast vision)
+
+Added exactly like the 9B, context 8192 (short prompts, one small image per call).
+- Files, each in `~/.lmstudio/models/prism-ml/Ternary-Bonsai-2-<S>-gguf/` from
+  `https://huggingface.co/prism-ml/Ternary-Bonsai-2-<S>-gguf/resolve/main/` (`curl -L`), for S = 4B and 2B:
+  `Ternary-Bonsai-2-<S>-Q2_0.gguf` (4B 1.2 GB, 2B 0.55 GB) and `Ternary-Bonsai-2-<S>-mmproj-Q8_0.gguf` (0.37 GB each).
+- Model ids: `ternary-bonsai-2-4b`, `ternary-bonsai-2-2b` (`lms ls --json`: vision true).
+- Default load context 8192 via
+  `~/.lmstudio/.internal/user-concrete-model-default-config/prism-ml/Ternary-Bonsai-2-<S>-gguf/Ternary-Bonsai-2-<S>-Q2_0.gguf.json`
+  (same format as the 27B file, value 8192).
+- Load: `lms load ternary-bonsai-2-<s> -c 8192 --identifier ternary-bonsai-2-<s> -y`; `lms ps` shows both at ctx 8192.
+- Measurements: `docs/measurements/2026-11-fast-vision.md`.
+
+# LM Studio log cleanup
+
+LM Studio logs every request to `~/.lmstudio/server-logs/` with the screenshot inline as base64
+(~100 MB/day while pimlo runs) and never prunes it. A user LaunchAgent deletes logs older than
+7 days, daily at 04:00:
+
+    cp deploy/aspen/com.bcraig.lmstudio-log-cleanup.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.bcraig.lmstudio-log-cleanup.plist
+
+Run it now: `launchctl kickstart gui/$(id -u)/com.bcraig.lmstudio-log-cleanup`.
+Remove: `launchctl bootout gui/$(id -u)/com.bcraig.lmstudio-log-cleanup` and delete the plist.

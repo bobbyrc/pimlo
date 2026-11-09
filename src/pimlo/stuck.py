@@ -1,0 +1,47 @@
+"""Stuck detection: trips when presses repeat or nothing changes; escalates after repeated trips."""
+
+import hashlib
+
+import numpy as np
+
+from pimlo.buttons import Press
+
+
+class StuckFlag:
+    def __init__(self, repeat_limit: int = 6, unchanged_limit: int = 20):
+        self.repeat_limit = repeat_limit
+        self.unchanged_limit = unchanged_limit
+        self._last: Press | None = None
+        self._repeats = 0
+        self._unchanged = 0
+        self._trips = 0  # trips since the last on_progress or escalate
+        self._tripped = False
+
+    def on_press(self, press: Press, screen_changed: bool, named_changed: bool) -> None:
+        self._repeats = self._repeats + 1 if press == self._last else 1
+        self._last = press
+        self._unchanged = 0 if screen_changed or named_changed else self._unchanged + 1
+        if self._repeats >= self.repeat_limit or self._unchanged >= self.unchanged_limit:
+            self._tripped = True
+            self._trips += 1
+            self._repeats = 0
+            self._unchanged = 0
+
+    def on_progress(self) -> None:
+        self._trips = 0
+        self._repeats = 0
+        self._unchanged = 0
+
+    def tripped(self) -> bool:
+        was = self._tripped
+        self._tripped = False
+        return was
+
+    def escalate(self) -> bool:
+        if self._trips >= 2:
+            self._trips = 0
+            return True
+        return False
+
+    def signature(self, frame: np.ndarray) -> str:
+        return hashlib.sha1(frame.tobytes()).hexdigest()

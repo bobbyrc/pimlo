@@ -107,7 +107,7 @@ def build_parser(s) -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="pimlo.experiments.ram_naming")
     ap.add_argument("--recording", type=Path, default=s.data_dir / "experiments" / "recording.json")
     ap.add_argument("--trials", type=int, default=3)
-    ap.add_argument("--model", default=s.planner_model)
+    ap.add_argument("--model", default=s.slow_model)
     ap.add_argument("--reasoning", choices=["on", "off"], default="off")
     return ap
 

@@ -235,6 +235,12 @@ slow brain, teal = fast brain.
 - The bot saves in-game regularly (as a rule it is told, not a routine it is given).
 - Admin web UI with live video, restart stream, configure models, reset emulator.
 - v1 success = 24 h untouched + visible learning; Brock is a milestone.
+- **Game-agnostic goal and the fast-layer rule** (owner, 2026-11-09): pimlo is about systemic ways for
+  language models to understand a game, learn it, and choose inputs at the right moment — Pokémon Red is
+  only the first test bed; fighters, racers and other real-time games follow. **Fast-layer rule:** if a
+  screenshot → input decision can be made in about **0.5 s**, the fast layer decides from screenshots;
+  otherwise fold in generic **RAM monitoring** (code that watches memory, game-agnostic) so Laya gets
+  better live inputs. The owner explicitly allows this RAM monitoring as a generic aid.
 - **Stream the struggle** (owner's decision, 2026-11-09, after all four Plan 2a experiments were
   no-go — see `docs/measurements/2026-11-plan-2a*.md`): keep every rule (no game knowledge, no
   helpers, local models only) and accept very slow progress. The stream's value is watching the bot
@@ -271,6 +277,10 @@ slow brain, teal = fast brain.
   brain abstains. Laya's real usefulness gets reported after measuring; it is not a v1 gate.
 - **Switching models:** the admin UI changes which endpoint/model the bot calls. Making another
   model available on aspen (download, serve) is a deployment step, not an admin-UI feature.
+- **Hot-swapping models (owner, 2026-11-09):** the admin UI hot-swaps the model for each role
+  (slow brain, escalation, fast vision when used) from the vision-capable models aspen's LM Studio
+  lists, with no bot restart: the next call uses the new model. Bonsai is the default, not a
+  requirement; other local models on aspen are fair game and get measured the same way.
 - **Stream audio:** game audio on. Nintendo's game content guidelines allow streaming gameplay
   with its audio.
 - **Plan 1 code:** the planner client built in Plan 1 is the slow-brain client; the Laya client is

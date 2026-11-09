@@ -10,3 +10,22 @@
   processes for the commands it started (`ps -axo pid,ppid,etime,command | grep <module>`) and kill
   the orphans by PID. An orphaned experiment ran 90 minutes against aspen and skewed every timing
   taken meanwhile.
+
+## Interface docs are not "setting the bot up for success" (2026-11-09)
+- Mistake: under the owner's "don't set it up for success" rule I gave the models one-line prompts
+  that never said the goal (beat the game), how presses/holds work, or how the notebook, routines,
+  memory reads and fast questions are written. The owner had to point out the models weren't prompted
+  properly.
+- Rule: game knowledge (names, maps, strategy for a specific game) is off limits; the bot's own
+  interface (goal, controls format, every tool it can call, feedback it gets) must be fully documented
+  in its prompt. Before any model experiment, read the exact prompt the model sees and ask: could a
+  smart human who has never seen this game use every tool from this text alone?
+
+## "Going to bed" means rule, don't ask (2026-11-09)
+- Mistake: after the owner said they were going to bed and to iterate without them, I put a design fork
+  (fast-layer direction) and a cleanup choice to them through the question tool. They had to repeat that
+  they were asleep.
+- Rule: once the owner says they're away, make every decision a ruling (logged with "cost if wrong"),
+  pick the recommended option, and keep going. Only the four hard stops (irreversible/destructive
+  beyond what they already approved, security-sensitive, outward-facing beyond their allowance, or every
+  path a guess) wait for them; batch those for the morning summary.

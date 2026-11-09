@@ -34,3 +34,18 @@ Delivered: settings/secrets, read-only emulator adapter with raw memory reads (s
 - [ ] planner_client: request key order changed for reasoning="on" (harmless); `reasoning` defaults to "on" — Plan 2b should default the slow brain to "off".
 - [ ] experiments: unused `s` in laya_authored build_parser; no test of score_with's zero-on-error; guess_test catches apply_press ValueErrors too; screen_nav has no fake-client test and misses a map change reverted within one step.
 - [ ] Guard test misses `from . import games` style imports.
+
+## Plans 2b + 3 (MVP) — overnight 2026-11-09, unattended
+- [x] Plan 2b live loop: runtime, notebook, stuck flag, slow brain, fast loop, bot orchestrator (all reviewed, fixes merged).
+- [x] Game-agnostic player brief (goal, controls, every tool); no console named.
+- [x] Fast-vision experiments 4 + 5: screenshots → button within 0.5 s is fast enough (Bonsai 2B 0.16 s, Qwen3.6-35B-A3B 0.33 s) but never beat random exploration, even steered by the slow brain (best 33 vs 35 tiles). Fast layer stays RAM-reading Laya (owner's fallback).
+- [x] Plan 3 MVP: frame bus, Cockpit overlay, streamer (ffmpeg/VideoToolbox → Twitch), admin page, service + watchdog. Final whole-branch review done; all Important findings fixed.
+- [x] Live on Twitch from apple since 00:37 (restarted 00:48, 00:49, 01:12 for fixes). Kill/resume checks passed.
+- [x] pimlo survives apple reboots: user LaunchAgent `com.bcraig.pimlo.agent` (auto-login, FileVault off, aspen via Tailscale). Verified 06:26 reboot: final snapshot on shutdown, resumed 06:28 from it, ~70 s off air. Optional (sudo): `pmset autorestart 1` to come back after a power cut.
+- [ ] **Owner:** decide console reset — stable-retro has no reset that keeps the battery save. Options: power-cycle with save carry-over, or add retro_reset to the binding.
+- [ ] **Owner:** delete candidates on aspen (your pre-existing models): gemma-4-26B (15 GB; 2 tiles in Exp 4), Qwen3.8-27B GGUF (17 GB; 1.3 s/decision). Keep Qwen3.6-35B-A3B if you want to revisit steered vision.
+- [ ] **Owner:** review the admin page and overlay (functional design, no mockup round — ruling R14).
+- [ ] Streamer ZeroDivisionError (empty frame from the bus): guarded at three layers, root cause not found (see Plan 3 ledger).
+- [x] Laya idle on stream: the 9B wrote one unusable fast question (empty options, no named bytes) → 281 low-confidence hand-backs. Now rejected with feedback, and the brief has a worked fast-question example (c69b138). Watch whether it names bytes.
+- [x] LM Studio request logs (~100 MB/day, screenshots inline) pruned after 7 days on aspen.
+- [ ] Parked: collapse repeated fast entries in the action log; lessons sub-label; follower loses the old file's tail on rotation; latched look_now bypasses backoff; game audio (stream is silent, R13); flaky test_streamer::test_killed_ffmpeg_is_restarted under load.
