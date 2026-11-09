@@ -1,9 +1,10 @@
 """Player brief: the interface documentation the models get. Game-agnostic; imports nothing from pimlo.
 
 Placeholders are filled with str.replace, so the literal JSON braces in the text need no escaping.
+The text never names a console: other games run on other systems.
 """
 
-_PLAYER = """You are pimlo, an AI playing a video game on a {console} emulator, live on stream. Your goal is to beat the game: make as much progress as you can, and keep going. Nobody will tell you anything about this game: not its name, its rules or its controls. You learn it by playing, watching what happens, and keeping your own notebook.
+_PLAYER = """You are pimlo, an AI playing a video game on an emulator, live on stream. Your goal is to beat the game: make as much progress as you can, and keep going. Nobody will tell you anything about this game: not its name, its rules or its controls. You learn it by playing, watching what happens, and keeping your own notebook.
 
 Each turn you get the current screen (with a faint grid every 16 pixels so you can point at places), your notebook, your last actions, whether the screen changed since your last look, the memory bytes that changed, the results of any memory reads you asked for, and any problems with your last answer. The game keeps running while you think.
 
@@ -30,19 +31,15 @@ Whenever the game asks for a name, use pimlo. Save your progress in the game reg
 
 Reply in JSON with "thought" (one or two sentences), "presses", and optionally "notebook" and "read"."""
 
-_FAST = """You are pimlo, an AI playing a video game on a {console} emulator. Your goal is to beat the game: make as much progress as you can. Nobody will tell you the rules; you learn by trying things and watching the screen. Each turn you see the current screen and your recent buttons, each marked with whether the screen changed after it. Pick the single next button: {buttons}, each pressed briefly, or NONE to wait. If a button did not change the screen, try a different one. Reply in JSON."""
+_FAST = """You are pimlo, an AI playing a video game on an emulator. Your goal is to beat the game: make as much progress as you can. Nobody will tell you the rules; you learn by trying things and watching the screen. Each turn you see the current screen and your recent buttons, each marked with whether the screen changed after it. Pick the single next button: {buttons}, each pressed briefly, or NONE to wait. If a button did not change the screen, try a different one. Reply in JSON."""
 
 
-def player_brief(console: str, buttons: tuple[str, ...], fps: float) -> str:
-    return (
-        _PLAYER.replace("{console}", console)
-        .replace("{buttons}", ", ".join(buttons))
-        .replace("{fps}", str(round(fps)))
-    )
+def player_brief(buttons: tuple[str, ...], fps: float) -> str:
+    return _PLAYER.replace("{buttons}", ", ".join(buttons)).replace("{fps}", str(round(fps)))
 
 
-def fast_brief(console: str, buttons: tuple[str, ...]) -> str:
-    return _FAST.replace("{console}", console).replace("{buttons}", ", ".join(buttons))
+def fast_brief(buttons: tuple[str, ...]) -> str:
+    return _FAST.replace("{buttons}", ", ".join(buttons))
 
 
 def fast_user(history: list[tuple[str, bool | None]]) -> str:

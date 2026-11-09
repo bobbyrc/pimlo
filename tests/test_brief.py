@@ -17,17 +17,18 @@ GAME_WORDS = ["pokemon", "pokémon", "pallet", "oak", "trainer", "battle", "leve
 
 
 def test_player_brief_contents():
-    text = player_brief("Game Boy", BUTTONS, 59.7275)
-    for s in ("Game Boy", "60 frames per second", "A, B, SELECT, START, UP, DOWN, LEFT, RIGHT",
+    text = player_brief(BUTTONS, 59.7275)
+    for s in ("60 frames per second", "A, B, SELECT, START, UP, DOWN, LEFT, RIGHT",
               '{"op": "fast"', "use pimlo", "up to 12 presses"):
         assert s in text
-    assert "{console}" not in text and "{buttons}" not in text and "{fps}" not in text
+    assert "Game Boy" not in text and "{console}" not in text and "{buttons}" not in text and "{fps}" not in text
+    assert "on an emulator" in text
 
 
 def test_limits_match_code():
     assert MAX_PRESSES == 12
     assert MAX_READ_BYTES == 2048
-    assert "1-60" in player_brief("Game Boy", BUTTONS, FPS) and "0-120" in player_brief("Game Boy", BUTTONS, FPS)
+    assert "1-60" in player_brief(BUTTONS, FPS) and "0-120" in player_brief(BUTTONS, FPS)
     ok = Press(frozenset({"A"}), hold=1, wait=0)
     ok.validate(BUTTONS)
     Press(frozenset({"A"}), hold=60, wait=120).validate(BUTTONS)
@@ -37,10 +38,11 @@ def test_limits_match_code():
 
 
 def test_fast_brief_contents():
-    text = fast_brief("Game Boy", BUTTONS)
+    text = fast_brief(BUTTONS)
     assert "NONE" in text
     assert "A, B, SELECT, START, UP, DOWN, LEFT, RIGHT" in text
-    assert "{console}" not in text and "{buttons}" not in text
+    assert "Game Boy" not in text and "{console}" not in text and "{buttons}" not in text
+    assert "on an emulator" in text
 
 
 def test_fast_user_history():
@@ -55,7 +57,7 @@ def test_fast_user_history():
 
 
 def test_briefs_are_game_agnostic():
-    texts = [player_brief("Game Boy", BUTTONS, FPS), fast_brief("Game Boy", BUTTONS)]
+    texts = [player_brief(BUTTONS, FPS), fast_brief(BUTTONS)]
     for text in texts:
         low = text.lower()
         for word in GAME_WORDS:
@@ -82,7 +84,7 @@ def _look_input():
 
 def test_slow_brain_system_prompt():
     assert SlowBrain(Recorder(), Settings()).system == slow_brain.SYSTEM
-    assert slow_brain.SYSTEM == player_brief("Game Boy", BUTTONS, FPS)
+    assert slow_brain.SYSTEM == player_brief(BUTTONS, FPS)
     rec = Recorder()
     SlowBrain(rec, Settings(), system="X").look(_look_input(), False)
     assert rec.systems == ["X"]

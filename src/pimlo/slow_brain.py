@@ -16,7 +16,7 @@ from pimlo.runtime import FPS
 from pimlo.screen import grid_png
 
 MAX_READ_BYTES = 2048
-SYSTEM = player_brief("Game Boy", BUTTONS, FPS)
+SYSTEM = player_brief(BUTTONS, FPS)
 SCHEMA = {
     "type": "object",
     "properties": {
