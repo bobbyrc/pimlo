@@ -227,7 +227,7 @@ slow brain, teal = fast brain.
 - The bot learns as it goes through its own notebook; nothing sets it up for success.
 - Inputs: the screen, plus raw unlabelled memory whose meaning the bot works out itself.
 - Buttons only: no action helpers, not even generic ones.
-- Bonsai 2 27B learns what memory means; Laya uses what it learned for fast decisions.
+- Bonsai (9B by default, 27B when stuck) learns what memory means; Laya uses what it learned for fast decisions.
 - Bonsai on aspen (LLM-only host); the bot on apple; development on hyperion.
 - stable-retro as the emulator layer; no N64/PlayStation.
 - Cockpit overlay with the interesting technical details.
@@ -241,8 +241,10 @@ slow brain, teal = fast brain.
   try to learn from nothing; v1 success stays "24 h untouched + visible learning in the notebook".
 - **Screen-first** (owner's decision, 2026-11-09, after Experiments 1, 1b and 2 were no-go: the local
   models could not discover memory meanings or write precise fast-brain questions on their own). The
-  bot steers mainly from screenshots read by the 9B (≈0.3 s per image); raw memory stays available
-  but secondary. To be confirmed by Experiment 3 before Plan 2b is written.
+  bot steers mainly from screenshots read by the 9B; raw memory stays available but secondary.
+  Experiment 3 was **no-go** (the 9B covered 12–27 tiles in 100 steps vs 43–51 for random presses, at
+  ~2 s per step); under "stream the struggle" the design keeps screen-first anyway and accepts it.
+  Plan 2b feeds the slow brain the screenshot first, plus memory diffs and its notebook.
 - **Slow brain defaults to Bonsai 2 9B; Bonsai 2 27B is called only when the bot is particularly
   stuck** (owner's decision, 2026-11-09, after 27B looks took minutes). *My call for the trigger:*
   escalate when the stuck flag trips twice in a row without the 9B's fresh look producing progress
