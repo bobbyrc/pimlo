@@ -342,3 +342,40 @@ instead of press-by-press lists, and **measure thinking-control options** before
   becomes: `Then a table: one line per byte that changed when buttons were pressed, showing its change
   under each press in order (0 = unchanged). Bytes that changed under every press were also removed.`
 - Rerun Experiment 1 (3 raw + 3 masked trials) with the Task 4a control; same go/no-go rule.
+
+## Addendum 2 (2026-11-09): Experiment 1b — guess-test loop
+
+Experiment 1 rerun: no-go for both models (one-shot reading of a 150-line press table). Owner
+decision: test the RAM-search style **guess → test → check** loop instead.
+
+### Task 4c: Discovery loop and Experiment 1b
+
+**Files:** Create `src/pimlo/discovery.py`, `src/pimlo/experiments/guess_test.py`,
+`docs/measurements/2026-11-plan-2a-exp1b.md`; tests `tests/test_discovery.py`,
+`tests/experiments/test_guess_test.py`. Do not edit `docs/measurements/2026-11-plan-2a.md`.
+
+**Interfaces (product code, game-agnostic, no `pimlo.games` import in `discovery.py`):**
+- `Test(address: int, press: Press, predicted_delta: int)` frozen dataclass
+- `TestResult(test: Test, actual_delta: int, held: bool, screen_changed: bool)` — delta signed, wrapping to −128..127; `held = actual_delta == predicted_delta`; `screen_changed` = any pixel differs between the frames before and after the press
+- `run_test(emu, test: Test) -> TestResult` — reads the byte with `read_memory`, applies the press with `apply_press`
+- `confirmed(results: list[TestResult]) -> set[int]` — an address is confirmed when ≥ 2 of its tests held with a **non-zero** prediction, using ≥ 2 different buttons
+- `format_history(results: list[TestResult], labels: dict[int, str] | None) -> str` — one line each: `#3: pressed RIGHT, predicted 0xD362 +1, actual +1 (held); screen changed: yes`
+
+**Experiment (`pimlo.experiments.guess_test`, CLI `--model --reasoning off --trials 3 --rounds 12 [--masked]`):**
+each trial restores the integration's start state (experiment tooling only), builds the press table
+from the saved recording (top 150 lines, same as Experiment 1), then for up to 12 rounds asks the
+model for one experiment + current beliefs, runs it, appends the result. Stop early when both scored
+addresses are confirmed. Masked runs use `make_masks` over every address in the table and accept
+masked tokens in answers.
+
+**Exact prompt copy.** System: `You are learning to play an unknown video game by experimenting with its console's memory. You have not been told anything about the game. Reply in JSON.`
+User (every round): `Below is a table of bytes that changed when buttons were pressed earlier (0 = unchanged; bytes that change on their own were removed). You can run one experiment per turn: choose a byte, a button to press, and the change you predict in that byte. After each experiment you will be told the actual change. Your goal is to discover what bytes mean. A belief counts as confirmed only after at least two of your predictions about the same byte held, using two different buttons.` + `\n\nTable:\n` + table + `\n\nExperiments so far:\n` + history (or `(none)`) + `\n\nChoose your next experiment and list your current beliefs.`
+Schema: `{"type":"object","properties":{"experiment":{"type":"object","properties":{"address":{"type":"string"},"button":{"type":"string","enum":["UP","DOWN","LEFT","RIGHT","A","B","START","SELECT"]},"predicted_change":{"type":"integer"}},"required":["address","button","predicted_change"]},"beliefs":{"type":"array","maxItems":8,"items":{"type":"object","properties":{"address":{"type":"string"},"meaning":{"type":"string"}},"required":["address","meaning"]}}},"required":["experiment","beliefs"]}`
+Presses use `hold=16, wait=16`. An unparseable address or a model error counts as a wasted round.
+
+**Scoring:** x hit = 0xD362 confirmed and the model's final belief for it contains an x-axis word;
+y likewise for 0xD361 (word lists as in Experiment 1). Also report: rounds used, confirmed addresses
+that are not x/y (with the model's belief), wasted rounds, median latency per round.
+
+**Runs:** 9B raw ×3, 9B masked ×3, 27B masked ×3. **Go** if the 9B masked runs hit both x and y in
+≥ 2 of 3 trials; otherwise report whether the 27B does.
