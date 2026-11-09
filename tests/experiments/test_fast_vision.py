@@ -37,3 +37,12 @@ def test_random_run_smoke(emu_at_start):
 
     r = run_trial(emu_at_start, None, 5, scale=1, seed=0)
     assert len(r["steps"]) == 5 and r["visited"]
+
+
+def test_prompts_versions():
+    from pimlo.brief import fast_user
+    from pimlo.experiments.fast_vision import prompts
+
+    assert prompts("v1", [("A", True)])[1] == build_user("A", True)
+    system, user = prompts("v2", [("UP", False)])
+    assert system != SYSTEM and "UP" in system and user == fast_user([("UP", False)])
