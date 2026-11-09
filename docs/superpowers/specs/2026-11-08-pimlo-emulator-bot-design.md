@@ -235,6 +235,10 @@ slow brain, teal = fast brain.
 - The bot saves in-game regularly (as a rule it is told, not a routine it is given).
 - Admin web UI with live video, restart stream, configure models, reset emulator.
 - v1 success = 24 h untouched + visible learning; Brock is a milestone.
+- **Screen-first** (owner's decision, 2026-11-09, after Experiments 1, 1b and 2 were no-go: the local
+  models could not discover memory meanings or write precise fast-brain questions on their own). The
+  bot steers mainly from screenshots read by the 9B (≈0.3 s per image); raw memory stays available
+  but secondary. To be confirmed by Experiment 3 before Plan 2b is written.
 - **Slow brain defaults to Bonsai 2 9B; Bonsai 2 27B is called only when the bot is particularly
   stuck** (owner's decision, 2026-11-09, after 27B looks took minutes). *My call for the trigger:*
   escalate when the stuck flag trips twice in a row without the 9B's fresh look producing progress

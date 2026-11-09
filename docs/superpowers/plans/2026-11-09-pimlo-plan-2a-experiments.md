@@ -379,3 +379,39 @@ that are not x/y (with the model's belief), wasted rounds, median latency per ro
 
 **Runs:** 9B raw ×3, 9B masked ×3, 27B masked ×3. **Go** if the 9B masked runs hit both x and y in
 ≥ 2 of 3 trials; otherwise report whether the 27B does.
+
+## Addendum 3 (2026-11-09): Experiment 3 — screen-first navigation with the 9B
+
+Experiments 1, 1b and 2 were no-go (results in `docs/measurements/2026-11-plan-2a.md` and
+`…-exp1b.md`). Owner decision: **screen-first**. Test whether the 9B can move around purposefully
+from screenshots before building on it.
+
+### Task 6: Screen aids and Experiment 3
+
+**Files:** Create `src/pimlo/screen.py`, `src/pimlo/experiments/screen_nav.py`,
+`docs/measurements/2026-11-plan-2a-exp3.md`; tests `tests/test_screen.py`,
+`tests/experiments/test_screen_nav.py`.
+
+**Interfaces (product code, game-agnostic, no `pimlo.games` import in `screen.py`):**
+- `grid_png(frame: np.ndarray, scale: int = 3, every: int = 16) -> bytes` — nearest-neighbour upscale,
+  then faint 1-px grid lines every `every` source pixels (16 = two 8×8 Game Boy hardware tiles),
+  drawn as a 50 % blend toward mid-grey so the image stays readable
+- `changed(a: np.ndarray, b: np.ndarray) -> bool` — any pixel differs
+
+**Experiment (`pimlo.experiments.screen_nav`, CLI `--model --trials 3 --steps 100 [--random]`):**
+restore the integration start state (experiment tooling only); each step: send the grid screenshot
+and the last 5 steps (`pressed RIGHT×2, UP → screen changed: yes`) to the model; it returns up to 4
+presses; run them with `hold=16, wait=16` each, checking `changed` per press. `--random` replaces
+the model with uniformly random presses from UP/DOWN/LEFT/RIGHT/A/B (same step budget, 4 presses per
+step). Scoring reads the observation-only labels (never shown to the model): distinct
+`(current_map, player_x, player_y)` tuples visited, distinct maps visited, steps until the first map
+change.
+
+**Exact prompt copy.** System: `You are playing an unknown video game on a handheld console. You have not been told anything about the game. Explore, find your way around, and make progress. Reply in JSON.`
+User: `This is the current screen (a faint grid is drawn every 16 pixels). Your last moves:\n` + history (or `(none yet)`) + `\n\nChoose your next 1 to 4 button presses. Buttons: UP, DOWN, LEFT, RIGHT, A, B, START, SELECT.`
+Schema: `{"type":"object","properties":{"thought":{"type":"string"},"presses":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"string","enum":["UP","DOWN","LEFT","RIGHT","A","B","START","SELECT"]}}},"required":["thought","presses"]}`
+Model `ternary-bonsai-2-9b`, reasoning "off". A failed call counts as a step with no presses.
+
+**Runs:** 9B ×3 and random ×3, 100 steps each. **Go** for screen-first if the 9B (a) leaves the
+starting map in ≥ 2 of 3 trials and (b) visits more distinct tiles than random on average; report
+median seconds per step and a sample of the model's `thought` text.
