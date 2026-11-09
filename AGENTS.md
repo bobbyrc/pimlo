@@ -106,8 +106,9 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     confirmed first. Evicting by `(votes, created)` killed every new 2-vote entry at once.
   - **Votes** are capped at 20, so superstitions can be voted out.
   - **At most 2 adds per turn.**
-  - **Dedupe-as-vote** needs word Jaccard ≥ 0.75 and no button or number in the difference ("Press
-    A…" and "Press B…" are different facts).
+  - **Dedupe** needs word Jaccard ≥ 0.75 and no button or number in the difference ("Press A…" and
+    "Press B…" are different facts). A duplicate add is rejected and is **not** a vote: re-adding a
+    superstition every time the bot repeated it kept false beliefs at 20 votes.
 - **Frame bus:** never truncate `frame.bin` while a reader has it mapped (SIGBUS). The writer only
   grows the file and zeroes the header.
 - **Stream audio:** the game loop writes samples to `runs/<id>/audio.bin`; the streamer is the
@@ -143,6 +144,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | Need | Look at |
 |---|---|
 | What the bot sees and may do | `src/pimlo/brief.py`, `slow_brain.py` (`build_prompt`, `SCHEMA`) |
+| Every prompt text, overrides, what the model got last | `src/pimlo/prompts.py` (registry; overrides in `<data_dir>/prompts/<id>.txt`, read every look), `runs/<id>/last_prompt.json` |
 | Why a decision was made | the spec ("Decided by the owner"), plan "Rulings", `tasks/lessons.md` |
 | What's left | `tasks/todo.md` |
 | Live behaviour | apple `~/.local/share/pimlo/runs/<id>/events.jsonl` (`runs/current` names the run), admin `/events` |

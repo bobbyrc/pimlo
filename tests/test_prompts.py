@@ -63,7 +63,7 @@ class Recorder:
         return PlanResult({"thought": "x", "presses": []}, None, 1.5, 7, 9, None)
 
 
-def test_defaults_reproduce_the_pre_registry_prompts():
+def test_prompts_match_golden():
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
     assert SYSTEM == golden["system"]
     for name, inp in _rich_inputs().items():

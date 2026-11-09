@@ -77,8 +77,7 @@ REGISTRY: tuple[_Spec, ...] = (
           ("problems",), "Problems with your last answer:\n{problems}"),
     _Spec("turn_closing", "Closing request", "The last line of every slow look: what to answer.",
           (),
-          "Choose up to 12 button presses (or run a saved routine), update your notebook, and optionally "
-          "ask to read memory next time. The image is the current screen with a faint grid every 16 pixels."),
+          "Choose up to 12 button presses (or run a saved routine), update your notebook, and optionally ask to read memory next time. Vote on an entry only when this screen shows whether what you expected happened. The image is the current screen with a faint grid every 16 pixels."),
     _Spec("fast_failed_lesson", "Fast question failed lesson",
           "Notebook lesson the fast loop adds when a fast question breaks.",
           ("error",), "fast question failed: {error}"),
