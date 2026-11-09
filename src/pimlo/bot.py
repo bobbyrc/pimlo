@@ -61,11 +61,12 @@ class Bot:
     def __init__(self, emu, slow_brain, fast_loop, run_dir: Path, realtime: bool = True,
                  look_every_s: float = 30.0, snapshot_every_s: float = 300.0,
                  stuck: StuckFlag | None = None,
-                 frame_sink: Callable[[np.ndarray], None] | None = None):
+                 frame_sink: Callable[[np.ndarray], None] | None = None,
+                 audio_sink: Callable[[np.ndarray], None] | None = None):
         self.slow_brain, self.fast_loop = slow_brain, fast_loop
         self.run_dir = Path(run_dir)
         self.look_every_s, self.snapshot_every_s = look_every_s, snapshot_every_s
-        self.loop = GameLoop(emu, realtime=realtime)
+        self.loop = GameLoop(emu, realtime=realtime, audio_sink=audio_sink)
         self.notebook = Notebook()
         self.stuck = stuck or StuckFlag()
         self.frame_sink = frame_sink

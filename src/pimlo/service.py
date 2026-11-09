@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pimlo
 from pimlo import admin, bot as botmod
+from pimlo.audiobus import AudioBus
 from pimlo.config import load_settings
 from pimlo.framebus import FrameBus
 from pimlo.runs import Game, RunStore, list_games
@@ -284,7 +285,9 @@ def main(argv: list[str] | None = None, ready: Callable[[Service, object], None]
 
     emu, brain, fast_loop = botmod.build_parts(s, args.no_laya, integration_dir=integration_dir)
     bus = FrameBus(run_dir / "frame.bin", create=True)
-    bot = botmod.Bot(emu, brain, fast_loop, run_dir, realtime=not args.fast, frame_sink=bus.write)
+    abus = AudioBus(run_dir / "audio.bin", create=True, rate=int(emu.audio_rate))
+    bot = botmod.Bot(emu, brain, fast_loop, run_dir, realtime=not args.fast, frame_sink=bus.write,
+                     audio_sink=abus.write)
     svc = Service(bot, s, run_dir, args.encoder, store, run)
     server = admin.serve(svc, "0.0.0.0", args.port)
     if not args.no_stream:
@@ -307,6 +310,7 @@ def main(argv: list[str] | None = None, ready: Callable[[Service, object], None]
         server.shutdown()
         server.server_close()
         bus.close()
+        abus.close()
     if svc.exit_code:
         sys.exit(svc.exit_code)
 

@@ -22,9 +22,13 @@ from pimlo.slow_brain import SlowBrain, SlowDecision
 
 class FakeEmu:
     buttons = ("A", "B", "UP")
+    audio_rate = 32768.0
 
     def step(self, pressed=frozenset()):
         pass
+
+    def audio(self):
+        return np.zeros((0, 2), np.int16)
 
     def frame(self):
         return np.full((144, 160, 3), 7, dtype=np.uint8)

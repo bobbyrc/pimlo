@@ -199,3 +199,39 @@ def test_pending_counts_hold_and_wait_before_any_frame():
     g = GameLoop(FakeEmu(), realtime=False)
     g.submit([Press(frozenset({"A"}), 3, 2)], "slow")
     assert g.pending() == 5
+
+
+AUDIO = np.arange(549 * 2, dtype=np.int16).reshape(549, 2)
+
+
+class AudioEmu(FakeEmu):
+    def audio(self):
+        self._touch()
+        return AUDIO
+
+
+def test_audio_sink_receives_each_step_audio():
+    got = []
+    g = GameLoop(AudioEmu(), realtime=False, audio_sink=got.append)
+    g.start()
+    wait_until(lambda: g.latest().frame_no >= 5)
+    g.stop()
+    assert len(got) >= 5
+    for a in got:
+        assert a.dtype == np.int16 and np.array_equal(a, AUDIO)
+
+
+def test_failing_audio_sink_is_dropped_and_loop_keeps_running():
+    calls = []
+
+    def bad(samples):
+        calls.append(samples)
+        raise RuntimeError("disk full")
+
+    g = GameLoop(AudioEmu(), realtime=False, audio_sink=bad)
+    g.start()
+    wait_until(lambda: g.latest().frame_no >= 10)
+    g.stop()
+    assert len(calls) == 1
+    assert g.audio_sink is None
+    assert g.error is None
