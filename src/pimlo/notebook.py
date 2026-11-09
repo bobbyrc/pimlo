@@ -21,13 +21,25 @@ MAX_ROUTINES = 8  # a new name past this drops the oldest; enforce_cap cannot tr
 MAX_NAMED = 24
 GOAL_MAX = 200
 VOTE_CAP = 20  # a wrong belief must be voteable out, so votes never grow past this
-DEDUPE = 0.6  # word-set Jaccard at or above this, same kind: a duplicate, counted as a vote
+DEDUPE = 0.75  # word-set Jaccard at or above this, same kind, and no differing number or button
+_BUTTON_WORDS = frozenset(b.lower() for b in BUTTONS)
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
 
 
+def _tokens(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", text.lower()))
+
+
 def _similar(a: str, b: str) -> float:
-    wa, wb = set(re.findall(r"[a-z]{3,}", a.lower())), set(re.findall(r"[a-z]{3,}", b.lower()))
+    wa, wb = _tokens(a), _tokens(b)
     return len(wa & wb) / len(wa | wb) if wa | wb else 0.0
+
+
+def _is_duplicate(a: str, b: str) -> bool:
+    """Same fact up to filler words: 'Door 1' vs 'Door 2' or 'Press A' vs 'Press B' are new facts."""
+    if _similar(a, b) < DEDUPE:
+        return False
+    return not any(t in _BUTTON_WORDS or any(c.isdigit() for c in t) for t in _tokens(a) ^ _tokens(b))
 
 
 def _short(v, n: int = 60) -> str:
@@ -154,9 +166,9 @@ class Notebook:
             if not isinstance(k, str) or k not in KINDS:
                 raise ValueError(f"kind must be one of {sorted(KINDS)}")
             text, evidence = _str(op, "text"), _str(op, "evidence")
-            best = max((e for e in self.entries.values() if e.kind == k),
-                       key=lambda e: _similar(text, e.text), default=None)
-            if best is not None and _similar(text, best.text) >= DEDUPE:
+            dups = [e for e in self.entries.values() if e.kind == k and _is_duplicate(text, e.text)]
+            best = max(dups, key=lambda e: _similar(text, e.text), default=None)
+            if best is not None:
                 best.votes = min(best.votes + 1, VOTE_CAP)
                 best.confirmed = now
                 return f"already known as {best.id}; counted as a vote"

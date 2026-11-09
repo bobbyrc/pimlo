@@ -22,7 +22,7 @@ import pimlo
 from pimlo import admin, bot as botmod
 from pimlo.config import load_settings
 from pimlo.framebus import FrameBus
-from pimlo.runs import RunStore, list_games
+from pimlo.runs import Game, RunStore, list_games
 from pimlo.runtime import GameLoopError
 
 log = logging.getLogger("pimlo.service")
@@ -45,7 +45,19 @@ def STREAMER_CMD(run_dir: Path, encoder: str) -> list[str]:
 def _games(s):
     import stable_retro
     roots = [Path(pimlo.__file__).parent / "games", Path(stable_retro.__file__).parent / "data"]
-    return list_games(s.data_dir / "roms", roots)
+    return list_games(s.rom_path.parent, roots)  # PIMLO_ROM_PATH names the ROM, its folder is searched
+
+
+def _unplayable(games: dict[str, Game], game_id: str) -> str | None:
+    """Why this game cannot run here, or None when it is playable and supported."""
+    g = games.get(game_id)
+    if g is None:
+        return "game missing"
+    if g.rom_path is None:
+        return "no matching ROM"
+    if not g.supported:
+        return "not supported yet"
+    return None
 
 
 def _get_data(url: str, key: str | None) -> list[dict]:
@@ -114,7 +126,7 @@ class Service:
         if g is None:
             raise ValueError(f"unknown game {game!r}")
         if g.rom_path is None:
-            raise ValueError(f"game {game!r} is not playable: no matching ROM in {self.settings.data_dir / 'roms'}")
+            raise ValueError(f"game {game!r} is not playable: no matching ROM in {self.settings.rom_path.parent}")
         if not g.supported:
             raise ValueError(f"game {game!r} is not supported yet (only Game Boy games)")
         r = store.create(game, name)
@@ -122,7 +134,9 @@ class Service:
 
     def switch_run(self, run_id: str) -> None:
         store = self._store()
-        store.get(run_id)  # KeyError if unknown
+        target = store.get(run_id)  # KeyError if unknown
+        if _unplayable({g.id: g for g in _games(self.settings)}, target.game):
+            raise ValueError(f"run {run_id}: game not playable")
         store.set_current(run_id)
         self.bot._event_quiet("run_switch", **{"from": self.run.id if self.run else None, "to": run_id})
         self.exit_code = 4  # the watchdog restarts the service into the new run
@@ -134,6 +148,9 @@ class Service:
             self.run = r
 
     def archive_run(self, run_id: str) -> None:
+        # The pointer's run is refused by the store; the run still playing may not be the pointer yet
+        if self.run and run_id == self.run.id:
+            raise ValueError("can't archive the run that is playing")
         self._store().archive(run_id)
 
     # -- streamer child -------------------------------------------------------------------
@@ -233,14 +250,25 @@ def main(argv: list[str] | None = None, ready: Callable[[Service, object], None]
     if args.run_dir is None:
         store = RunStore(s.data_dir)
         store.migrate_legacy(s.data_dir / "run", s.game)
+        games = {g.id: g for g in _games(s)}
+        runs = store.list()
         run = store.current()
-        if run is None:
-            run = store.create(s.game, "First run")
+        if run is None and runs:  # a lost or dangling pointer must not orphan the runs
+            run = runs[-1]
             store.set_current(run.id)
-        game = next((g for g in _games(s) if g.id == run.game), None)
-        if game is None or game.rom_path is None:
-            log.error("run %s: game %r is missing or has no matching ROM; cannot start", run.id, run.game)
-            sys.exit(2)
+            log.warning("no current run; using %s", run.id)
+        if run is None or _unplayable(games, run.game):
+            if run is not None:
+                log.warning("run %s not playable (%s); falling back", run.id, _unplayable(games, run.game))
+            run = next((r for r in reversed(runs) if not _unplayable(games, r.game)), None)
+            if run is None:
+                why = _unplayable(games, s.game)
+                if why:
+                    log.error("no playable run, and game %r cannot start (%s); exiting", s.game, why)
+                    sys.exit(2)
+                run = store.create(s.game, "First run")
+            store.set_current(run.id)
+        game = games[run.game]
         s = dataclasses.replace(s, game=run.game, rom_path=game.rom_path)
         integration_dir = game.integration_dir
     run_dir = args.run_dir or run.dir

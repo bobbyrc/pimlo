@@ -169,8 +169,8 @@ def _runs_env(tmp_path, monkeypatch):
     for gid, sha in (("Foo-GameBoy", hashlib.sha1(b"rom").hexdigest()), ("Bar-Snes", "0" * 40)):
         (root / gid).mkdir(parents=True)
         (root / gid / "rom.sha").write_text(sha)
-    monkeypatch.setattr(service, "_games", lambda s: list_games(s.data_dir / "roms", [root]))
-    monkeypatch.setattr(service, "load_settings", lambda: Settings(data_dir=tmp_path, game="Foo-GameBoy"))
+    monkeypatch.setattr(service, "_games", lambda s: list_games(s.rom_path.parent, [root]))
+    monkeypatch.setattr(service, "load_settings", lambda: Settings(data_dir=tmp_path, game="Foo-GameBoy", rom_path=tmp_path / "roms" / "a.gb"))
     monkeypatch.setattr(botmod, "build_parts", lambda s, no_laya, integration_dir=None: (FakeEmu(), SlowBrain(None, s), None))
     monkeypatch.setattr(SlowBrain, "look",
                         lambda self, inp, esc: SlowDecision("t", [], [], [], [], "m", 0.0, None, None))
@@ -226,3 +226,83 @@ def test_create_run_validates_game(tmp_path, monkeypatch):
         assert {x["name"] for x in svc.list_runs()} == {"First run", "Mine"}
 
     _main_runs(tmp_path, ready)
+
+
+def test_unplayable_current_run_falls_back_to_newest_playable(tmp_path, monkeypatch, caplog):
+    _runs_env(tmp_path, monkeypatch)
+    store = RunStore(tmp_path)
+    store.create("Foo-GameBoy", "Old")
+    bad = store.create("Bar-Snes", "Bad")
+    store.set_current(bad.id)
+    newest = store.create("Foo-GameBoy", "Newest")
+    _main_runs(tmp_path)
+    assert store.current().id == newest.id
+    assert f"run {bad.id} not playable (no matching ROM); falling back" in caplog.text
+
+
+def test_no_playable_run_and_game_exits_2(tmp_path, monkeypatch):
+    _runs_env(tmp_path, monkeypatch)
+    store = RunStore(tmp_path)
+    store.set_current(store.create("Foo-GameBoy", "Only").id)
+    (tmp_path / "roms" / "a.gb").unlink()  # the ROM disappears: nothing is playable now
+    with pytest.raises(SystemExit) as e:
+        _main_runs(tmp_path)
+    assert e.value.code == 2
+
+
+def test_missing_game_with_no_playable_run_creates_first_run_for_settings_game(tmp_path, monkeypatch):
+    _runs_env(tmp_path, monkeypatch)
+    store = RunStore(tmp_path)
+    old = store.create("Gone-GameBoy", "Old")
+    store.set_current(old.id)
+    _main_runs(tmp_path)
+    cur = store.current()
+    assert cur.name == "First run" and cur.game == "Foo-GameBoy"
+    assert old.dir.exists() and len(store.list()) == 2
+
+
+def test_dangling_pointer_uses_newest_run(tmp_path, monkeypatch, caplog):
+    _runs_env(tmp_path, monkeypatch)
+    store = RunStore(tmp_path)
+    store.create("Foo-GameBoy", "A")
+    newest = store.create("Foo-GameBoy", "B")
+    _main_runs(tmp_path)
+    assert store.current().id == newest.id
+    assert f"no current run; using {newest.id}" in caplog.text
+    assert len(store.list()) == 2  # no fresh "First run" was created
+
+
+def test_switch_run_refuses_unplayable_game(tmp_path, monkeypatch):
+    _runs_env(tmp_path, monkeypatch)
+    store = RunStore(tmp_path)
+    bad = store.create("Bar-Snes", "Bad")
+    seen = {}
+
+    def ready(svc, server):
+        with pytest.raises(ValueError, match=f"run {bad.id}: game not playable"):
+            svc.switch_run(bad.id)
+        seen["first"] = svc.run.id
+
+    _main_runs(tmp_path, ready)
+    assert store.current().id == seen["first"]  # the pointer was not written
+
+
+def test_archive_refuses_the_run_being_played_even_if_pointer_moved(tmp_path, monkeypatch):
+    _runs_env(tmp_path, monkeypatch)
+    store = RunStore(tmp_path)
+    other = store.create("Foo-GameBoy", "Second")
+
+    def ready(svc, server):
+        store.set_current(other.id)  # pointer moved, but this process still plays the first run
+        with pytest.raises(ValueError, match="can't archive the run that is playing"):
+            svc.archive_run(svc.run.id)
+        assert svc.run.dir.exists()
+
+    _main_runs(tmp_path, ready)
+
+
+def test_games_search_the_folder_of_the_rom_path(tmp_path, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(service, "list_games", lambda roms, roots: seen.update(roms=roms) or [])
+    service._games(Settings(data_dir=tmp_path / "data", rom_path=tmp_path / "elsewhere" / "x.gb"))
+    assert seen["roms"] == tmp_path / "elsewhere"

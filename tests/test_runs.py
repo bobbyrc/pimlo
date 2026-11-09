@@ -307,6 +307,25 @@ def test_list_games_hashes_each_rom_once(tmp_path, monkeypatch):
     assert len(hashed) == 2
 
 
+def test_list_games_skips_rom_that_fails_to_hash(tmp_path, monkeypatch):
+    roms = tmp_path / "roms"
+    roms.mkdir()
+    (roms / "a-bad.gb").write_bytes(b"bad")
+    (roms / "b-good.gb").write_bytes(b"good")
+    root = tmp_path / "root"
+    make_integration(root, "Good-GameBoy", hashlib.sha1(b"good").hexdigest())
+    real_sha1 = runs._sha1
+
+    def flaky(path):
+        if path.name == "a-bad.gb":
+            raise OSError("unreadable")
+        return real_sha1(path)
+
+    monkeypatch.setattr(runs, "_sha1", flaky)
+    [g] = list_games(roms, [root])
+    assert g.id == "Good-GameBoy" and g.rom_path == roms / "b-good.gb"
+
+
 def test_list_games_skips_roms_over_size_cap(tmp_path, monkeypatch):
     roms = tmp_path / "roms"
     roms.mkdir()

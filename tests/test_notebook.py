@@ -290,6 +290,25 @@ def test_vote_is_capped_at_20_and_dedupe_vote_too():
     assert n.entries["l1"].votes == 20
 
 
+@pytest.mark.parametrize("first, second", [
+    ("Press A to open the menu", "Press B to open the menu"),
+    ("Door 1 is locked", "Door 2 is locked"),
+    ("Hold A to fight the boss now", "Hold B to fight the boss now"),  # similar enough to need the button rule
+])
+def test_button_or_number_difference_is_a_new_fact(first, second):
+    n = Notebook()
+    n.apply([{"op": "add", "kind": "lesson", "text": first, "evidence": "e"}], 1.0)
+    assert n.apply([{"op": "add", "kind": "lesson", "text": second, "evidence": "e"}], 2.0) == []
+    assert [e.text for e in n.entries.values()] == [first, second]
+
+
+def test_rephrasing_with_only_filler_words_is_a_duplicate():
+    n = Notebook()
+    n.apply([{"op": "add", "kind": "lesson", "text": "Fast RIGHT then DOWN activates the cluster", "evidence": "e"}], 1.0)
+    errs = n.apply([{"op": "add", "kind": "lesson", "text": "Fast RIGHT then DOWN activates cluster", "evidence": "e"}], 2.0)
+    assert errs == ["add: already known as l1; counted as a vote"] and list(n.entries) == ["l1"]
+
+
 def test_missing_id_message_lists_at_most_40_ids():
     n = Notebook()
     for i in range(41):

@@ -66,8 +66,11 @@ def list_games(roms_dir: Path, roots: list[Path]) -> list[Game]:
     roms: dict[str, Path] = {}  # sha -> first ROM with that hash
     if found and roms_dir.is_dir():
         for p in sorted(roms_dir.iterdir()):
-            if p.is_file() and p.stat().st_size <= ROM_MAX_BYTES:
-                roms.setdefault(_sha1(p), p)
+            try:
+                if p.is_file() and p.stat().st_size <= ROM_MAX_BYTES:
+                    roms.setdefault(_sha1(p), p)
+            except OSError:
+                continue  # an unreadable file is not a ROM; it must not hide the others
 
     games = [
         Game(game_id, dir_, roms.get(sha), game_id.endswith("-GameBoy"))
