@@ -24,7 +24,7 @@ from pimlo.overlay import EventFollower, compose, render_panels
 
 TWITCH_LOG_TARGET = "rtmp://live.twitch.tv/app/<redacted>"  # the real URL holds the stream key
 BACKOFF_START, BACKOFF_MAX, HEALTHY_S = 2.0, 60.0, 300.0
-POLL_EVERY_S, JPG_EVERY_S, STOP_WAIT_S, BUS_WAIT_S = 0.5, 2.0, 5.0, 30.0
+POLL_EVERY_S, JPG_EVERY_S, STOP_WAIT_S, BUS_WAIT_S, PARENT_EVERY_S = 0.5, 2.0, 5.0, 30.0, 1.0
 
 
 def ffmpeg_args(out: str, fps: int, encoder: str) -> list[str]:
@@ -131,14 +131,21 @@ class _Streamer:
         self.log(f"start fps={self.args.fps} encoder={self.args.encoder} target={target}")
         period = 1.0 / self.args.fps
         t_end = time.monotonic() + seconds if seconds is not None else float("inf")
+        # If the service is hard-killed, its finally never runs and we are re-parented (to PID 1).
+        parent = os.getppid()
         state = last_key = panels = None
         look_key = look_png = None
-        last_render = last_poll = last_jpg = float("-inf")
+        last_render = last_poll = last_jpg = last_parent = float("-inf")
         frames, work_s = 0, 0.0
         next_tick = time.monotonic()
         try:
             while time.monotonic() < t_end:
                 now = time.monotonic()
+                if now - last_parent >= PARENT_EVERY_S:
+                    last_parent = now
+                    if os.getppid() != parent:
+                        self.log("parent exited; stopping")
+                        raise KeyboardInterrupt  # same path as SIGTERM: finally reaps ffmpeg
                 work_t0 = now
                 _, frame = bus.read()
 

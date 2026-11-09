@@ -116,6 +116,61 @@ def test_three_second_file_run_is_playable(tmp_path):
     print(f"\nmeasured avg frame-loop time at 30 fps: {avg_ms:.2f} ms")
 
 
+PARENT_CODE = (
+    "import subprocess, sys, time\n"
+    "child = subprocess.Popen([sys.executable, '-m', 'pimlo.streamer', '--run-dir', sys.argv[1],"
+    " '--fps', '30', '--out', sys.argv[2], '--encoder', 'libx264'],"
+    " stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+    "print(child.pid, flush=True)\n"
+    "time.sleep(60)\n"
+)
+
+
+def _alive(pid):
+    stat = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout
+    return bool(stat.strip()) and not stat.strip().startswith("Z")  # a zombie has exited
+
+
+def _kill_quietly(pid):
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+@needs_ffmpeg
+def test_streamer_exits_when_parent_is_killed(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    out = tmp_path / "out.flv"
+    log = run / "streamer.log"
+    bus, stop, feeder = _start_feed(run)
+    parent = subprocess.Popen(
+        [sys.executable, "-c", PARENT_CODE, str(run), str(out)], stdout=PIPE, stderr=DEVNULL, text=True
+    )
+    streamer_pid = None
+    try:
+        streamer_pid = int(parent.stdout.readline())
+        _wait_log(log, r"ffmpeg started pid=\d+")
+        parent.kill()  # SIGKILL: the parent gets no chance to clean up
+        parent.wait(timeout=5)
+        deadline = time.monotonic() + 10
+        while _alive(streamer_pid):
+            assert time.monotonic() < deadline, f"streamer {streamer_pid} still running 10 s after parent kill"
+            time.sleep(0.1)
+        assert "parent exited" in log.read_text()
+    finally:
+        stop.set()
+        feeder.join()
+        bus.close()
+        if parent.poll() is None:
+            parent.kill()
+        if streamer_pid is not None:
+            _kill_quietly(streamer_pid)
+        for ffmpeg_pid in re.findall(r"ffmpeg started pid=(\d+)", log.read_text() if log.exists() else ""):
+            _kill_quietly(int(ffmpeg_pid))
+
+
 @needs_ffmpeg
 def test_killed_ffmpeg_is_restarted(tmp_path):
     run = tmp_path / "run"
