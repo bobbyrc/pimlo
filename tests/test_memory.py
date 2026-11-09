@@ -66,7 +66,7 @@ def test_press_table_ranks_consistent_bytes_first():
     def step(name, d1, d2, d3):  # bytes 1..3 start at 10 and move by the given deltas
         return (name, {1: 10, 2: 10, 3: 10, 9: 0}, {1: 10 + d1, 2: 10 + d2, 3: 10 + d3, 9: 0})
 
-    steps = [step("RIGHT", 1, 0, 1), step("RIGHT", 1, 0, 0), step("LEFT", -1, 0, 0), step("LEFT", -1, 1, 0)]
+    steps = [step("RIGHT", 1, 0, 1), step("RIGHT", 1, 0, 0), step("LEFT", -1, 0, 0), step("LEFT", -1, 1, 0), step("A", 0, 0, 0)]
     lines = press_table(steps, NoiseFilter()).split("\n")[1:]
     # 1: consistent under both buttons; 2: changed once (RIGHT 0,0 ok; LEFT 0,+1 inconsistent); 3: RIGHT inconsistent
     assert [l[:6] for l in lines] == ["0x0001", "0x0002", "0x0003"]
