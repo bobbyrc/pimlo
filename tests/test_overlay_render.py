@@ -342,3 +342,138 @@ def test_full_state_renders_under_120_ms():
     t0 = time.perf_counter()
     ov.render_layer(s, NOW)
     assert time.perf_counter() - t0 < 0.120
+
+
+# -- viewer wording and model meta (Unit E, owner decisions A and C) ----------------------------
+
+def test_viewer_words_say_turn_not_look(monkeypatch, tmp_path):
+    assert ov._status(OverlayState(look_error="boom"))[0] == "Turn failed"
+    _ev(tmp_path / "events.jsonl", {"t": 1.0, "kind": "look_failed"})
+    assert EventFollower(tmp_path).poll(now=2.0).look_error == "turn failed"
+    titles, items = [], []
+    real_notice, real_items = ov._notice, ov._draw_items
+    monkeypatch.setattr(ov, "_notice", lambda *a: titles.append(a[6]) or real_notice(*a))
+    monkeypatch.setattr(ov, "_draw_items", lambda d, its, y: items.append(its) or real_items(d, its, y))
+    ov.render_layer(OverlayState(look_error="boom"), NOW)
+    ov.render_layer(OverlayState(looks=2), NOW)
+    ov.render_layer(OverlayState(progress=ProgressView(clock_s=1, as_of=None, splits=[], display=[],
+                                                       looks=2, presses=3)), NOW)
+    assert titles == ["Turn failed"]
+    labels = [[label for label, _ in its] for its in items]
+    assert len(labels) == 3 and all("Turns" in ls and "Looks" not in ls for ls in labels)
+
+
+def test_model_meta_shows_in_full_with_latency(monkeypatch):
+    fitted = []
+    real_fit = ov._fit
+
+    def spy(d, text, fnt, width):
+        out = real_fit(d, text, fnt, width)
+        fitted.append(out)
+        return out
+
+    monkeypatch.setattr(ov, "_fit", spy)
+    ov.render_layer(OverlayState(slow_model="ternary-bonsai-2-9b", last_latency_s=7.1), NOW)
+    assert "ternary-bonsai-2-9b" in fitted
+
+
+# -- animate (Unit E) ---------------------------------------------------------------------------
+
+def _white():
+    return np.full((ov.H, ov.W, 3), 255, np.uint8)
+
+
+def _blank_layer(**kw):
+    return ov.Layer(img=np.zeros((ov.H, ov.W, 3), np.uint8), **kw)
+
+
+def test_animate_with_no_layer_or_no_effects_changes_nothing():
+    out = _white()
+    ov.animate(out, None, 0.0)
+    ov.animate(out, _blank_layer(), 0.0)
+    assert (out == 255).all()
+
+
+def test_reveal_wipes_a_line_in_over_one_and_a_half_seconds():
+    layer = _blank_layer(reveal_lines=[(100, 100, 300, 140)], reveal_bg=(1, 2, 3), reveal_t0=10.0)
+    out = _white()
+    ov.animate(out, layer, 10.0)
+    assert (out[100:140, 100:300] == (1, 2, 3)).all()
+    out = _white()
+    ov.animate(out, layer, 11.5)
+    assert (out == 255).all()
+    out = _white()
+    ov.animate(out, layer, 10.5)
+    row = out[120, 100:300]
+    assert (row == 255).any() and (row == (1, 2, 3)).all(axis=-1).any()
+    outside = np.ones(out.shape[:2], bool)
+    outside[100:140, 100:300] = False
+    assert (out[outside] == 255).all()
+
+
+def test_keys_light_in_turn_and_the_last_one_holds():
+    lit = [np.full((10, 10, 3), 7, np.uint8), np.full((10, 10, 3), 7, np.uint8)]
+    layer = _blank_layer(keys=[(10, 10, 20, 20), (30, 10, 40, 20)], keys_lit=lit, keys_t0=0.0)
+    out = _white()
+    ov.animate(out, layer, 0.1)
+    assert (out[10:20, 10:20] == 7).all() and (out[10:20, 30:40] == 255).all()
+    out = _white()
+    ov.animate(out, layer, 0.3)
+    assert (out[10:20, 30:40] == 7).all() and (out[10:20, 10:20] == 255).all()
+    out = _white()
+    ov.animate(out, layer, 0.95)
+    assert (out[10:20, 10:40] == 255).all()
+
+
+def test_sweep_bar_stays_inside_its_track():
+    out = _white()
+    ov.animate(out, _blank_layer(sweep=(100, 50, 600, 54)), 10000.8)  # phase 0.5: bar is mid-track
+    painted = (out == np.array(ov._rgb(ov.VIOLET), np.uint8)).all(-1)
+    assert painted[50:54, 100:600].any()
+    assert painted.sum() == painted[50:54, 100:600].sum()
+
+
+def test_banner_wipe_covers_the_box_then_stops():
+    layer = _blank_layer(banner=(1224, 60, 1864, 152), banner_t0=5.0)
+    out = _white()
+    ov.animate(out, layer, 5.0)
+    assert (out[60:152, 1224:1864] == np.array(ov._rgb(ov.SURFACE), np.uint8)).all()
+    outside = np.ones(out.shape[:2], bool)
+    outside[60:152, 1224:1864] = False
+    assert (out[outside] == 255).all()
+    out = _white()
+    ov.animate(out, layer, 5.3)
+    assert (out == 255).all()
+
+
+def test_motion_never_covers_the_game_and_the_bezel_run_paints_the_edge():
+    t0 = 100.0
+    layer = _blank_layer(
+        reveal_lines=[(1224, 300, 1500, 320)], reveal_t0=t0,
+        keys=[(1300, 400, 1340, 440), (1350, 400, 1390, 440)],
+        keys_lit=[np.full((40, 40, 3), 9, np.uint8)] * 2, keys_t0=t0,
+        sweep=(1224, 500, 1864, 504), banner=(1224, 60, 1864, 152), banner_t0=t0,
+        bezel_run_t0=t0)
+    base = np.random.default_rng(1).integers(0, 256, (ov.H, ov.W, 3), dtype=np.uint8)
+    for dt in np.arange(0.0, 1.55, 0.05):
+        out = base.copy()
+        ov.animate(out, layer, t0 + dt)
+        assert np.array_equal(out[36:1044, 32:1152], base[36:1044, 32:1152]), dt
+    out = _white()
+    ov.animate(out, layer, t0 + 0.1)
+    run = (out == np.array(ov._rgb(ov.RUN_COLOR), np.uint8)).all(-1)
+    assert run[28:30].any()
+    assert not run[36:1044, 32:1152].any()
+
+
+def test_animate_on_a_composed_frame_leaves_the_cached_layer_alone():
+    s = OverlayState(goal="Find the way out", thought="a fresh thought", buttons=["UP", "A"],
+                     expect="a door", look_t=NOW)
+    layer = ov.render_layer(s, NOW)
+    cached = layer.img.copy()
+    frame = np.full((144, 160, 3), 100, np.uint8)
+    out = ov.compose(layer.img, frame)
+    before = out.copy()
+    ov.animate(out, layer, NOW)
+    assert not np.array_equal(out, before)
+    assert np.array_equal(layer.img, cached)

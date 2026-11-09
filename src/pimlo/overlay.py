@@ -37,6 +37,12 @@ FAST_WINDOW_S, STUCK_WINDOW_S, RESET_S = 60, 600, 10
 REPLY_SHOW_S = 20  # how long pimlo's reply replaces its thought on stream
 STUCK_SHOW_S, CHAT_SHOW_S, MILESTONE_SHOW_S = 60, 90, 8
 PROGRESS_POLL_S, PROGRESS_STALE_S, PROGRESS_VERSION = 2.0, 30, 1  # progress.json: re-check, stale, format
+# Data names (a later rename stream switches these to turn_start / turn / turn_failed and progress v2 "turns").
+EV_LOOK_START, EV_LOOK, EV_LOOK_FAILED = "look_start", "look", "look_failed"
+PROGRESS_LOOKS = "looks"
+REVEAL_S, KEY_STEP_S, KEY_HOLD_S = 1.5, 0.25, 0.4                     # per-frame motion, see animate()
+SWEEP_PERIOD_S, BANNER_S, RUN_S, RUN_LEN = 1.6, 0.3, 1.2, 320
+RUN_COLOR = "#b4f0e8"
 
 
 def _rgb(hex_: str) -> tuple[int, int, int]:
@@ -131,7 +137,7 @@ def _progress_view(doc: dict, reached: list, now: float) -> ProgressView:
         splits=[(label, w, t) for _, label, w, t in sorted(reached, key=lambda r: -r[3])],
         display=[(str(d["label"]), str(d["value"])) for d in display
                  if isinstance(d, dict) and "label" in d and "value" in d],
-        looks=int(totals.get("looks") or 0), presses=int(totals.get("presses") or 0),
+        looks=int(totals.get(PROGRESS_LOOKS) or 0), presses=int(totals.get("presses") or 0),
     )
 
 
@@ -326,7 +332,7 @@ class EventFollower:
     def _fold(self, kind: str, ev: dict, t: float) -> None:
         if kind == "start":
             self._start_t = t
-        elif kind == "look_start":
+        elif kind == EV_LOOK_START:
             self._thinking_since = t
             self._slow_model = ev.get("model")
             self._escalated = bool(ev.get("escalated"))
@@ -334,7 +340,7 @@ class EventFollower:
                 self._esc_reason = None
             elif self._esc_reason is None:  # the bot emits "escalate" before every escalated look
                 self._esc_reason = "stuck"
-        elif kind == "look":
+        elif kind == EV_LOOK:
             self._thinking_since = None
             self._thought = ev.get("thought") or ""
             self._goal = ev.get("goal") or None
@@ -358,9 +364,9 @@ class EventFollower:
             self._look_error = None
         elif kind == "escalate":
             self._esc_reason = "operator" if ev.get("reason") == "operator" else "stuck"
-        elif kind == "look_failed":
+        elif kind == EV_LOOK_FAILED:
             self._thinking_since = None
-            self._look_error = str(ev.get("error") or "look failed")
+            self._look_error = str(ev.get("error") or "turn failed")
         elif kind == "fast":
             self._fast_total += 1
             self._fast_t.append(t)
@@ -608,7 +614,7 @@ def _status(s: OverlayState) -> tuple[str, str, str, str]:
     if s.status == "resetting":
         return ("Resetting", AMBER, AMBER_BG, AMBER_LINE)
     if s.look_error:
-        return ("Look failed", RED, RED_BG, RED_LINE)
+        return ("Turn failed", RED, RED_BG, RED_LINE)
     if s.stuck_since is not None:
         return ("Stuck", AMBER, AMBER_BG, AMBER_LINE)
     return ("Playing", TEAL, TEAL_BG, TEAL_LINE)
@@ -817,10 +823,10 @@ def _draw_mind(img, s: OverlayState, now: float, layer: Layer) -> None:
         meta = (f"{s.last_latency_s:.1f} s", MUTED) if s.last_latency_s is not None else None
     elif s.last_latency_s is not None:
         suffix = f" · {s.last_latency_s:.1f} s"
-        head = _fit(d, model, f_mono, 300 - d.textlength(suffix, font=f_mono))
+        head = _fit(d, model, f_mono, 420 - d.textlength(suffix, font=f_mono))
         meta = ((head + suffix) if head else suffix[3:], MUTED)
     else:
-        meta = (_fit(d, model, f_mono, 300), MUTED) if model else None
+        meta = (_fit(d, model, f_mono, 420), MUTED) if model else None
     if meta:
         d.text((CX1, y + 18), meta[0], font=f_mono, fill=meta[1], anchor="rm")
     y += 36
@@ -835,7 +841,7 @@ def _draw_mind(img, s: OverlayState, now: float, layer: Layer) -> None:
         y += 32
     # body
     if s.look_error:
-        y = _notice(img, y, RED, RED_BG, RED_LINE, "x", "Last look failed", s.look_error)
+        y = _notice(img, y, RED, RED_BG, RED_LINE, "x", "Turn failed", s.look_error)
         _previous(img, y, s, now, layer)
     elif s.chat_active:
         _chat(img, y, s, now, layer)
@@ -915,12 +921,12 @@ def _draw_progress(img, s: OverlayState, now: float) -> None:
                        fill=TEAL if fresh else TEXT2, anchor="lm")
         else:
             d.text((CX0, y0 + 76), "No milestones yet", font=font("regular", 24), fill=MUTED, anchor="lm")
-        items = p.display + [("Looks", f"{p.looks:,}"), ("Presses", f"{p.presses:,}")]
+        items = p.display + [("Turns", f"{p.looks:,}"), ("Presses", f"{p.presses:,}")]
         y_items = y0 + 148
     else:
         d.text((CX0, y0 + 76), "No progress data for this run yet.", font=font("regular", 24), fill=MUTED,
                anchor="lm")
-        items = [("Looks", f"{s.looks:,}"), ("Presses", f"{s.decisions:,}")]
+        items = [("Turns", f"{s.looks:,}"), ("Presses", f"{s.decisions:,}")]
         if s.run_name:
             items.append(("Run", s.run_name))
         y_items = y0 + 108
@@ -979,3 +985,74 @@ def compose(panels: np.ndarray, frame: np.ndarray | None) -> np.ndarray:
     ox, oy = x + (w - gw) // 2, y + (h - gh) // 2
     out[oy:oy + gh, ox:ox + gw] = game
     return out
+
+
+# -- motion: per frame, numpy slice copies only (render_layer is too slow to run each frame) -------
+
+def _ease(x: float) -> float:
+    return 1 - (1 - x) ** 3
+
+
+def _paint(out: np.ndarray, box: tuple[int, int, int, int], value) -> None:
+    """Set the pixels of box (x0, y0, x1, y1, exclusive) to value, clipped to out. An array value matches the box."""
+    x0, y0, x1, y1 = box
+    cx0, cy0 = max(x0, 0), max(y0, 0)
+    cx1, cy1 = min(x1, out.shape[1]), min(y1, out.shape[0])
+    if cx0 < cx1 and cy0 < cy1:
+        if isinstance(value, np.ndarray):
+            value = value[cy0 - y0:cy1 - y0, cx0 - x0:cx1 - x0]
+        out[cy0:cy1, cx0:cx1] = value
+
+
+def _bezel_run(out: np.ndarray, frac: float) -> None:
+    """Paint a RUN_LEN px segment of the bezel edge, clockwise, starting frac (0..1) of the way round."""
+    x0, y0, x1, y1 = BEZEL
+    w, h = x1 - x0 + 1, y1 - y0 + 1
+    per = 2 * (w + h)
+    d0 = int(per * frac)
+    colour = _rgb(RUN_COLOR)
+    # (start distance, length, local [a, b) -> (rows, cols)) for the top, right, bottom and left edges
+    edges = (
+        (0, w, lambda a, b: (slice(y0, y0 + 2), slice(x0 + a, x0 + b))),
+        (w, h, lambda a, b: (slice(y0 + a, y0 + b), slice(x1 - 1, x1 + 1))),
+        (w + h, w, lambda a, b: (slice(y1 - 1, y1 + 1), slice(x1 + 1 - b, x1 + 1 - a))),
+        (2 * w + h, h, lambda a, b: (slice(y1 + 1 - b, y1 + 1 - a), slice(x0, x0 + 2))),
+    )
+    for start, length, paint in edges:
+        for shift in (0, -per):  # the segment wraps past the top-left corner
+            a = max(start, d0 + shift)
+            b = min(start + length, d0 + RUN_LEN + shift)
+            if a < b:
+                out[paint(a - start, b - start)] = colour
+
+
+def animate(out: np.ndarray, layer: Layer | None, now: float) -> None:
+    """Apply the time-based effects of `layer` to the composed frame `out` in place. numpy only; never raises for any
+    Layer that render_layer produces; does nothing when layer is None."""
+    if layer is None:
+        return
+    if layer.reveal_t0 is not None and 0 <= now - layer.reveal_t0 < REVEAL_S:
+        shown = sum(x1 - x0 for x0, _, x1, _ in layer.reveal_lines) * _ease((now - layer.reveal_t0) / REVEAL_S)
+        for x0, y0, x1, y1 in layer.reveal_lines:
+            if shown >= x1 - x0:
+                shown -= x1 - x0
+                continue
+            _paint(out, (x0 + int(shown), y0, x1, y1), layer.reveal_bg)
+            shown = 0  # the later lines are still fully covered
+    n = min(len(layer.keys), len(layer.keys_lit))
+    if layer.keys_t0 is not None and n and 0 <= now - layer.keys_t0 < n * KEY_STEP_S + KEY_HOLD_S:
+        i = min(int((now - layer.keys_t0) / KEY_STEP_S), n - 1)  # the last key holds past the others
+        _paint(out, layer.keys[i], layer.keys_lit[i])
+    if layer.sweep is not None:
+        x0, y0, x1, y1 = layer.sweep
+        tw = x1 - x0
+        bw = int(tw * 0.22)
+        phase = (now % SWEEP_PERIOD_S) / SWEEP_PERIOD_S
+        bx = x0 - bw + int((tw + bw) * phase)
+        _paint(out, (max(x0, bx), y0, min(x1, bx + bw), y1), _rgb(VIOLET))
+    if layer.banner is not None and layer.banner_t0 is not None and 0 <= now - layer.banner_t0 < BANNER_S:
+        x0, y0, x1, y1 = layer.banner
+        cut = x0 + int((x1 - x0) * _ease((now - layer.banner_t0) / BANNER_S))
+        _paint(out, (cut, y0, x1, y1), _rgb(SURFACE))
+    if layer.bezel_run_t0 is not None and 0 <= now - layer.bezel_run_t0 < RUN_S:
+        _bezel_run(out, (now - layer.bezel_run_t0) / RUN_S)
