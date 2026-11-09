@@ -118,7 +118,10 @@ def load_probe(integration_dir: Path | None) -> Probe | None:
         return None
     try:
         mod = importlib.import_module(json.loads(decl.read_text(encoding="utf-8"))["module"])
-        return Probe(fn=mod.probe, catalog=list(mod.CATALOG))
+        catalog = [{"id": e["id"], "label": str(e.get("label", e["id"])),
+                    "kind": str(e.get("kind", "other"))}
+                   for e in mod.CATALOG if isinstance(e, dict) and isinstance(e.get("id"), str)]
+        return Probe(fn=mod.probe, catalog=catalog)
     except Exception as e:  # a broken integration must not stop the bot at startup
         msg = f"progress probe failed to load from {decl}: {type(e).__name__}: {e}"
         return Probe(fn=_broken(msg), catalog=[])
@@ -159,6 +162,7 @@ class ProgressCollector:
                  on_error: Callable[[str], None] = lambda msg: None, clock=time.time):
         self.run_dir = Path(run_dir)
         self.probe = probe
+        self.catalog = list(probe.catalog) if probe is not None else []  # kept if the probe is disabled
         self.on_error = on_error
         self.clock = clock
         self.probe_error: str | None = None
@@ -258,9 +262,7 @@ class ProgressCollector:
 
     def _milestones(self) -> list[dict]:
         out, seen = [], set()
-        for entry in (self.probe.catalog if self.probe is not None else []):
-            if not isinstance(entry.get("id"), str):
-                continue
+        for entry in self.catalog:
             rid = entry["id"]
             out.append({"id": rid, "label": entry.get("label", rid), "kind": entry.get("kind", "other"),
                         "reached": self.milestones.get(rid)})

@@ -329,3 +329,44 @@ def test_load_probe_module_raising_at_import_gives_failing_probe(tmp_path, monke
     (tmp_path / "progress_probe.json").write_text('{"module": "raises_at_import_probe_mod"}')
     monkeypatch.syspath_prepend(str(tmp_path))
     _assert_broken_declaration_keeps_totals(tmp_path)
+
+
+def test_load_probe_skips_malformed_catalog_entries(tmp_path, monkeypatch):
+    (tmp_path / "malformed_catalog_probe_mod.py").write_text(
+        'CATALOG = [None, 3, {"id": "ok", "label": "OK", "kind": "story"}]\n'
+        "def probe(memory):\n    return {}\n")
+    (tmp_path / "progress_probe.json").write_text('{"module": "malformed_catalog_probe_mod"}')
+    monkeypatch.syspath_prepend(str(tmp_path))
+    p = load_probe(tmp_path)
+    assert p.catalog == [{"id": "ok", "label": "OK", "kind": "story"}]
+
+
+def test_non_iterable_catalog_gives_failing_probe(tmp_path, monkeypatch):
+    (tmp_path / "bad_catalog_probe_mod.py").write_text(
+        "CATALOG = 5\ndef probe(memory):\n    return {}\n")
+    (tmp_path / "progress_probe.json").write_text('{"module": "bad_catalog_probe_mod"}')
+    monkeypatch.syspath_prepend(str(tmp_path))
+    p = load_probe(tmp_path)
+    c = ProgressCollector(tmp_path, p, clock=Clock())
+    c.observe(PROBE_EVERY_FRAMES, {})
+    assert "failed to load" in read_doc(tmp_path)["probe_error"]
+
+
+def test_catalog_kept_after_probe_is_disabled(tmp_path):
+    calls = []
+
+    def flaky(memory):
+        calls.append(1)
+        if len(calls) >= 2:
+            raise ValueError("late")
+        return {}
+
+    c = ProgressCollector(tmp_path, Probe(fn=flaky, catalog=CAT),
+                          on_error=lambda msg: None, clock=Clock())
+    c.observe(PROBE_EVERY_FRAMES, {})
+    c.observe(2 * PROBE_EVERY_FRAMES, {})  # raises here; the probe is disabled
+    c.flush()
+    doc = read_doc(tmp_path)
+    assert doc["game_probe"] is False
+    assert [(m["id"], m["label"]) for m in doc["milestones"]] == [
+        ("first_badge", "First badge"), ("rival", "Rival")]
