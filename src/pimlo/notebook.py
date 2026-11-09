@@ -1,0 +1,191 @@
+"""The bot's notebook: beliefs, lessons, places, a goal, routines, named memory values, a fast question.
+
+An LLM edits it through structured ops; every op is validated and a bad one is rejected with a
+short reason (fed back to the model), never raised. Knows nothing about any game.
+"""
+
+import json
+import os
+import re
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from pimlo.buttons import Press
+from pimlo.fast_brain import FastQuestion, TemplateError, fill
+from pimlo.memory import REGIONS
+
+BUTTONS = ("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT")
+KINDS = {"belief": "b", "lesson": "l", "place": "p"}
+MAX_PRESSES = 12
+_NAME = re.compile(r"[a-z_][a-z0-9_]*")
+
+
+@dataclass
+class Entry:
+    id: str
+    kind: str
+    text: str
+    evidence: str
+    votes: int
+    created: float
+    confirmed: float
+
+
+def parse_address(value) -> int:
+    """'0xC000' or an int -> address inside the console's mapped memory, else ValueError."""
+    try:
+        addr = int(value, 0) if isinstance(value, str) else value
+    except ValueError:
+        addr = None
+    if not isinstance(addr, int) or isinstance(addr, bool):
+        raise ValueError(f"bad address {value!r}")
+    if not any(s <= addr < s + n for s, n in REGIONS["GameBoy"]):
+        raise ValueError(f"address 0x{addr:04X} is not in mapped memory")
+    return addr
+
+
+def _str(op: dict, key: str) -> str:
+    v = op.get(key)
+    if not isinstance(v, str) or not v.strip():
+        raise ValueError(f"{key} must be a non-empty string")
+    return v
+
+
+def _press(d) -> Press:
+    if not isinstance(d, dict) or not isinstance(d.get("buttons"), list):
+        raise ValueError(f"bad press {d!r}")
+    hold, wait = d.get("hold"), d.get("wait")
+    if not all(isinstance(b, str) for b in d["buttons"]) or not all(
+        isinstance(x, int) and not isinstance(x, bool) for x in (hold, wait)
+    ):
+        raise ValueError(f"bad press {d!r}")
+    p = Press(frozenset(d["buttons"]), hold, wait)
+    p.validate(BUTTONS)
+    return p
+
+
+class Notebook:
+    def __init__(self, cap_chars: int = 6000) -> None:
+        self.cap_chars = cap_chars
+        self.entries: dict[str, Entry] = {}
+        self.goal = ""
+        self.routines: dict[str, list[Press]] = {}
+        self.named: dict[str, int] = {}
+        self.fast: FastQuestion | None = None
+        self._next = {p: 1 for p in KINDS.values()}
+
+    def apply(self, ops: list[dict], now: float) -> list[str]:
+        errors = []
+        for op in ops:
+            try:
+                self._apply_one(op, now)
+            except (ValueError, TemplateError) as e:
+                name = op.get("op") if isinstance(op, dict) else None
+                errors.append(f"{name or 'op'}: {e}")
+        return errors
+
+    def _apply_one(self, op, now: float) -> None:
+        if not isinstance(op, dict):
+            raise ValueError(f"not an object: {op!r}")
+        kind = op.get("op")
+        if kind == "add":
+            k = op.get("kind")
+            if k not in KINDS:
+                raise ValueError(f"kind must be one of {sorted(KINDS)}")
+            text, evidence = _str(op, "text"), _str(op, "evidence")
+            prefix = KINDS[k]
+            eid = f"{prefix}{self._next[prefix]}"
+            self._next[prefix] += 1
+            self.entries[eid] = Entry(eid, k, text, evidence, 2, now, now)
+        elif kind == "vote":
+            e = self.entries.get(op.get("id"))
+            if e is None:
+                raise ValueError(f"no entry {op.get('id')!r}")
+            delta = op.get("delta")
+            if delta not in (1, -1) or isinstance(delta, bool):
+                raise ValueError("delta must be 1 or -1")
+            e.votes += delta
+            if delta == 1:
+                e.confirmed = now
+            if e.votes <= 0:
+                del self.entries[e.id]
+        elif kind == "forget":
+            if self.entries.pop(op.get("id"), None) is None:
+                raise ValueError(f"no entry {op.get('id')!r}")
+        elif kind == "goal":
+            self.goal = _str(op, "text")
+        elif kind == "routine":
+            name, presses = _str(op, "name"), op.get("presses")
+            if not isinstance(presses, list) or not 1 <= len(presses) <= MAX_PRESSES:
+                raise ValueError(f"presses must be a list of 1-{MAX_PRESSES}")
+            self.routines[name] = [_press(p) for p in presses]
+        elif kind == "name":
+            name = _str(op, "name")
+            if not _NAME.fullmatch(name):
+                raise ValueError(f"name {name!r} must be lowercase letters, digits, underscores")
+            self.named[name] = parse_address(op.get("address"))
+        elif kind == "fast":
+            q, options = _str(op, "question"), op.get("options")
+            if not isinstance(options, dict) or not options:
+                raise ValueError("options must be a non-empty object")
+            zeros = dict.fromkeys(self.named, 0)
+            for b, t in options.items():
+                if b not in BUTTONS or not isinstance(t, str):
+                    raise ValueError(f"bad option {b!r}: {t!r}")
+                fill(t, zeros)
+            fill(q, zeros)
+            self.fast = FastQuestion(q, dict(options))
+        elif kind == "clear_fast":
+            self.fast = None
+        else:
+            raise ValueError(f"unknown op {kind!r}")
+
+    def _full(self) -> str:
+        lines = [f"Goal: {self.goal or '(none)'}"]
+        for k in KINDS:
+            es = [e for e in self.entries.values() if e.kind == k]
+            if es:
+                lines.append(f"{k.capitalize()}s:")
+                lines += [f"{e.id} [{e.votes}] {e.text} ({e.evidence})" for e in es]
+        if self.routines:
+            lines.append("Routines:")
+            for n, ps in self.routines.items():
+                lines.append(f"{n}: " + ", ".join(f"{'+'.join(sorted(p.buttons))} hold {p.hold} wait {p.wait}" for p in ps))
+        if self.named:
+            lines.append("Named values: " + ", ".join(f"{n}=0x{a:04X}" for n, a in self.named.items()))
+        if self.fast:
+            lines.append(f"Fast question: {self.fast.question} " + json.dumps(self.fast.options))
+        return "\n".join(lines)
+
+    def render(self) -> str:
+        return self._full()[: self.cap_chars]  # truncation is only a backstop; enforce_cap drops entries
+
+    def enforce_cap(self) -> list[str]:
+        dropped = []
+        while self.entries and len(self._full()) > self.cap_chars:
+            worst = min(self.entries.values(), key=lambda e: (e.votes, e.created))
+            del self.entries[worst.id]
+            dropped.append(worst.id)
+        return dropped
+
+    def save(self, path: Path) -> None:
+        data = {
+            "cap_chars": self.cap_chars, "goal": self.goal, "next": self._next,
+            "entries": [asdict(e) for e in self.entries.values()],
+            "routines": {n: [{"buttons": sorted(p.buttons), "hold": p.hold, "wait": p.wait} for p in ps]
+                         for n, ps in self.routines.items()},
+            "named": self.named, "fast": asdict(self.fast) if self.fast else None,
+        }
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data))
+        os.replace(tmp, path)
+
+    @classmethod
+    def load(cls, path: Path) -> "Notebook":
+        d = json.loads(path.read_text())
+        n = cls(d["cap_chars"])
+        n.goal, n._next, n.named = d["goal"], d["next"], d["named"]
+        n.entries = {e["id"]: Entry(**e) for e in d["entries"]}
+        n.routines = {k: [_press(p) for p in ps] for k, ps in d["routines"].items()}
+        n.fast = FastQuestion(**d["fast"]) if d["fast"] else None
+        return n
