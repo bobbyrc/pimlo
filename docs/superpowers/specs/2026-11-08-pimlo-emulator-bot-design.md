@@ -54,7 +54,10 @@ specific to Pokémon.
 | The console's raw memory, unlabelled — as "which bytes changed", as raw bytes from any address range the slow brain asks for, and as values at addresses its own notebook has named | Yes (owner's decision) |
 | Its own notebook | Yes — it is the only place game knowledge lives |
 | Owner's rules: it is playing a video game on a console with these buttons; its name is "pimlo" whenever a game asks; save your progress regularly; mistakes stand, there are no do-overs | Yes — these are rules, not hints |
-| The game's title, any walkthrough, labelled memory, goal lists, routines, helpers | No |
+| Generic aids that know nothing about any game: a faint grid overlay on screenshots sent to the slow brain, and a "screen changed / didn't change" signal | Yes (owner's decision, after research) |
+| A stuck flag: generic counters (same buttons repeated, screen unchanged, named values unchanged) that only force a fresh slow-brain look — the code never picks moves | Yes (owner's decision) |
+| Button routines the slow brain wrote into its notebook as text, replayed by name | Yes, text only — no code written by the bot (owner's decision) |
+| The game's title, any walkthrough, labelled memory, goal lists, our routines, game-aware helpers | No |
 
 The models already know about Pokémon from their training data. That can't be removed and is
 accepted; nothing in pimlo adds to it.
@@ -232,6 +235,9 @@ slow brain, teal = fast brain.
 - The bot saves in-game regularly (as a rule it is told, not a routine it is given).
 - Admin web UI with live video, restart stream, configure models, reset emulator.
 - v1 success = 24 h untouched + visible learning; Brock is a milestone.
+- After the research report (`reports/LLM agents playing Pokémon.md`): a code-raised stuck flag that
+  only forces a fresh slow-brain look; bot-written text routines replayed by name (no bot-written
+  code); a grid overlay on slow-brain screenshots and a screen-changed signal.
 
 ## My calls (owner to check)
 
