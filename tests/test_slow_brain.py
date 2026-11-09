@@ -7,7 +7,7 @@ import pytest
 from pimlo.config import Settings
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
 from pimlo.planner_client import PlannerError, PlanResult
-from pimlo.slow_brain import SYSTEM, LookInput, SlowBrain, build_prompt, parse, serve_reads
+from pimlo.slow_brain import SCHEMA, SYSTEM, LookInput, SlowBrain, Turn, build_prompt, parse, serve_reads
 
 GAME_WORDS = re.compile(r"\b(pok[eé]mon|gym|trainer|route|badge|oak|pallet|red|blue|town|battle)\b", re.I)
 
@@ -118,3 +118,50 @@ def test_reasoning_always_off():
 
 def test_serve_reads_unmapped():
     assert serve_reads({0xC000: 0xAB, 0xC001: 1}, [(0xC000, 3)]) == "C000: AB 01 unmapped"
+
+
+def test_schema_has_optional_expect():
+    assert SCHEMA["properties"]["expect"] == {"type": "string"}
+    assert "expect" not in SCHEMA["required"]
+
+
+def test_parse_reads_expect():
+    assert parse({"thought": "", "presses": [], "expect": "menu opens"}, Notebook(), BUTTONS).expect == "menu opens"
+    assert parse({"thought": "", "presses": []}, Notebook(), BUTTONS).expect == ""
+    for bad in (5, None, ["x"]):
+        d = parse({"thought": "", "presses": [], "expect": bad}, Notebook(), BUTTONS)
+        assert d.expect == "" and d.problems == []
+
+
+def _turn(i, **kw):
+    d = dict(thought=f"thought {i}", buttons=["A"], expect=f"expect {i}", screen_changed=True, notebook=[])
+    d.update(kw)
+    return Turn(**d)
+
+
+def test_prompt_turns_exact_format():
+    t = _turn(0, thought="look at it", buttons=["A", "B+UP"], expect="menu opens", screen_changed=True,
+              notebook=["add lesson: x", "vote l3 +1"])
+    u = _turn(1, thought="wait", buttons=["START"], expect="", screen_changed=None, notebook=[])
+    text, _ = build_prompt(inp(recent_turns=[t, u]))
+    assert "Your recent turns (oldest first):\n" in text
+    assert ("- thought: look at it | pressed: A, B+UP | expected: menu opens | screen changed after: yes"
+            " | notebook: add lesson: x; vote l3 +1\n"
+            "- thought: wait | pressed: START | expected: - | screen changed after: not yet | notebook: -") in text
+
+
+def test_prompt_turns_last_six_and_truncated():
+    turns = [_turn(i, thought="t" * 200, expect="e" * 200) for i in range(8)]
+    text, _ = build_prompt(inp(recent_turns=turns))
+    section = text.split("Your recent turns (oldest first):\n")[1].split("\n\n")[0]
+    lines = section.split("\n")
+    assert len(lines) == 6
+    assert lines[0].startswith("- thought: " + "t" * 160 + " | ") and "t" * 161 not in lines[0]
+    assert ("expected: " + "e" * 120 + " |") in lines[0] and "e" * 121 not in lines[0]
+
+
+def test_prompt_turns_section_after_notebook_and_absent_when_empty():
+    text, _ = build_prompt(inp(recent_turns=[_turn(0)]))
+    assert text.index("Your notebook:") < text.index("Your recent turns") < text.index("Your last actions:")
+    text2, _ = build_prompt(inp(recent_turns=[]))
+    assert "Your recent turns" not in text2

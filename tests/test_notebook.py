@@ -1,8 +1,10 @@
+from dataclasses import asdict
+
 import pytest
 
 from pimlo.buttons import Press
 from pimlo.fast_brain import FastQuestion
-from pimlo.notebook import Notebook, _press
+from pimlo.notebook import Entry, Notebook, _press, describe_op, parse_address
 
 EMPTY = "each option must describe the game state in which that button is right; empty options give the fast helper nothing to choose between"
 TWO = "a fast question needs at least 2 options to choose between"
@@ -58,7 +60,7 @@ def test_good_ops():
 
 def test_cap_drops_lowest_votes_first():
     n = Notebook(cap_chars=300)
-    for i in range(20): n.apply([{"op": "add", "kind": "lesson", "text": f"lesson {i} " * 3, "evidence": "e"}], float(i))
+    for i in range(20): n.apply([{"op": "add", "kind": "lesson", "text": f"{chr(97 + i) * 4} lesson " * 3, "evidence": "e"}], float(i))
     n.apply([{"op": "vote", "id": "l20", "delta": 1}], 30.0)
     dropped = n.enforce_cap(); assert "l20" in n.entries and dropped and len(n.render()) <= 300
 
@@ -83,7 +85,7 @@ def test_round_trip(tmp_path):
     assert set(m.entries) == {"p1", "p2"}
 
 
-JUNK = [5, None, {}, [], ["b1"], {"a": 1}, 1.5, True]
+JUNK = [0, None, {}, [], ["b1"], {"a": 1}, 1.5, True]  # 0: a vote delta of 0 is junk, any other int is a valid vote
 GOOD = {
     "add": {"kind": "belief", "text": "t", "evidence": "e"}, "vote": {"id": "b1", "delta": 1},
     "forget": {"id": "b1"}, "goal": {"text": "g"},
@@ -151,8 +153,8 @@ def test_enforce_cap_keeps_lessons_when_routines_are_full():
     n = Notebook()
     for i in range(40):
         n.apply([{"op": "routine", "name": f"r{i}", "presses": [{"buttons": ["A", "B"], "hold": 8, "wait": 0}] * 12}], 1.0)
-    for i in range(5):
-        n.apply([{"op": "add", "kind": "lesson", "text": f"lesson {i}", "evidence": "e"}], 1.0)
+    for w in ["apple", "banana", "cherry", "durian", "elderberry"]:
+        n.apply([{"op": "add", "kind": "lesson", "text": f"{w} rule", "evidence": "e"}], 1.0)
     assert n.enforce_cap() == []
     assert sum(e.kind == "lesson" for e in n.entries.values()) == 5
 
@@ -193,3 +195,280 @@ def test_accepts_fast_question_with_a_named_byte():
     assert n.fast == FastQuestion("Which button moves x toward 40?",
                                   {"RIGHT": "x is {x}, which is below 40", "LEFT": "x is {x}, which is above 40"})
     assert n.apply([{"op": "fast", "question": "x is {x+1}. Which?", "options": {"UP": "up", "DOWN": "down"}}], 2.0) == []
+
+
+def _state(n):
+    return {k: asdict(v) for k, v in n.entries.items()}
+
+
+def _lessons(n, *texts):
+    for i in range(0, len(texts), 2):  # at most 2 new entries per apply()
+        n.apply([{"op": "add", "kind": "lesson", "text": t, "evidence": "e"} for t in texts[i:i + 2]], 1.0)
+
+
+def test_edit_replaces_text_keeps_votes_and_confirms():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north")
+    n.apply([{"op": "vote", "id": "l1", "delta": 1}], 2.0)
+    assert n.apply([{"op": "edit", "id": "l1", "text": "wall blocks north", "evidence": "look 9"}], 5.0) == []
+    e = n.entries["l1"]
+    assert (e.text, e.evidence, e.votes, e.confirmed) == ("wall blocks north", "look 9", 3, 5.0)
+
+
+def test_edit_missing_id_lists_current_ids_and_changes_nothing():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north", "rapid button presses fix menus")
+    before = _state(n)
+    assert n.apply([{"op": "edit", "id": "l9", "text": "x", "evidence": "e"}], 2.0) == [
+        "edit: no entry 'l9' (merged or dropped?); current ids: l1, l2"]
+    assert _state(n) == before
+
+
+def test_merge_sums_votes_keeps_first_id_and_deletes_the_rest():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north", "rapid button presses fix menus", "menu text needs confirm")
+    n.apply([{"op": "vote", "id": "l2", "delta": 1}], 2.0)
+    errs = n.apply([{"op": "merge", "ids": ["l2", "l1", "l3"], "text": "menus and walls", "evidence": "looks"}], 3.0)
+    assert errs == []
+    assert list(n.entries) == ["l2"]
+    e = n.entries["l2"]
+    assert (e.text, e.evidence, e.votes, e.confirmed) == ("menus and walls", "looks", 7, 3.0)
+
+
+def test_merge_caps_summed_votes_at_20():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north", "rapid button presses fix menus")
+    n.entries["l1"].votes, n.entries["l2"].votes = 15, 12
+    assert n.apply([{"op": "merge", "ids": ["l1", "l2"], "text": "t", "evidence": "e"}], 2.0) == []
+    assert n.entries["l1"].votes == 20
+
+
+@pytest.mark.parametrize("ids, msg", [
+    (["l1"], "merge: merge needs at least 2 ids"),
+    (["l1", "l1"], "merge: merge needs at least 2 ids"),
+    (["l1", "p1"], "merge: merge ids must all be one kind"),
+    (["l1", "l9"], "merge: no entry 'l9' (merged or dropped?); current ids: l1, p1"),
+    ("l1", "merge: ids must be a list of id strings"),
+])
+def test_merge_errors_change_nothing(ids, msg):
+    n = Notebook()
+    _lessons(n, "wall blocks the way north")
+    n.apply([{"op": "add", "kind": "place", "text": "north gate", "evidence": "e"}], 1.0)
+    before = _state(n)
+    assert n.apply([{"op": "merge", "ids": ids, "text": "t", "evidence": "e"}], 2.0) == [msg]
+    assert _state(n) == before
+
+
+def test_duplicate_is_counted_as_a_vote_not_added():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north")
+    errs = n.apply([{"op": "add", "kind": "lesson", "text": "wall blocks the way north now", "evidence": "e"}], 4.0)
+    assert errs == ["add: already known as l1; counted as a vote"]
+    assert list(n.entries) == ["l1"] and n.entries["l1"].votes == 3 and n.entries["l1"].confirmed == 4.0
+
+
+def test_non_duplicate_is_still_added():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north")
+    assert n.apply([{"op": "add", "kind": "lesson", "text": "rapid button presses fix menus", "evidence": "e"}], 2.0) == []
+    assert list(n.entries) == ["l1", "l2"]
+
+
+def test_duplicate_only_matches_the_same_kind():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north")
+    assert n.apply([{"op": "add", "kind": "place", "text": "wall blocks the way north", "evidence": "e"}], 2.0) == []
+    assert set(n.entries) == {"l1", "p1"}
+
+
+def test_vote_is_capped_at_20_and_dedupe_vote_too():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north")
+    for i in range(30):
+        assert n.apply([{"op": "vote", "id": "l1", "delta": 1}], 2.0 + i) == []
+    assert n.entries["l1"].votes == 20
+    n.apply([{"op": "add", "kind": "lesson", "text": "wall blocks the way north now", "evidence": "e"}], 50.0)
+    assert n.entries["l1"].votes == 20
+
+
+@pytest.mark.parametrize("first, second", [
+    ("Press A to open the menu", "Press B to open the menu"),
+    ("Door 1 is locked", "Door 2 is locked"),
+    ("Hold A to fight the boss now", "Hold B to fight the boss now"),  # similar enough to need the button rule
+])
+def test_button_or_number_difference_is_a_new_fact(first, second):
+    n = Notebook()
+    n.apply([{"op": "add", "kind": "lesson", "text": first, "evidence": "e"}], 1.0)
+    assert n.apply([{"op": "add", "kind": "lesson", "text": second, "evidence": "e"}], 2.0) == []
+    assert [e.text for e in n.entries.values()] == [first, second]
+
+
+def test_rephrasing_with_only_filler_words_is_a_duplicate():
+    n = Notebook()
+    n.apply([{"op": "add", "kind": "lesson", "text": "Fast RIGHT then DOWN activates the cluster", "evidence": "e"}], 1.0)
+    errs = n.apply([{"op": "add", "kind": "lesson", "text": "Fast RIGHT then DOWN activates cluster", "evidence": "e"}], 2.0)
+    assert errs == ["add: already known as l1; counted as a vote"] and list(n.entries) == ["l1"]
+
+
+def test_missing_id_message_lists_at_most_40_ids():
+    n = Notebook()
+    for i in range(41):
+        n.entries[f"l{i + 1}"] = Entry(f"l{i + 1}", "lesson", "t", "e", 2, 1.0, 1.0)
+    ids = ", ".join(f"l{i}" for i in range(1, 41))
+    assert n.apply([{"op": "vote", "id": "l99", "delta": 1}], 2.0) == [
+        f"vote: no entry 'l99' (merged or dropped?); current ids: {ids}"]
+    assert n.apply([{"op": "forget", "id": "l99"}], 2.0) == [
+        f"forget: no entry 'l99' (merged or dropped?); current ids: {ids}"]
+
+
+def test_missing_id_message_when_notebook_is_empty():
+    assert Notebook().apply([{"op": "forget", "id": "l1"}], 1.0) == [
+        "forget: no entry 'l1' (merged or dropped?); current ids: none"]
+
+
+@pytest.mark.parametrize("op, text", [
+    ({"op": "add", "kind": "lesson", "text": "hello world", "evidence": "e"}, "add lesson: hello world"),
+    ({"op": "vote", "id": "l3", "delta": 1}, "vote l3 +1"),
+    ({"op": "vote", "id": "l3", "delta": -1}, "vote l3 -1"),
+    ({"op": "edit", "id": "l3", "text": "new", "evidence": "e"}, "edit l3: new"),
+    ({"op": "merge", "ids": ["l3", "l7"], "text": "t", "evidence": "e"}, "merge l3,l7 → l3"),
+    ({"op": "forget", "id": "l3"}, "forget l3"),
+    ({"op": "goal", "text": "explore"}, "goal: explore"),
+    ({"op": "routine", "name": "walk", "presses": []}, "routine walk"),
+    ({"op": "name", "name": "x", "address": 0xC0F3}, "name x = C0F3"),
+    ({"op": "fast", "question": "which?", "options": {}}, "fast: which?"),
+    ({"op": "clear_fast"}, "clear fast"),
+    ({"op": "teleport"}, "?"),
+])
+def test_describe_op_for_every_kind(op, text):
+    assert describe_op(op) == text
+
+
+def test_describe_op_truncates_long_text_to_80_chars():
+    s = describe_op({"op": "add", "kind": "lesson", "text": "x" * 300, "evidence": "e"})
+    assert len(s) <= 80 and s.startswith("add lesson: x") and s.endswith("…")
+
+
+@pytest.mark.parametrize("junk", [5, None, [], "add", 1.5, True, {}, {"op": None}, {"op": ["x"]},
+                                  {"op": "merge", "ids": 5}, {"op": "vote", "delta": {"a": 1}},
+                                  {"op": "name", "name": None, "address": [1]}])
+def test_describe_op_never_raises(junk):
+    s = describe_op(junk)
+    assert isinstance(s, str) and len(s) <= 80
+
+
+@pytest.mark.parametrize("addr", ["C0F3", "c0f3", "0xC0F3", "0XC0F3", " C0F3 ", 0xC0F3])
+def test_parse_address_accepts_hex_with_or_without_prefix(addr):
+    assert parse_address(addr) == 0xC0F3
+
+
+@pytest.mark.parametrize("addr", ["ZZ", "", "0x", "C0F3A", "-1"])
+def test_parse_address_rejects_non_hex(addr):
+    with pytest.raises(ValueError, match="^bad address .*: use 4 hex digits like C0F3$"):
+        parse_address(addr)
+
+
+def test_parse_address_still_requires_mapped_memory():
+    with pytest.raises(ValueError, match="is not in mapped memory"):
+        parse_address("0100")
+    with pytest.raises(ValueError, match="bad address True"):
+        parse_address(True)
+
+
+def test_name_op_accepts_hex_without_prefix():
+    n = Notebook()
+    assert n.apply([{"op": "name", "name": "hp", "address": "C0F3"}], 1.0) == []
+    assert n.named == {"hp": 0xC0F3}
+
+
+def _old_lessons(n, count, votes_of):
+    for i in range(1, count + 1):
+        n.apply([{"op": "add", "kind": "lesson", "text": f"lesson {chr(96 + i) * 3} rule", "evidence": "e"}], float(i))
+        n.entries[f"l{i}"].votes = votes_of(i)
+
+
+def test_enforce_cap_protects_new_entries_over_high_vote_old_ones():
+    n = Notebook()
+    _old_lessons(n, 10, lambda i: 10 + i)  # l1 has the fewest votes, l10 the most
+    n.cap_chars = len(n._full())  # exactly full
+    n.apply([{"op": "add", "kind": "lesson", "text": "fresh rule about doors", "evidence": "e"}], 100.0)
+    dropped = n.enforce_cap()
+    assert "l11" in n.entries and dropped[0] == "l1"
+    assert len(n.render()) <= n.cap_chars
+
+
+def test_enforce_cap_drops_oldest_protected_when_only_protected_remain():
+    n = Notebook()
+    _old_lessons(n, 5, lambda i: 5)
+    n.cap_chars = len(n._full()) - 1
+    assert n.enforce_cap() == ["l1"]
+    assert list(n.entries) == ["l2", "l3", "l4", "l5"]
+
+
+def test_load_clamps_votes_to_cap(tmp_path):
+    n = Notebook()
+    n.apply([{"op": "add", "kind": "belief", "text": "door opens north", "evidence": "e"}], 1.0)
+    n.entries["b1"].votes = 22
+    p = tmp_path / "nb.json"
+    n.save(p)
+    assert Notebook.load(p).entries["b1"].votes == 20
+
+
+def test_vote_stops_at_cap():
+    n = Notebook()
+    n.apply([{"op": "add", "kind": "belief", "text": "door opens north", "evidence": "e"}], 1.0)
+    n.entries["b1"].votes = 20
+    n.apply([{"op": "vote", "id": "b1", "delta": 1}], 2.0)
+    assert n.entries["b1"].votes == 20
+
+
+def test_third_new_entry_in_one_turn_is_rejected():
+    n = Notebook()
+    errs = n.apply([{"op": "add", "kind": "lesson", "text": "alpha beta gamma", "evidence": "e"},
+                    {"op": "add", "kind": "lesson", "text": "delta epsilon zeta", "evidence": "e"},
+                    {"op": "add", "kind": "lesson", "text": "eta theta iota", "evidence": "e"}], 1.0)
+    assert errs == ["add: at most 2 new entries per turn; vote, edit or merge existing ones instead"]
+    assert sorted(e.text for e in n.entries.values()) == ["alpha beta gamma", "delta epsilon zeta"]
+
+
+def test_dedupe_as_vote_does_not_use_the_turn_limit():
+    n = Notebook()
+    errs = n.apply([{"op": "add", "kind": "lesson", "text": "alpha beta gamma", "evidence": "e"},
+                    {"op": "add", "kind": "lesson", "text": "delta epsilon zeta", "evidence": "e"},
+                    {"op": "add", "kind": "lesson", "text": "alpha beta gamma", "evidence": "e"}], 1.0)
+    assert errs == ["add: already known as l1; counted as a vote"]
+    assert n.entries["l1"].votes == 3 and len(n.entries) == 2
+    n.apply([{"op": "add", "kind": "lesson", "text": "eta theta iota", "evidence": "e"}], 2.0)
+    assert len(n.entries) == 3  # a new turn starts a fresh limit
+
+
+def test_evidence_is_optional_for_add_edit_and_merge():
+    n = Notebook()
+    assert n.apply([{"op": "add", "kind": "lesson", "text": "wall blocks north"}], 1.0) == []
+    assert n.apply([{"op": "add", "kind": "lesson", "text": "menus need confirm", "evidence": None}], 1.0) == []
+    assert n.entries["l1"].evidence == "" and n.entries["l2"].evidence == ""
+    assert n.apply([{"op": "edit", "id": "l1", "text": "wall blocks the north path"}], 2.0) == []
+    assert n.entries["l1"].text == "wall blocks the north path" and n.entries["l1"].evidence == ""
+    assert n.apply([{"op": "merge", "ids": ["l1", "l2"], "text": "walls and menus"}], 3.0) == []
+    assert n.entries["l1"].text == "walls and menus" and n.entries["l1"].evidence == ""
+
+
+def test_text_is_still_required_and_evidence_must_be_text():
+    n = Notebook()
+    errs = n.apply([{"op": "add", "kind": "lesson", "evidence": "e"},
+                    {"op": "add", "kind": "lesson", "text": "  ", "evidence": "e"},
+                    {"op": "add", "kind": "lesson", "text": "t", "evidence": 5}], 1.0)
+    assert len(errs) == 3 and n.entries == {}
+
+
+def test_vote_accepts_any_nonzero_int_and_applies_its_sign():
+    n = Notebook()
+    n.apply([{"op": "add", "kind": "belief", "text": "door opens north", "evidence": "e"}], 1.0)
+    n.apply([{"op": "vote", "id": "b1", "delta": 5}], 2.0)
+    assert n.entries["b1"].votes == 3 and n.entries["b1"].confirmed == 2.0
+    n.apply([{"op": "vote", "id": "b1", "delta": -7}], 3.0)
+    assert n.entries["b1"].votes == 2 and n.entries["b1"].confirmed == 2.0
+    for bad in (0, "1", 1.0, True, None):
+        errs = n.apply([{"op": "vote", "id": "b1", "delta": bad}], 4.0)
+        assert errs == ["vote: delta must be a non-zero whole number"], bad
+    assert n.entries["b1"].votes == 2

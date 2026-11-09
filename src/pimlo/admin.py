@@ -24,6 +24,12 @@ class Controller(Protocol):
     def latest_frame(self) -> np.ndarray | None: ...
     def restart_stream(self) -> None: ...
     def list_models(self) -> list[str]: ...
+    def list_runs(self) -> list[dict]: ...
+    def list_games(self) -> list[dict]: ...
+    def create_run(self, game: str, name: str) -> dict: ...
+    def switch_run(self, run_id: str) -> None: ...
+    def rename_run(self, run_id: str, name: str) -> None: ...
+    def archive_run(self, run_id: str) -> None: ...
     run_dir: Path
 
 
@@ -35,6 +41,14 @@ COMMAND_ARGS: dict[str, frozenset[str]] = {
     "reset": frozenset(),
     "set_models": frozenset({"slow", "escalation"}),
     "restart_stream": frozenset(),
+}
+
+# POST /runs... path -> the string fields its JSON body must carry.
+RUN_FIELDS: dict[str, tuple[str, ...]] = {
+    "/runs": ("game", "name"),
+    "/runs/switch": ("id",),
+    "/runs/rename": ("id", "name"),
+    "/runs/archive": ("id",),
 }
 
 MAX_BODY_BYTES = 65536
@@ -70,6 +84,16 @@ PAGE = """<!doctype html>
   .row label { color:var(--dim); min-width:80px; }
   select { min-width:220px; }
   #msg { color:var(--dim); min-height:1.4em; margin-top:8px; }
+  table { width:100%; border-collapse:collapse; margin-bottom:12px; }
+  th, td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--border); }
+  th { color:var(--dim); font-weight:normal; }
+  td.brk { word-break:break-word; }
+  td.acts { white-space:nowrap; }
+  td.acts button { padding:2px 8px; margin-left:4px; }
+  .cur { color:var(--teal); margin-right:4px; }
+  .sub { color:var(--dim); margin:4px 0 8px; }
+  input[type=text] { font:inherit; color:var(--text); background:#1f2230; min-width:0;
+                     border:1px solid var(--border); border-radius:4px; padding:6px 10px; }
 </style></head>
 <body>
 <div class="wrap">
@@ -104,6 +128,19 @@ PAGE = """<!doctype html>
       <div class="row"><label for="slow">Slow</label><select id="slow"></select></div>
       <div class="row"><label for="esc">Escalation</label><select id="esc"></select></div>
       <div class="row"><button class="primary" onclick="applyModels()">Apply</button></div>
+    </div>
+    <div class="panel">
+      <h2>Runs</h2>
+      <table><thead><tr><th>name</th><th>game</th><th>created</th><th></th></tr></thead>
+        <tbody id="runs"></tbody></table>
+      <div class="sub">New run</div>
+      <form id="newrun" onsubmit="createRun(event)">
+        <div class="row"><label for="rgame">Game</label><select id="rgame" required></select></div>
+        <div class="row"><label for="rname">Name</label>
+          <input type="text" id="rname" maxlength="60" required placeholder="1-60 characters"></div>
+        <div class="row"><label><input type="checkbox" id="rswitch"> switch now</label>
+          <button class="primary" type="submit">Create</button></div>
+      </form>
     </div>
     <div class="panel">
       <h2>Notebook</h2>
@@ -173,11 +210,100 @@ async function pollEvents() {
   } catch (e) { $("events").textContent = "events unavailable"; }
 }
 
+function cell(text, cls) {
+  const td = document.createElement("td");
+  td.textContent = text;
+  if (cls) td.className = cls;
+  return td;
+}
+function button(text, onclick, disabled) {
+  const b = document.createElement("button");
+  b.textContent = text; b.onclick = onclick; b.disabled = !!disabled;
+  return b;
+}
+async function runPost(path, body) {
+  try {
+    const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body)});
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) { msg(data.error || ("HTTP " + r.status)); return null; }
+    return data;
+  } catch (e) { msg("request failed"); return null; }
+}
+async function loadRuns() {
+  let runs;
+  try { runs = await (await fetch("/runs")).json(); }
+  catch (e) { return; }  // keep the last table: the service restarts during a switch
+  const tbody = $("runs");
+  tbody.textContent = "";
+  for (const r of runs) {
+    const tr = document.createElement("tr");
+    tr.appendChild(cell(r.name, "brk"));
+    tr.appendChild(cell(r.game, "brk"));
+    tr.appendChild(cell(new Date(r.created * 1000).toLocaleString()));
+    const acts = cell("", "acts");
+    if (r.current) {
+      const mark = document.createElement("span");
+      mark.className = "cur"; mark.textContent = "current";
+      acts.appendChild(mark);
+    } else {
+      acts.appendChild(button("Switch", () => switchRun(r.id)));
+    }
+    acts.appendChild(button("Rename", () => renameRun(r.id, r.name)));
+    acts.appendChild(button("Archive", () => archiveRun(r.id, r.name), r.current));
+    tr.appendChild(acts);
+    tbody.appendChild(tr);
+  }
+}
+async function loadGames() {
+  try {
+    const games = await (await fetch("/games")).json();
+    const sel = $("rgame");
+    sel.textContent = "";
+    for (const g of games) {
+      const why = !g.playable ? "no ROM" : (!g.supported ? "console not supported yet" : "");
+      const o = document.createElement("option");
+      o.value = g.id;
+      o.textContent = why ? g.id + " (" + why + ")" : g.id;
+      o.disabled = !!why;
+      sel.appendChild(o);
+    }
+  } catch (e) { msg("could not load games"); }
+}
+async function switchRun(id) {
+  if (!confirm("Switch to this run? The bot restarts and is off air for about a minute.")) return;
+  if (await runPost("/runs/switch", {id: id})) msg("Switching — back in about a minute");
+  loadRuns();
+}
+async function renameRun(id, current) {
+  const name = prompt("New name (1-60 characters)", current);
+  if (name === null) return;
+  if (await runPost("/runs/rename", {id: id, name: name})) msg("renamed");
+  loadRuns();
+}
+async function archiveRun(id, name) {
+  if (!confirm("Archive '" + name + "'? It moves to runs/.archive; you can restore it by hand.")) return;
+  if (await runPost("/runs/archive", {id: id})) msg("archived " + name);
+  loadRuns();
+}
+async function createRun(ev) {
+  ev.preventDefault();
+  const switchNow = $("rswitch").checked;
+  const data = await runPost("/runs", {game: $("rgame").value, name: $("rname").value,
+    switch: switchNow});
+  if (!data) return;
+  $("rname").value = "";
+  msg(switchNow ? "Switching — back in about a minute" : "created " + data.run.name);
+  loadRuns();
+}
+
 loadModels();
+loadGames(); loadRuns();
 pollStatus(); pollNotebook(); pollEvents();
 setInterval(pollStatus, 1000);
 setInterval(pollNotebook, 5000);
 setInterval(pollEvents, 2000);
+setInterval(loadRuns, 5000);
 </script>
 </body></html>
 """
@@ -204,6 +330,14 @@ def _last_events(path: Path, n: int) -> list[Any]:
         if len(events) == n:
             break
     return events[::-1]
+
+
+class _Reject(Exception):
+    """A request refused before its handler runs: the status code and the error message."""
+
+    def __init__(self, code: int, error: str) -> None:
+        super().__init__(error)
+        self.code, self.error = code, error
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -262,29 +396,44 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, _last_events(run_dir / "events.jsonl", n))
         elif url.path == "/models":
             self._json(200, ctl.list_models())
+        elif url.path == "/runs":
+            self._json(200, ctl.list_runs())
+        elif url.path == "/games":
+            self._json(200, ctl.list_games())
         else:
             self._send(404, b"not found", "text/plain; charset=utf-8")
 
-    def do_POST(self) -> None:
-        if urlsplit(self.path).path != "/command":
-            self._send(404, b"not found", "text/plain; charset=utf-8")
-            return
+    def _read_body(self) -> Any:
+        """The parsed JSON body; raises _Reject for a bad Content-Length, size or JSON."""
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
-            self._json(400, {"error": "Content-Length must be an integer"})
-            return
+            raise _Reject(400, "Content-Length must be an integer")
         if length < 0:
-            self._json(400, {"error": "Content-Length must not be negative"})
-            return
+            raise _Reject(400, "Content-Length must not be negative")
         if length > MAX_BODY_BYTES:
-            self._json(413, {"error": f"body over {MAX_BODY_BYTES} bytes"})
+            raise _Reject(413, f"body over {MAX_BODY_BYTES} bytes")
+        try:
+            return json.loads(self.rfile.read(length) or b"null")
+        except ValueError:
+            raise _Reject(400, "body must be JSON")
+
+    def do_POST(self) -> None:
+        path = urlsplit(self.path).path
+        if path != "/command" and path not in RUN_FIELDS:
+            self._send(404, b"not found", "text/plain; charset=utf-8")
             return
         try:
-            body = json.loads(self.rfile.read(length) or b"null")
-        except ValueError:
-            self._json(400, {"error": "body must be JSON"})
+            body = self._read_body()
+        except _Reject as e:
+            self._json(e.code, {"error": e.error})
             return
+        if path == "/command":
+            self._command(body)
+        else:
+            self._run_post(path, body)
+
+    def _command(self, body: Any) -> None:
         name = body.get("name") if isinstance(body, dict) else None
         args = body.get("args", {}) if isinstance(body, dict) else None
         if not isinstance(name, str) or name not in COMMAND_ARGS:
@@ -308,6 +457,36 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             ctl.command(name, **args)
         self._json(200, {"ok": True})
+
+    def _run_post(self, path: str, body: Any) -> None:
+        fields = RUN_FIELDS[path]
+        if not isinstance(body, dict) or not all(isinstance(body.get(f), str) for f in fields):
+            self._json(400, {"error": f"body needs string fields: {', '.join(fields)}"})
+            return
+        switch = body.get("switch", False) if path == "/runs" else False
+        if not isinstance(switch, bool):
+            self._json(400, {"error": "switch must be true or false"})
+            return
+        ctl = self.server.controller
+        try:
+            if path == "/runs":
+                run = ctl.create_run(body["game"], body["name"])
+                if switch:
+                    ctl.switch_run(run["id"])
+                self._json(200, {"ok": True, "run": run})
+            elif path == "/runs/switch":
+                ctl.switch_run(body["id"])
+                self._json(200, {"ok": True})
+            elif path == "/runs/rename":
+                ctl.rename_run(body["id"], body["name"])
+                self._json(200, {"ok": True})
+            else:
+                ctl.archive_run(body["id"])
+                self._json(200, {"ok": True})
+        except KeyError as e:
+            self._json(404, {"error": str(e)})
+        except ValueError as e:
+            self._json(400, {"error": str(e)})
 
 
 class _AdminServer(ThreadingHTTPServer):

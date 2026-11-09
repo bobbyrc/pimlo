@@ -132,10 +132,12 @@ launchctl bootout gui/$(id -u)/com.bcraig.pimlo.agent                           
 
 - **aspen is reached over Tailscale** (`PIMLO_PLANNER_URL=http://100.64.0.1:1234` in the plist):
   macOS Local Network privacy blocks detached Homebrew Python from aspen's LAN address.
-- Logs: `~/.local/share/pimlo/service.log`, `launchd.log`, `run/streamer.log`.
-- Run dir `~/.local/share/pimlo/run/` (all bounded, ~5 MB after hours):
+- Logs: `~/.local/share/pimlo/service.log`, `launchd.log`, `runs/<id>/streamer.log`.
+- Runs: `~/.local/share/pimlo/runs/<id>/`, one folder per run; `runs/current` names the playing run,
+  and archived runs move to `runs/.archive/`. Each run folder (all bounded, ~5 MB after hours) holds:
+  - `run.json` (id, name, game, created),
   - `frame.bin` (latest frame, fixed 0.9 MB), `stream.jpg`, `look.png` (overwritten),
-  - `snapshot-*.state` (newest 3 kept, every 5 game-minutes and on shutdown),
+  - `snapshot-*.state` (newest 3 kept, every 5 game-minutes, on shutdown and on a run switch),
   - `notebook.json` (saved after every look that changes it), `models.json` (admin model overrides),
   - `events.jsonl` (rotates at 50 MB, one old copy kept).
 - Self-healing: the watchdog loop restarts the service; the service respawns a dead or stalled

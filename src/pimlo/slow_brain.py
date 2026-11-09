@@ -5,7 +5,7 @@ back in `problems` (fed into the next prompt); a failed call yields an empty dec
 """
 
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from pimlo.brief import player_brief
 from pimlo.buttons import Press
@@ -16,11 +16,13 @@ from pimlo.runtime import FPS
 from pimlo.screen import grid_png
 
 MAX_READ_BYTES = 2048
+MAX_RECENT_TURNS = 6
 SYSTEM = player_brief(BUTTONS, FPS)
 SCHEMA = {
     "type": "object",
     "properties": {
         "thought": {"type": "string"},
+        "expect": {"type": "string"},
         "presses": {
             "type": "array",
             "maxItems": 12,
@@ -52,6 +54,15 @@ SCHEMA = {
 }
 
 
+@dataclass(frozen=True)
+class Turn:
+    thought: str
+    buttons: list[str]  # e.g. ["A", "B+UP"]
+    expect: str
+    screen_changed: bool | None  # did the screen change before the next look? None = not known yet
+    notebook: list[str]  # describe_op strings of the ops sent that turn
+
+
 @dataclass
 class LookInput:
     obs: object  # anything with .frame and .memory (pimlo.runtime.Observation)
@@ -63,6 +74,7 @@ class LookInput:
     stuck: bool
     read_results: str
     feedback: list[str]
+    recent_turns: list[Turn] = field(default_factory=list)
 
 
 @dataclass
@@ -76,12 +88,26 @@ class SlowDecision:
     latency_s: float
     prompt_tokens: int | None
     completion_tokens: int | None
+    expect: str = ""
+
+
+def _turn_line(t: Turn) -> str:
+    def clip(s: str, n: int) -> str:
+        return " ".join(s.split())[:n]  # one line per turn, whatever the model wrote
+
+    changed = {True: "yes", False: "no", None: "not yet"}[t.screen_changed]
+    return (f"- thought: {clip(t.thought, 160)} | pressed: {', '.join(t.buttons) or '-'} | "
+            f"expected: {clip(t.expect, 120) or '-'} | screen changed after: {changed} | "
+            f"notebook: {'; '.join(t.notebook) or '-'}")
 
 
 def build_prompt(inp: LookInput) -> tuple[str, bytes]:
     parts = []
     if rendered := inp.notebook.render():
         parts.append(f"Your notebook:\n{rendered}")
+    if inp.recent_turns:
+        recent = inp.recent_turns[-MAX_RECENT_TURNS:]
+        parts.append("Your recent turns (oldest first):\n" + "\n".join(_turn_line(t) for t in recent))
     if inp.actions:
         parts.append("Your last actions:\n" + "\n".join(inp.actions[-10:]))
     parts.append(f"Screen changed since your last look: {'yes' if inp.screen_changed else 'no'}")
@@ -152,7 +178,9 @@ def parse(data: dict, notebook: Notebook, valid_buttons) -> SlowDecision:
         except (ValueError, TypeError, KeyError) as e:
             problems.append(f"bad read {item!r}: {e}")
     ops = [o for o in _items(data, "notebook", problems) if isinstance(o, dict)]
-    return SlowDecision(str(data.get("thought", "")), presses, ops, reads, problems, "", 0.0, None, None)
+    expect = data.get("expect")
+    return SlowDecision(str(data.get("thought", "")), presses, ops, reads, problems, "", 0.0, None, None,
+                        expect=expect if isinstance(expect, str) else "")
 
 
 def serve_reads(memory: dict[int, int], reads: list[tuple[int, int]]) -> str:

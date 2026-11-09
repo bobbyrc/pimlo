@@ -1,3 +1,4 @@
+import hashlib
 import json
 import signal
 import struct
@@ -9,9 +10,11 @@ import time
 import urllib.request
 
 import numpy as np
+import pytest
 
 from pimlo import bot as botmod
 from pimlo import service
+from pimlo.runs import RunStore, list_games
 from pimlo.config import Settings
 from pimlo.framebus import FrameBus
 from pimlo.slow_brain import SlowBrain, SlowDecision
@@ -38,7 +41,7 @@ class FakeEmu:
 
 def _run(tmp_path, monkeypatch, argv):
     monkeypatch.setattr(service, "load_settings", lambda: Settings(data_dir=tmp_path))
-    monkeypatch.setattr(botmod, "build_parts", lambda s, no_laya: (FakeEmu(), SlowBrain(None, s), None))
+    monkeypatch.setattr(botmod, "build_parts", lambda s, no_laya, integration_dir=None: (FakeEmu(), SlowBrain(None, s), None))
     monkeypatch.setattr(SlowBrain, "look",
                         lambda self, inp, esc: SlowDecision("t", [], [], [], [], "m", 0.0, None, None))
     out = {}
@@ -155,3 +158,151 @@ def test_terminate_uses_terminate_wait_constant(monkeypatch):
     p = _spawn_child()
     service._terminate(p)
     assert p.returncode == 0
+
+
+# -- runs -----------------------------------------------------------------------------------
+def _runs_env(tmp_path, monkeypatch):
+    """Two integration folders: a playable Game Boy game and an unplayable SNES one."""
+    (tmp_path / "roms").mkdir()
+    (tmp_path / "roms" / "a.gb").write_bytes(b"rom")
+    root = tmp_path / "games"
+    for gid, sha in (("Foo-GameBoy", hashlib.sha1(b"rom").hexdigest()), ("Bar-Snes", "0" * 40)):
+        (root / gid).mkdir(parents=True)
+        (root / gid / "rom.sha").write_text(sha)
+    monkeypatch.setattr(service, "_games", lambda s: list_games(s.rom_path.parent, [root]))
+    monkeypatch.setattr(service, "load_settings", lambda: Settings(data_dir=tmp_path, game="Foo-GameBoy", rom_path=tmp_path / "roms" / "a.gb"))
+    monkeypatch.setattr(botmod, "build_parts", lambda s, no_laya, integration_dir=None: (FakeEmu(), SlowBrain(None, s), None))
+    monkeypatch.setattr(SlowBrain, "look",
+                        lambda self, inp, esc: SlowDecision("t", [], [], [], [], "m", 0.0, None, None))
+
+
+def _main_runs(tmp_path, ready=None):
+    service.main(["--minutes", str(2 / 60), "--no-laya", "--no-stream", "--port", "0"], ready)
+
+
+def test_fresh_data_dir_creates_first_run(tmp_path, monkeypatch):
+    _runs_env(tmp_path, monkeypatch)
+    seen = {}
+    _main_runs(tmp_path, lambda svc, server: seen.update(status=svc.status()))
+    cur = RunStore(tmp_path).current()
+    assert cur.name == "First run" and cur.game == "Foo-GameBoy"
+    assert seen["status"]["run"] == {"id": cur.id, "name": "First run", "game": "Foo-GameBoy"}
+
+
+def test_legacy_run_dir_is_migrated(tmp_path, monkeypatch):
+    _runs_env(tmp_path, monkeypatch)
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run" / "notebook.json").write_text("{}")
+    _main_runs(tmp_path)
+    assert not (tmp_path / "run").exists()
+    assert (RunStore(tmp_path).current().dir / "notebook.json").exists()
+
+
+def test_switch_run_exits_4_and_sets_current(tmp_path, monkeypatch):
+    _runs_env(tmp_path, monkeypatch)
+    store = RunStore(tmp_path)
+    other = store.create("Foo-GameBoy", "Second")
+
+    def ready(svc, server):
+        threading.Timer(0.3, svc.switch_run, [other.id]).start()
+
+    with pytest.raises(SystemExit) as e:
+        service.main(["--no-laya", "--no-stream", "--port", "0"], ready)
+    assert e.value.code == 4
+    assert RunStore(tmp_path).current().id == other.id
+
+
+def test_create_run_validates_game(tmp_path, monkeypatch):
+    _runs_env(tmp_path, monkeypatch)
+
+    def ready(svc, server):
+        assert {g["id"]: (g["playable"], g["supported"]) for g in svc.list_games()} == {
+            "Foo-GameBoy": (True, True), "Bar-Snes": (False, False)}
+        for bad in ("Nope", "Bar-Snes"):
+            with pytest.raises(ValueError):
+                svc.create_run(bad, "x")
+        r = svc.create_run("Foo-GameBoy", "Mine")
+        assert r["name"] == "Mine" and not r["current"]
+        assert {x["name"] for x in svc.list_runs()} == {"First run", "Mine"}
+
+    _main_runs(tmp_path, ready)
+
+
+def test_unplayable_current_run_falls_back_to_newest_playable(tmp_path, monkeypatch, caplog):
+    _runs_env(tmp_path, monkeypatch)
+    store = RunStore(tmp_path)
+    store.create("Foo-GameBoy", "Old")
+    bad = store.create("Bar-Snes", "Bad")
+    store.set_current(bad.id)
+    newest = store.create("Foo-GameBoy", "Newest")
+    _main_runs(tmp_path)
+    assert store.current().id == newest.id
+    assert f"run {bad.id} not playable (no matching ROM); falling back" in caplog.text
+
+
+def test_no_playable_run_and_game_exits_2(tmp_path, monkeypatch):
+    _runs_env(tmp_path, monkeypatch)
+    store = RunStore(tmp_path)
+    store.set_current(store.create("Foo-GameBoy", "Only").id)
+    (tmp_path / "roms" / "a.gb").unlink()  # the ROM disappears: nothing is playable now
+    with pytest.raises(SystemExit) as e:
+        _main_runs(tmp_path)
+    assert e.value.code == 2
+
+
+def test_missing_game_with_no_playable_run_creates_first_run_for_settings_game(tmp_path, monkeypatch):
+    _runs_env(tmp_path, monkeypatch)
+    store = RunStore(tmp_path)
+    old = store.create("Gone-GameBoy", "Old")
+    store.set_current(old.id)
+    _main_runs(tmp_path)
+    cur = store.current()
+    assert cur.name == "First run" and cur.game == "Foo-GameBoy"
+    assert old.dir.exists() and len(store.list()) == 2
+
+
+def test_dangling_pointer_uses_newest_run(tmp_path, monkeypatch, caplog):
+    _runs_env(tmp_path, monkeypatch)
+    store = RunStore(tmp_path)
+    store.create("Foo-GameBoy", "A")
+    newest = store.create("Foo-GameBoy", "B")
+    _main_runs(tmp_path)
+    assert store.current().id == newest.id
+    assert f"no current run; using {newest.id}" in caplog.text
+    assert len(store.list()) == 2  # no fresh "First run" was created
+
+
+def test_switch_run_refuses_unplayable_game(tmp_path, monkeypatch):
+    _runs_env(tmp_path, monkeypatch)
+    store = RunStore(tmp_path)
+    bad = store.create("Bar-Snes", "Bad")
+    seen = {}
+
+    def ready(svc, server):
+        with pytest.raises(ValueError, match=f"run {bad.id}: game not playable"):
+            svc.switch_run(bad.id)
+        seen["first"] = svc.run.id
+
+    _main_runs(tmp_path, ready)
+    assert store.current().id == seen["first"]  # the pointer was not written
+
+
+def test_archive_refuses_the_run_being_played_even_if_pointer_moved(tmp_path, monkeypatch):
+    _runs_env(tmp_path, monkeypatch)
+    store = RunStore(tmp_path)
+    other = store.create("Foo-GameBoy", "Second")
+
+    def ready(svc, server):
+        store.set_current(other.id)  # pointer moved, but this process still plays the first run
+        with pytest.raises(ValueError, match="can't archive the run that is playing"):
+            svc.archive_run(svc.run.id)
+        assert svc.run.dir.exists()
+
+    _main_runs(tmp_path, ready)
+
+
+def test_games_search_the_folder_of_the_rom_path(tmp_path, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(service, "list_games", lambda roms, roots: seen.update(roms=roms) or [])
+    service._games(Settings(data_dir=tmp_path / "data", rom_path=tmp_path / "elsewhere" / "x.gb"))
+    assert seen["roms"] == tmp_path / "elsewhere"

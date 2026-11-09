@@ -20,7 +20,69 @@ MAX_PRESSES = 12
 MAX_ROUTINES = 8  # a new name past this drops the oldest; enforce_cap cannot trim these
 MAX_NAMED = 24
 GOAL_MAX = 200
+VOTE_CAP = 20  # a wrong belief must be voteable out, so votes never grow past this
+DEDUPE = 0.75  # word-set Jaccard at or above this, same kind, and no differing number or button
+_BUTTON_WORDS = frozenset(b.lower() for b in BUTTONS)
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
+_HEX = re.compile(r"[0-9a-fA-F]{1,4}")
+MAX_ADDS = 2  # new entries per apply() call; dedupe-as-vote adds do not count
+PROTECTED = 5  # the newest entries enforce_cap keeps while any older one remains
+
+
+def _tokens(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def _similar(a: str, b: str) -> float:
+    wa, wb = _tokens(a), _tokens(b)
+    return len(wa & wb) / len(wa | wb) if wa | wb else 0.0
+
+
+def _is_duplicate(a: str, b: str) -> bool:
+    """Same fact up to filler words: 'Door 1' vs 'Door 2' or 'Press A' vs 'Press B' are new facts."""
+    if _similar(a, b) < DEDUPE:
+        return False
+    return not any(t in _BUTTON_WORDS or any(c.isdigit() for c in t) for t in _tokens(a) ^ _tokens(b))
+
+
+def _short(v, n: int = 60) -> str:
+    s = " ".join(str(v).split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def describe_op(op) -> str:
+    """One line for the event log: what an op does, never raises, at most 80 chars."""
+    if not isinstance(op, dict):
+        return "?"
+    k = op.get("op")
+    if k == "add":
+        line = f"add {_short(op.get('kind'), 20)}: {_short(op.get('text'))}"
+    elif k == "vote":
+        d = op.get("delta")
+        sign = f"{d:+d}" if isinstance(d, int) and not isinstance(d, bool) else _short(d, 20)
+        line = f"vote {_short(op.get('id'), 20)} {sign}"
+    elif k == "edit":
+        line = f"edit {_short(op.get('id'), 20)}: {_short(op.get('text'))}"
+    elif k == "merge":
+        ids = [_short(i, 20) for i in op["ids"]] if isinstance(op.get("ids"), list) else []
+        line = f"merge {','.join(ids)} → {ids[0] if ids else '?'}"
+    elif k == "forget":
+        line = f"forget {_short(op.get('id'), 20)}"
+    elif k == "goal":
+        line = f"goal: {_short(op.get('text'))}"
+    elif k == "routine":
+        line = f"routine {_short(op.get('name'), 20)}"
+    elif k == "name":
+        a = op.get("address")
+        addr = f"{a:04X}" if isinstance(a, int) and not isinstance(a, bool) else _short(a, 20)
+        line = f"name {_short(op.get('name'), 20)} = {addr}"
+    elif k == "fast":
+        line = f"fast: {_short(op.get('question'))}"
+    elif k == "clear_fast":
+        line = "clear fast"
+    else:
+        return "?"
+    return _short(line, 80)
 
 
 @dataclass
@@ -35,13 +97,17 @@ class Entry:
 
 
 def parse_address(value) -> int:
-    """'0xC000' or an int -> address inside the console's mapped memory, else ValueError."""
-    try:
-        addr = int(value, 0) if isinstance(value, str) else value
-    except ValueError:
-        addr = None
-    if not isinstance(addr, int) or isinstance(addr, bool):
-        raise ValueError(f"bad address {value!r}")
+    """'C0F3', '0xC0F3' or an int -> address inside the console's mapped memory, else ValueError."""
+    if isinstance(value, str):
+        s = value.strip()
+        s = s[2:] if s[:2].lower() == "0x" else s
+        if not _HEX.fullmatch(s):
+            raise ValueError(f"bad address {value!r}: use 4 hex digits like C0F3")
+        addr = int(s, 16)
+    elif isinstance(value, int) and not isinstance(value, bool):
+        addr = value
+    else:
+        raise ValueError(f"bad address {value!r}: use 4 hex digits like C0F3")
     if not any(s <= addr < s + n for s, n in REGIONS["GameBoy"]):
         raise ValueError(f"address 0x{addr:04X} is not in mapped memory")
     return addr
@@ -51,6 +117,15 @@ def _str(op: dict, key: str) -> str:
     v = op.get(key)
     if not isinstance(v, str) or not v.strip():
         raise ValueError(f"{key} must be a non-empty string")
+    return v
+
+
+def _evidence(op: dict) -> str:
+    v = op.get("evidence")
+    if v is None:
+        return ""
+    if not isinstance(v, str):
+        raise ValueError("evidence must be a string")
     return v
 
 
@@ -76,18 +151,29 @@ class Notebook:
         self.named: dict[str, int] = {}
         self.fast: FastQuestion | None = None
         self._next = {p: 1 for p in KINDS.values()}
+        self._new = 0  # new entries added by the current apply() call
 
     def apply(self, ops: list[dict], now: float) -> list[str]:
         errors = []
+        self._new = 0
         for op in ops:
             try:
-                self._apply_one(op, now)
+                note = self._apply_one(op, now)
             except (ValueError, TemplateError, TypeError, KeyError, AttributeError) as e:
                 name = op.get("op") if isinstance(op, dict) else None
                 errors.append(f"{name or 'op'}: {e}")
+            else:
+                if note:
+                    errors.append(f"{op['op']}: {note}")
         return errors
 
-    def _apply_one(self, op, now: float) -> None:
+    def _entry(self, eid: str) -> Entry:
+        if eid not in self.entries:
+            ids = ", ".join(list(self.entries)[:40]) or "none"
+            raise ValueError(f"no entry '{eid}' (merged or dropped?); current ids: {ids}")
+        return self.entries[eid]
+
+    def _apply_one(self, op, now: float) -> str | None:
         if not isinstance(op, dict):
             raise ValueError(f"not an object: {op!r}")
         kind = op.get("op")
@@ -97,26 +183,52 @@ class Notebook:
             k = op.get("kind")
             if not isinstance(k, str) or k not in KINDS:
                 raise ValueError(f"kind must be one of {sorted(KINDS)}")
-            text, evidence = _str(op, "text"), _str(op, "evidence")
+            text, evidence = _str(op, "text"), _evidence(op)
+            dups = [e for e in self.entries.values() if e.kind == k and _is_duplicate(text, e.text)]
+            best = max(dups, key=lambda e: _similar(text, e.text), default=None)
+            if best is not None:
+                best.votes = min(best.votes + 1, VOTE_CAP)
+                best.confirmed = now
+                return f"already known as {best.id}; counted as a vote"
+            if self._new >= MAX_ADDS:
+                raise ValueError("at most 2 new entries per turn; vote, edit or merge existing ones instead")
+            self._new += 1
             prefix = KINDS[k]
             eid = f"{prefix}{self._next[prefix]}"
             self._next[prefix] += 1
             self.entries[eid] = Entry(eid, k, text, evidence, 2, now, now)
         elif kind == "vote":
-            e = self.entries.get(_str(op, "id"))
-            if e is None:
-                raise ValueError(f"no entry {op.get('id')!r}")
+            e = self._entry(_str(op, "id"))
             delta = op.get("delta")
-            if delta not in (1, -1) or isinstance(delta, bool):
-                raise ValueError("delta must be 1 or -1")
-            e.votes += delta
-            if delta == 1:
+            if not isinstance(delta, int) or isinstance(delta, bool) or delta == 0:
+                raise ValueError("delta must be a non-zero whole number")
+            step = 1 if delta > 0 else -1
+            e.votes = min(e.votes + step, VOTE_CAP)
+            if step == 1:
                 e.confirmed = now
             if e.votes <= 0:
                 del self.entries[e.id]
+        elif kind == "edit":
+            e = self._entry(_str(op, "id"))
+            text, evidence = _str(op, "text"), _evidence(op)
+            e.text, e.evidence, e.confirmed = text, evidence, now
+        elif kind == "merge":
+            ids = op.get("ids")
+            if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+                raise ValueError("ids must be a list of id strings")
+            if len(set(ids)) < 2:
+                raise ValueError("merge needs at least 2 ids")
+            entries = [self._entry(i) for i in dict.fromkeys(ids)]
+            if len({e.kind for e in entries}) > 1:
+                raise ValueError("merge ids must all be one kind")
+            text, evidence = _str(op, "text"), _evidence(op)
+            keep, *rest = entries
+            for e in rest:
+                del self.entries[e.id]
+            keep.text, keep.evidence, keep.confirmed = text, evidence, now
+            keep.votes = min(sum(e.votes for e in entries), VOTE_CAP)
         elif kind == "forget":
-            if self.entries.pop(_str(op, "id"), None) is None:
-                raise ValueError(f"no entry {op.get('id')!r}")
+            del self.entries[self._entry(_str(op, "id")).id]
         elif kind == "goal":
             self.goal = _str(op, "text")[:GOAL_MAX]
         elif kind == "routine":
@@ -183,7 +295,9 @@ class Notebook:
         if len(self._full(with_entries=False)) > self.cap_chars:
             return dropped  # only the bounded non-entry parts are over: deleting entries cannot help
         while self.entries and len(self._full()) > self.cap_chars:
-            worst = min(self.entries.values(), key=lambda e: (e.votes, e.created))
+            by_age = sorted(self.entries.values(), key=lambda e: e.created)
+            evictable = by_age[:-PROTECTED]  # the newest PROTECTED entries survive while older ones remain
+            worst = min(evictable, key=lambda e: (e.votes, e.confirmed)) if evictable else by_age[0]
             del self.entries[worst.id]
             dropped.append(worst.id)
         return dropped
@@ -206,6 +320,8 @@ class Notebook:
         n = cls(d["cap_chars"])
         n.goal, n._next, n.named = d["goal"], d["next"], d["named"]
         n.entries = {e["id"]: Entry(**e) for e in d["entries"]}
+        for e in n.entries.values():
+            e.votes = min(e.votes, VOTE_CAP)
         n.routines = {k: [_press(p) for p in ps] for k, ps in d["routines"].items()}
         n.fast = FastQuestion(**d["fast"]) if d["fast"] else None
         return n

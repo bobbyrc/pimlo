@@ -46,6 +46,7 @@ class OverlayState:
     uptime_s: float = 0.0; decisions: int = 0; fast_share: float = 0.0
     notebook_entries: int = 0; stuck_recent: int = 0               # stuck events in last 10 min
     status: str = ""                                               # e.g. "paused", "resetting", "" normally
+    run_name: str | None = None                                    # from run.json; None when absent
 
 
 class EventFollower:
@@ -80,10 +81,13 @@ class EventFollower:
         self._named: dict[str, int] = {}
         self._lessons: list[str] = []
         self._nb_entries = 0
+        self._run_mtime = None
+        self._run_name: str | None = None
 
     def poll(self, now: float) -> OverlayState:
         self._read_events()
         self._reload_notebook()
+        self._reload_run()
         while self._fast_t and self._fast_t[0] < now - FAST_WINDOW_S:
             self._fast_t.popleft()
         while self._stuck_t and self._stuck_t[0] < now - STUCK_WINDOW_S:
@@ -117,6 +121,7 @@ class EventFollower:
             notebook_entries=self._nb_entries,
             stuck_recent=len(self._stuck_t),
             status=status,
+            run_name=self._run_name,
         )
 
     def _read_events(self) -> None:
@@ -211,6 +216,23 @@ class EventFollower:
         self._nb_mtime = mtime
         self._nb_goal, self._fast_q, self._named = goal, question, named
         self._lessons, self._nb_entries = lessons, len(entries)
+
+    def _reload_run(self) -> None:
+        path = self.run_dir / "run.json"
+        try:
+            mtime = path.stat().st_mtime_ns
+        except OSError:
+            self._run_mtime, self._run_name = None, None
+            return
+        if mtime == self._run_mtime:
+            return
+        self._run_mtime = mtime  # a malformed file is not re-read until it changes
+        try:
+            name = json.loads(path.read_text()).get("name")
+        except (OSError, ValueError, AttributeError):
+            return  # malformed: keep the last good copy
+        if isinstance(name, str):
+            self._run_name = name
 
 
 # -- drawing helpers ---------------------------------------------------------------------------
@@ -373,10 +395,12 @@ def _draw_actions(d, s: OverlayState) -> None:
 
 def _draw_run(d, s: OverlayState) -> None:
     _panel(d, (1520, 764, 1896, 1056), "RUN", DIM)
-    y = 810
+    _txt(d, (1540, 810), "run", 20, DIM)
+    _txt(d, (1876, 810), _fit(d, s.run_name or "-", FONTS[20], 260), 20, TEXT, anchor="ra")
+    y = 846
     if s.status:
         _txt(d, (1540, y), s.status, 32, MEM)
-        y = 870
+        y += 40
     rows = [
         ("uptime", _uptime(s.uptime_s)),
         ("decisions", str(s.decisions)),

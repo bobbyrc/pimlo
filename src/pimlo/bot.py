@@ -26,8 +26,8 @@ import numpy as np
 
 from pimlo.screen import grid_png
 from pimlo.runtime import FPS, GameLoop, GameLoopError
-from pimlo.notebook import Notebook
-from pimlo.slow_brain import LookInput, serve_reads
+from pimlo.notebook import Notebook, describe_op
+from pimlo.slow_brain import LookInput, Turn, serve_reads
 from pimlo.stuck import StuckFlag
 
 KEEP_SNAPSHOTS = 3
@@ -80,6 +80,7 @@ class Bot:
         self._prev_look_memory: dict[int, int] | None = None
         self._last_look_sig: str | None = None
         self._recent: deque = deque(maxlen=20)
+        self._turns: deque[Turn] = deque(maxlen=6)
         self._feedback: list[str] = []
         self._reads: list[tuple[int, int]] = []
         self._stuck_pending = False
@@ -336,16 +337,20 @@ class Bot:
         except Exception as e:  # the debug image must not stop the look
             self._event_quiet("look_png_failed", error=repr(e))
         memory = dict(obs.memory)
+        screen_changed = self._last_sig != self._last_look_sig
+        if self._turns and self._turns[-1].screen_changed is None:  # the screen since that look is now known
+            self._turns[-1] = dataclasses.replace(self._turns[-1], screen_changed=screen_changed)
         inp = LookInput(
             obs=obs,
             previous_memory=self._prev_look_memory,
             recent_memory=list(self._recent),
             notebook=copy.deepcopy(self.notebook),  # the fast loop may edit ours while the look runs
             actions=list(self._actions),
-            screen_changed=self._last_sig != self._last_look_sig,
+            screen_changed=screen_changed,
             stuck=stuck,
             read_results=serve_reads(memory, self._reads),
             feedback=self._feedback,
+            recent_turns=list(self._turns),
         )
         self._last_look_sig, self._prev_look_memory = self._last_sig, memory
         self._recent.append(memory)
@@ -383,8 +388,11 @@ class Bot:
             self.loop.clear_queue()  # the answer replaces whatever was queued from an older screen
             self.loop.submit(d.presses, "slow")
         self._handed_back = False
+        buttons = ["+".join(sorted(p.buttons)) for p in d.presses]
+        notebook_ops = [describe_op(o) for o in d.ops]
+        self._turns.append(Turn(d.thought, buttons, d.expect, None, notebook_ops))
         self._event("look", thought=d.thought, presses=len(d.presses),
-                    buttons=["+".join(sorted(p.buttons)) for p in d.presses], ops=len(d.ops), model=d.model,
+                    buttons=buttons, expect=d.expect, notebook_ops=notebook_ops, ops=len(d.ops), model=d.model,
                     latency_s=d.latency_s, prompt_tokens=d.prompt_tokens, completion_tokens=d.completion_tokens,
                     problems=self._feedback, escalated=self._look_escalated, goal=self.notebook.goal or None)
 

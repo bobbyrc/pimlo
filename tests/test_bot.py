@@ -206,6 +206,52 @@ def test_second_look_gets_recent_memory(tmp_path):
     assert len(brain.inputs[1].recent_memory) == 1
 
 
+class TurnBrain(RecordingBrain):
+    def look(self, inp, escalate):
+        super().look(inp, escalate)
+        return SlowDecision("look thought", list(self.presses),
+                            [{"op": "add", "kind": "lesson", "text": "walls block"}],
+                            [], [], "m", 0.0, None, None, expect="door opens")
+
+
+def test_second_look_gets_recent_turn(tmp_path):
+    brain = TurnBrain([Press(frozenset({"B", "UP"}), 1, 0)])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2)
+    bot.stop()
+    t.join(5)
+    assert brain.inputs[0].recent_turns == []
+    (turn,) = brain.inputs[1].recent_turns
+    assert turn.thought == "look thought"
+    assert turn.buttons == ["B+UP"]
+    assert turn.expect == "door opens"
+    assert turn.notebook == ["add lesson: walls block"]
+    assert turn.screen_changed is brain.inputs[1].screen_changed
+
+
+def test_recent_turns_keep_last_six(tmp_path):
+    brain = TurnBrain([A])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 8)
+    bot.stop()
+    t.join(5)
+    for i, inp in enumerate(brain.inputs):
+        assert len(inp.recent_turns) == min(i, 6)
+
+
+def test_look_event_has_expect_and_notebook_ops(tmp_path):
+    brain = TurnBrain([A])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "look" in kinds(tmp_path))
+    stop_join(bot, t)
+    look = next(e for e in events(tmp_path) if e["kind"] == "look")
+    assert look["expect"] == "door opens"
+    assert look["notebook_ops"] == ["add lesson: walls block"]
+
+
 def test_snapshot_failure_is_not_fatal(tmp_path, monkeypatch):
     bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False, snapshot_every_s=0.02)
 
