@@ -57,6 +57,7 @@ class PlannerClient:
                     pass  # already finished or closed
 
             timer = threading.Timer(_remaining(deadline), expire)
+            timer.daemon = True  # a pending deadline must not hold the interpreter open at exit
             timer.start()
             conn.request("POST", url.path + "/v1/chat/completions", body=payload, headers=headers)
             resp = conn.getresponse()
