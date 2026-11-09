@@ -2,9 +2,10 @@ import re
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from pimlo.config import Settings
-from pimlo.notebook import BUTTONS, Notebook
+from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
 from pimlo.planner_client import PlannerError, PlanResult
 from pimlo.slow_brain import SYSTEM, LookInput, SlowBrain, build_prompt, parse, serve_reads
 
@@ -44,6 +45,25 @@ def test_parse_drops_invalid_items_and_reports_them():
         "read": [{"start": "0xC000", "length": 4096}]}
     d = parse(data, Notebook(), BUTTONS)
     assert len(d.presses) == 1 and d.reads == [] and len(d.problems) == 4
+
+
+@pytest.mark.parametrize("data, key", [
+    ({"presses": 5}, "presses"),
+    ({"read": "x"}, "read"),
+    ({"notebook": {"op": "add"}}, "notebook"),
+    ([1], "JSON object"),
+])
+def test_parse_non_list_fields_do_not_raise(data, key):
+    d = parse(data, Notebook(), BUTTONS)
+    assert d.presses == [] and d.reads == [] and d.ops == []
+    assert any(key in p for p in d.problems)
+
+
+def test_parse_caps_presses_at_max():
+    press = {"buttons": ["A"], "hold": 4, "wait": 4}
+    d = parse({"presses": [press] * (MAX_PRESSES + 3)}, Notebook(), BUTTONS)
+    assert len(d.presses) == MAX_PRESSES
+    assert any("too many presses" in p for p in d.problems)
 
 
 def test_routine_expands():

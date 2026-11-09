@@ -56,7 +56,9 @@ class FastLoop:
             button, probs = decide(fq, values, self.decider)
         except (TemplateError, LayaBudgetError) as e:
             return self._bad_question(notebook, str(e))
-        ms = (time.perf_counter() - t0) * 1000
+        except Exception as e:  # decider fault, not the question's: keep notebook.fast and lessons
+            return FastOutcome(None, {}, f"fast layer error: {e}", 0.0)
+        ms =(time.perf_counter() - t0) * 1000
         if probs[button] < self.min_p:
             return FastOutcome(None, probs, "low confidence", ms)
         self._pressed = True

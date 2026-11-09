@@ -112,10 +112,23 @@ def build_prompt(inp: LookInput) -> tuple[str, bytes]:
     return "\n\n".join(parts), grid_png(inp.obs.frame)
 
 
+def _items(data: dict, key: str, problems: list[str]) -> list:
+    value = data.get(key)
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    problems.append(f"{key} must be a list")
+    return []
+
+
 def parse(data: dict, notebook: Notebook, valid_buttons) -> SlowDecision:
     problems: list[str] = []
+    if not isinstance(data, dict):
+        problems.append("reply was not a JSON object")
+        data = {}
     presses: list[Press] = []
-    for item in data.get("presses") or []:
+    for item in _items(data, "presses", problems):
         try:
             if isinstance(item, dict) and "routine" in item:
                 if item["routine"] not in notebook.routines:
@@ -132,7 +145,7 @@ def parse(data: dict, notebook: Notebook, valid_buttons) -> SlowDecision:
         presses = presses[:MAX_PRESSES]
     reads: list[tuple[int, int]] = []
     total = 0
-    for item in data.get("read") or []:
+    for item in _items(data, "read", problems):
         try:
             start, length = parse_address(item["start"]), item["length"]
             if not isinstance(length, int) or isinstance(length, bool) or length < 1:
@@ -143,7 +156,7 @@ def parse(data: dict, notebook: Notebook, valid_buttons) -> SlowDecision:
             total += length
         except (ValueError, TypeError, KeyError) as e:
             problems.append(f"bad read {item!r}: {e}")
-    ops = [o for o in data.get("notebook") or [] if isinstance(o, dict)]
+    ops = [o for o in _items(data, "notebook", problems) if isinstance(o, dict)]
     return SlowDecision(str(data.get("thought", "")), presses, ops, reads, problems, "", 0.0, None)
 
 

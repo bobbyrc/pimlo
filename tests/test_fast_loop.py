@@ -108,6 +108,19 @@ def test_missing_memory_value_is_bad_question():
     assert n.fast is None
 
 
+class RaisingDecider:
+    def yes_no_batch(self, states, question):
+        raise RuntimeError("boom")
+
+
+def test_decider_crash_hands_back_without_touching_question_or_lessons():
+    n = notebook()
+    out = FastLoop(RaisingDecider()).step(n, {0xC000: 5})
+    assert out.press is None and out.handback == "fast layer error: boom"
+    assert n.fast is not None and n.fast.question == "Is {hp} low?"
+    assert not [e for e in n.entries.values() if e.kind == "lesson"]
+
+
 def test_budget_error_is_bad_question():
     n = notebook()
     out = FastLoop(BudgetDecider()).step(n, {0xC000: 5})
