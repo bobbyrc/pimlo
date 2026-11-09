@@ -350,44 +350,45 @@ def test_connection_refused():            # port with nothing listening -> Plann
 
 ---
 
-### Task 6: Bonsai 2 server on aspen
+### Task 6: Bonsai 2 27B in LM Studio on aspen
 
-**Owner gate:** this installs software and a root LaunchDaemon on aspen. Ask the owner before Step 1; the `sudo` steps are run by the owner.
+**Revised 2026-11-08:** aspen already runs LM Studio; the owner chose to add Bonsai 2 27B (GGUF +
+vision file) there instead of PrismML's llama-server. The owner approved the download.
 
 **Files:**
-- Create: `deploy/aspen/run-bonsai.sh`, `deploy/aspen/io.bcraig.pimlo.bonsai.plist`, `deploy/aspen/README.md`
-- Test: `tests/test_planner_live.py` (`@pytest.mark.aspen`)
+- Create: `deploy/aspen/README.md` (exact steps and settings used, for repeatability)
+- Modify: `src/pimlo/config.py` (default `planner_url` → `http://aspen.local.example.com:1234`), `tests/test_config.py` (the default assertion)
+- Test: `tests/test_planner_live.py` (`@pytest.mark.aspen`), `tests/fixtures/screen.png`
 
 **Interfaces:**
-- Produces: an OpenAI-compatible endpoint at `http://aspen.local.example.com:8080/v1/chat/completions`, `/health`, requiring `Authorization: Bearer $BONSAI_SERVER_API_KEY`.
+- Produces: an OpenAI-compatible endpoint at `http://aspen.local.example.com:1234/v1/chat/completions` serving Bonsai 2 27B with image input; the model id LM Studio reports is recorded in the README and becomes `Settings.planner_model` (add the field, env `PIMLO_PLANNER_MODEL`, default = that id) and is sent as `model` by `PlannerClient` (replace the hard-coded `"bonsai"`).
 
-- [ ] **Step 1: Binary.** On aspen, download the latest macOS arm64 release of `PrismML-Eng/llama.cpp` **newer than 2026-09-23** (the fix for known issue #245 merged that day; if no release is newer, build the `prism` branch from source with `cmake -B build && cmake --build build -j`). Check: `llama-server --version` reports a `prism-` build.
-- [ ] **Step 2: Weights.** Download `Ternary-Bonsai-2-27B-PQ2_0.gguf` (the pack PrismML measures on Apple Silicon) and `Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf` from `prism-ml/Ternary-Bonsai-2-27B-gguf` into `~/models/bonsai/` on aspen.
-- [ ] **Step 3: Secret.** Generate a key and put `BONSAI_SERVER_API_KEY=<key>` in `~/.config/pimlo/secrets.env` (mode 600) on **aspen and apple** and on the dev Mac. Do not print it.
-- [ ] **Step 4: Write `run-bonsai.sh`** — reads `BONSAI_SERVER_API_KEY` from the environment, else from `~/.config/pimlo/secrets.env`; refuses to start without it; then `exec llama-server -m ~/models/bonsai/Ternary-Bonsai-2-27B-PQ2_0.gguf --mmproj ~/models/bonsai/Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf -c 65536 -ngl 99 --jinja --host 0.0.0.0 --port 8080 --api-key "$BONSAI_SERVER_API_KEY"`.
-- [ ] **Step 5: Write the LaunchDaemon plist** (`UserName` = the aspen user, `RunAtLoad`, `KeepAlive`, log to `/Library/Logs/pimlo-bonsai.log`). Owner installs it: `sudo cp ... /Library/LaunchDaemons/ && sudo launchctl bootstrap system /Library/LaunchDaemons/io.bcraig.pimlo.bonsai.plist`.
-- [ ] **Step 6: Write `tests/test_planner_live.py`:**
+- [ ] **Step 1: Engine check (read-only).** On aspen (`ssh aspen`), record `~/.lmstudio/bin/lms runtime ls` and find which llama.cpp build the selected engine (`llama.cpp-mac-arm64-apple-metal-advsimd@2.68.0`) contains. Bonsai 2's `Q2_0` file needs stock llama.cpp **b11556 or later**; older builds load it silently and output garbage. If you can't determine it, continue — Step 3's output check decides.
+- [ ] **Step 2: Download** `Ternary-Bonsai-2-27B-Q2_0.gguf` and `Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf` from `prism-ml/Ternary-Bonsai-2-27B-gguf` into LM Studio's models directory so LM Studio pairs the vision file with the model (via `lms get` or by placing both files in one model folder under `~/.lmstudio/models/`). Do not touch or delete existing models.
+- [ ] **Step 3: Load and sanity-check.** Load it with context length 65536 (`lms load ... --context-length 65536`), send one text prompt ("What is 17 × 23? Answer with the number.") and one image prompt with a small test PNG. Output must be coherent (391; a plausible image description). Garbage or a load error → stop and report (fallback to Bonsai 2 9B is the owner's call).
+- [ ] **Step 4: Serve on the LAN with auth.** Start LM Studio's server on port 1234 reachable from the LAN, and require an API token if this LM Studio version supports it; store the token as `BONSAI_SERVER_API_KEY` in `~/.config/pimlo/secrets.env` (mode 600) on aspen and on hyperion without printing it. If LM Studio cannot require a token, stop and report — the global constraints require one. Make the server and the model come back after aspen reboots (LM Studio's headless/login service option); record exactly how in the README.
+- [ ] **Step 5: Code changes** — `planner_url` default to port 1234, `planner_model` setting, `PlannerClient` sends `model` from its constructor argument `model: str` (new required parameter, after `base_url`). Update the affected tests.
+- [ ] **Step 6: Live test** — `tests/fixtures/screen.png`: a 480×432 PNG made with Pillow showing the text "PRESS START" on a light background. `tests/test_planner_live.py`:
 
 ```python
 @pytest.mark.aspen
 def test_live_plan_with_screenshot():
     s = load_settings()
-    png = (Path(__file__).parent / "fixtures/title.png").read_bytes()  # saved by the probe, Task 7
-    r = PlannerClient(s.planner_url, s.bonsai_server_api_key, s.planner_timeout_s).complete_json(
-        "You plan for a Game Boy bot. Reply in JSON.", "What is on screen? Propose the next goal.",
-        png, {"type": "object", "properties": {"screen": {"type": "string"}, "goal": {"type": "string"}},
-              "required": ["screen", "goal"]})
-    assert r.data["goal"] and r.tokens_per_s
+    png = (Path(__file__).parent / "fixtures/screen.png").read_bytes()
+    r = PlannerClient(s.planner_url, s.planner_model, s.bonsai_server_api_key, s.planner_timeout_s).complete_json(
+        "You look at a game screen. Reply in JSON.", "What text is on screen?",
+        png, {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]})
+    assert "START" in r.data["text"].upper()
 
 @pytest.mark.aspen
 def test_rejects_missing_key():
     s = load_settings()
     with pytest.raises(PlannerError):
-        PlannerClient(s.planner_url, None, 30).complete_json("s", "u", None, {})
+        PlannerClient(s.planner_url, s.planner_model, None, 30).complete_json("s", "u", None, {})
 ```
 
-- [ ] **Step 7:** From apple: `curl -s http://aspen.local.example.com:8080/health` → `{"status":"ok"}`; `uv run pytest -m aspen -v` (after Task 7 saves the fixture) → PASS. Reboot aspen once and recheck `/health` without logging in.
-- [ ] **Step 8: Commit** — `git commit -m "feat: Bonsai 2 server deployment for aspen"`
+- [ ] **Step 7:** `uv run pytest` and `uv run pytest -m aspen -v` from hyperion → PASS. Record latency and tokens/s (or "not reported by LM Studio") for both calls in the README.
+- [ ] **Step 8: Commit** — `git commit -m "feat: Bonsai 2 27B on LM Studio (aspen) + model setting"`
 
 ---
 
