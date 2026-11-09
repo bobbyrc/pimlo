@@ -109,10 +109,11 @@ accepted; nothing in pimlo adds to it.
 └───────────────────────────────────────────────────────────────┘
 ```
 
-### 1. Emulator adapter (built)
+### 1. Emulator adapter (built in Plan 1; raw memory read added in its final fixes)
 
-Load a game, step a frame with held buttons, read the frame, audio and raw memory, write/load a
-crash snapshot. Read-only memory is enforced by a test. The per-game folder holds only what
+Load a game, step a frame with held buttons, read the frame, audio and **raw, unlabelled memory by
+address**, write/load a crash snapshot. The label-based `ram(name)` read exists only for the
+observation-only labels (section 6) and must never be used on the bot's path. Read-only memory is enforced by a test. The per-game folder holds only what
 stable-retro needs to load the ROM, plus the observation-only labels in section 6.
 
 ### 2. Memory watcher (generic)

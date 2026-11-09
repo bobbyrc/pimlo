@@ -21,7 +21,7 @@ PrismML-Eng/llama.cpp `llama-server` on aspen.
 | Plan | Delivers | Written after |
 |---|---|---|
 | **1. Foundation** (this) | Adapters, facts, model clients, probe, measurements on apple/aspen | — |
-| 2. Bot plays offline | Boot/intro/"pimlo"/starter, routines (text, menus, pathfinding, battle, heal, in-game save, soft reset), fast layer, planner loop with goal vocabulary, stuck meter; plays headless to Brock | Plan 1 measurements |
+| 2. Bot learns offline | *(Superseded by spec revision 2.)* Memory watcher (diffs, raw reads, named values), the bot's own notebook, slow-brain loop (Bonsai looks, edits notebook, presses buttons, writes Laya's context with live slots), fast-brain loop (Laya), crash snapshots incl. notebook; plays headless with no game knowledge | Plan 1 measurements |
 | 3. Stream + supervisor | Cockpit overlay process, ffmpeg → Twitch with audio, crash snapshots, `launchd` LaunchDaemon on apple | Plan 2 |
 | 4. Admin web UI | Visual design mockups first, then live view, status and tools | Plan 3 |
 
