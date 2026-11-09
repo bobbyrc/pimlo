@@ -48,6 +48,19 @@ def test_run_trial_stops_early_and_wastes_bad_round(emu_fake):
     assert confirmed(out["results"]) == {0xC000}
 
 
+def test_run_trial_unmapped_address_is_wasted_round(emu_fake):
+    def bad_read(a, n):
+        if a == 0x1:
+            raise ValueError("unmapped")
+        return bytes([emu_fake.mem])
+
+    emu_fake.read_memory = bad_read
+    out = run_trial(emu_fake, ScriptedClient([ans("0x1", "RIGHT", 16), ans("0xC000", "RIGHT", 16)]),
+                    "T", None, {}, {"x": 0xC000}, rounds=2)
+    assert out["wasted"] == 1 and out["rounds_used"] == 2 and len(out["results"]) == 1
+    assert "unmapped" in out["rounds"][0]["error"]
+
+
 @pytest.mark.rom
 def test_run_test_right_moves_x(emu_at_start):
     r = run_test(emu_at_start, Test(0xD362, Press(frozenset({"RIGHT"}), 16, 16), 1))

@@ -97,9 +97,14 @@ def run_trial(emu, client, table, labels, masks, truth, rounds, reasoning="off",
             wasted += 1
             entry["wasted"] = True
         else:
-            res = run_test(emu, test)
-            results.append(res)
-            entry["result"] = {"actual": res.actual_delta, "held": res.held, "screen_changed": res.screen_changed}
+            try:
+                res = run_test(emu, test)
+            except ValueError as e:  # e.g. address outside mapped memory
+                wasted += 1
+                entry |= {"wasted": True, "error": str(e)}
+            else:
+                results.append(res)
+                entry["result"] = {"actual": res.actual_delta, "held": res.held, "screen_changed": res.screen_changed}
         log.append(entry)
         if set(truth.values()) <= confirmed(results):
             break
