@@ -310,3 +310,35 @@ Tasks 1 → 2 → 4 form one chain; Task 3 → 5 is independent of it. Run {1, 3
 - `uv run pytest`, `uv run pytest -m rom`, `uv run pytest -m laya` pass on hyperion.
 - `docs/measurements/2026-11-plan-2a.md` has both experiments and a go/no-go line for each.
 - The owner has the results, and Plan 2b is written from them.
+
+---
+
+## Addendum (2026-11-09, after the first Experiment 1 run)
+
+First run (2 of 6 trials, then stopped): each Bonsai call took 19–25 min (15,412 prompt tokens,
+23–29k completion tokens — LM Studio does not honour `reasoning_effort`), and 0/2 trials found the
+position bytes; 13–306 non-noise bytes changed per press. Owner decisions: show a **per-byte summary**
+instead of press-by-press lists, and **measure thinking-control options** before choosing one.
+
+### Task 4a: Thinking control for Bonsai on LM Studio (measurement)
+- Try, on one fixed mid-size prompt (~3k tokens, JSON schema answer): (a) current settings,
+  (b) `reasoning_effort: "low"`, (c) thinking disabled through the chat template
+  (`chat_template_kwargs: {"enable_thinking": false}` or LM Studio's documented equivalent),
+  (d) `max_tokens` 4096 and 8192 with current settings. Three calls each.
+- Record latency, completion tokens, whether the JSON parsed, and a one-line judgement of answer
+  sense. Write `docs/measurements/2026-11-bonsai-thinking.md` with a recommendation.
+- Add the chosen control to `PlannerClient.complete_json` as keyword arguments with defaults that
+  keep current behaviour (`reasoning_effort: str = "medium"`, `enable_thinking: bool | None = None`),
+  with tests on the request body.
+
+### Task 4b: Per-byte press summary
+- `pimlo.memory.press_table(steps: list[tuple[str, dict[int, int], dict[int, int]]], noise: NoiseFilter, cap: int = 150, labels: dict[int, str] | None = None) -> str`
+  — `steps` are `(press_name, before, after)`. Header line lists press names in order. One line per
+  address that changed in at least one press and is not idle-noise:
+  `0xD362: RIGHT +1 | RIGHT +1 | LEFT -1 | LEFT -1 | DOWN 0 | …` (signed delta, wrapping to −128..127).
+  Drop addresses that changed in **every** press. Order lines by number of presses with a non-zero
+  change (fewest first), then address. Cap with `… and N more`.
+- Experiment 1's prompt uses `press_table` instead of per-step lists; the user text's second sentence
+  becomes: `Then a table: one line per byte that changed when buttons were pressed, showing its change
+  under each press in order (0 = unchanged). Bytes that changed under every press were also removed.`
+- Rerun Experiment 1 (3 raw + 3 masked trials) with the Task 4a control; same go/no-go rule.
