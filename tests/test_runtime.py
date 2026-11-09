@@ -193,3 +193,9 @@ def test_observations_are_immutable_copies():
     assert a.memory is not b.memory
     with pytest.raises(TypeError):
         b.memory[0xC000] = 1
+
+
+def test_pending_counts_hold_and_wait_before_any_frame():
+    g = GameLoop(FakeEmu(), realtime=False)
+    g.submit([Press(frozenset({"A"}), 3, 2)], "slow")
+    assert g.pending() == 5

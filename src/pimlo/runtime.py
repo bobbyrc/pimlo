@@ -76,6 +76,10 @@ class GameLoop:
         with self._lock:
             self._queue.extend(items)
 
+    def pending(self) -> int:
+        with self._lock:
+            return len(self._queue)
+
     def clear_queue(self) -> None:
         with self._lock:
             self._queue.clear()

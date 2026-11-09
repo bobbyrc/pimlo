@@ -10,8 +10,10 @@ import copy
 import json
 import os
 import sys
+import signal
 import threading
 import time
+import traceback
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
@@ -22,6 +24,7 @@ from pimlo.slow_brain import LookInput, serve_reads
 from pimlo.stuck import StuckFlag
 
 KEEP_SNAPSHOTS = 3
+EVENTS_MAX_BYTES = 50_000_000
 BACKOFF_START_S, BACKOFF_MAX_S = 5.0, 60.0
 
 
@@ -70,6 +73,8 @@ class Bot:
 
     def run(self, duration_s: float | None) -> None:
         self.run_dir.mkdir(parents=True, exist_ok=True)
+        died = False
+        self._event("start", resumed=bool(self._snapshots()), fast=self.fast_loop is not None)
         try:
             self._started = True
             self.loop.start()
@@ -86,10 +91,17 @@ class Bot:
                     self._snapshot()
                 time.sleep(0.002)
         except GameLoopError as e:
+            died = True
             self._event("fatal", error=str(e))
+            raise
+        except Exception as e:
+            died = True
+            self._event("fatal", error=repr(e), traceback=traceback.format_exc())
             raise
         finally:
             self._stop.set()
+            if self._started and not died and self.loop.alive():
+                self._snapshot()
             self._pool.shutdown(wait=False, cancel_futures=True)  # a hung look must not block exit
             self.notebook.save(self.run_dir / "notebook.json")
             if self._started:
@@ -100,23 +112,48 @@ class Bot:
         return self.loop.latest().frame_no / FPS
 
     def _event(self, kind: str, **fields) -> None:
-        with open(self.run_dir / "events.jsonl", "a") as f:
+        path = self.run_dir / "events.jsonl"
+        if path.exists() and path.stat().st_size > EVENTS_MAX_BYTES:
+            os.replace(path, path.with_name("events.jsonl.1"))
+        with open(path, "a") as f:
             f.write(json.dumps({"t": time.time(), "kind": kind, **fields}, default=str) + "\n")
 
     def _snapshots(self) -> list[Path]:
         return sorted(self.run_dir.glob("snapshot-*.state"), key=lambda p: int(p.stem.split("-")[1]))
 
-    def _resume(self) -> None:
+    def _resume(self) -> bool:
         snaps = self._snapshots()
         if not snaps:
-            return
-        self.loop.request_restore(snaps[-1].read_bytes()).result(timeout=30)
+            return False
+        used = None
+        for snap in reversed(snaps):
+            try:
+                self.loop.request_restore(snap.read_bytes()).result(timeout=30)
+                used = snap
+                break
+            except Exception as e:
+                self._event("restore_failed", file=snap.name, error=repr(e))
+        if used is None:
+            self._event("resume_fresh")
+            return False
         nb = self.run_dir / "notebook.json"
         if nb.exists():
-            self.notebook = Notebook.load(nb)
-        self._event("resume", snapshot=snaps[-1].name)
+            try:
+                self.notebook = Notebook.load(nb)
+            except Exception as e:
+                os.replace(nb, nb.with_name(f"notebook.json.bad-{int(time.time())}"))
+                self._event("notebook_load_failed", error=repr(e))
+        self._event("resume", snapshot=used.name)
+        return True
+
 
     def _snapshot(self) -> None:
+        try:
+            self._snapshot_unsafe()
+        except Exception as e:
+            self._event("snapshot_failed", error=repr(e))
+
+    def _snapshot_unsafe(self) -> None:
         blob = self.loop.request_snapshot().result(timeout=30)
         path = self.run_dir / f"snapshot-{int(time.time())}.state"
         tmp = path.with_name(path.name + ".tmp")
@@ -139,7 +176,7 @@ class Bot:
         if self._look is None and self._want_look(obs, t):
             self._start_look(obs, t)
             return
-        if self.fast_loop and self.notebook.fast and not self._handed_back and obs.queued_frames == 0:
+        if self.fast_loop and self.notebook.fast and not self._handed_back and self.loop.pending() == 0:
             self._fast_step(obs)
 
     def _track_progress(self, obs) -> None:
@@ -170,7 +207,7 @@ class Bot:
             return False
         fast_active = self.fast_loop is not None and self.notebook.fast is not None
         return (
-            (obs.queued_frames == 0 and not fast_active)
+            (self.loop.pending() == 0 and not fast_active)
             or self._stuck_pending
             or t - self._last_look_t >= self.look_every_s
             or self._handed_back
@@ -197,6 +234,7 @@ class Bot:
             feedback=self._feedback,
         )
         self._last_look_sig, self._prev_look_memory = self._last_sig, memory
+        self._recent.append(memory)
         self._reads, self._feedback = [], []
         self._look = self._pool.submit(self.slow_brain.look, inp, escalate)
 
@@ -265,6 +303,7 @@ def main(argv: list[str] | None = None) -> None:
         from pimlo.laya_client import Decider
         fast_loop = FastLoop(Decider(s.laya_bundle))
     bot = Bot(emu, SlowBrain(client, s), fast_loop, args.run_dir or s.data_dir / "run", realtime=not args.fast)
+    signal.signal(signal.SIGTERM, lambda *_: bot.stop())
     try:
         bot.run(args.minutes * 60 if args.minutes else None)
     except GameLoopError as e:

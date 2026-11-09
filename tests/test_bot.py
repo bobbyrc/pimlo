@@ -62,6 +62,12 @@ class FakeFast:
         return FastOutcome(Press(frozenset({"B"}), 1, 0), {"B": 1.0}, None, 0.0)
 
 
+class RecordingBrain(FakeBrain):
+    def look(self, inp, escalate):
+        self.inputs = getattr(self, "inputs", []) + [inp]
+        return super().look(inp, escalate)
+
+
 def wait_until(pred, timeout=5):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -148,7 +154,7 @@ def test_resume_from_snapshot(tmp_path):
     bot.run(duration_s=0.5)
     assert emu.restored == b"newest"
     assert bot.notebook.goal == "keep going"
-    assert events(tmp_path)[0]["kind"] == "resume"
+    assert [e["kind"] for e in events(tmp_path)[:2]] == ["start", "resume"]
 
 
 def test_events_log_is_jsonl(tmp_path):
@@ -164,6 +170,110 @@ def test_game_thread_death_is_fatal(tmp_path):
         bot.run(duration_s=None)
     assert events(tmp_path)[-1]["kind"] == "fatal"
     assert (tmp_path / "notebook.json").exists()
+
+
+def test_fast_step_waits_for_queue_to_play(tmp_path):
+    emu = FakeEmu()
+    marks = []
+
+    class Fast:
+        def step(self, notebook, memory):
+            marks.append(len(emu.steps))
+            return FastOutcome(Press(frozenset({"B"}), 10, 20), {"B": 1.0}, None, 0.0)
+
+    bot = Bot(emu, FakeBrain(delay=2.0), Fast(), tmp_path, realtime=False)
+    bot.notebook.fast = FastQuestion("q", {"B": "b"})
+    t = run_bg(bot)
+    wait_until(lambda: len(marks) >= 4)
+    bot.stop()
+    t.join(5)
+    assert all(b - a >= 30 for a, b in zip(marks, marks[1:]))
+
+
+def test_second_look_gets_recent_memory(tmp_path):
+    brain = RecordingBrain([A])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2)
+    bot.stop()
+    t.join(5)
+    assert len(brain.inputs[0].recent_memory) == 0
+    assert len(brain.inputs[1].recent_memory) == 1
+
+
+def test_snapshot_failure_is_not_fatal(tmp_path, monkeypatch):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False, snapshot_every_s=0.02)
+
+    def boom():
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(bot.loop, "request_snapshot", boom)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and sum(e["kind"] == "snapshot_failed" for e in events(tmp_path)) >= 2)
+    bot.stop()
+    t.join(5)
+    assert (tmp_path / "notebook.json").exists()
+
+
+def test_unexpected_error_logs_fatal_with_traceback(tmp_path, monkeypatch):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+
+    def boom(obs, t):
+        raise ValueError("bug")
+
+    monkeypatch.setattr(bot, "_tick", boom)
+    with pytest.raises(ValueError):
+        bot.run(duration_s=None)
+    last = events(tmp_path)[-1]
+    assert last["kind"] == "fatal" and "ValueError" in last["traceback"]
+
+
+def test_start_event_first(tmp_path):
+    Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False).run(duration_s=0.1)
+    e = events(tmp_path)[0]
+    assert e["kind"] == "start" and e["resumed"] is False and e["fast"] is False
+
+
+def test_corrupt_newest_snapshot_falls_back(tmp_path):
+    (tmp_path / "snapshot-100.state").write_bytes(b"good")
+    (tmp_path / "snapshot-200.state").write_bytes(b"bad")
+
+    class Emu(FakeEmu):
+        def restore(self, blob):
+            if blob == b"bad":
+                raise ValueError("corrupt")
+            super().restore(blob)
+
+    emu = Emu()
+    Bot(emu, FakeBrain(), None, tmp_path, realtime=False).run(duration_s=0.2)
+    assert emu.restored == b"good"
+    evs = events(tmp_path)
+    assert any(e["kind"] == "restore_failed" and e["file"] == "snapshot-200.state" for e in evs)
+    assert any(e["kind"] == "resume" and e["snapshot"] == "snapshot-100.state" for e in evs)
+
+
+def test_garbage_notebook_is_renamed(tmp_path):
+    (tmp_path / "snapshot-100.state").write_bytes(b"s")
+    (tmp_path / "notebook.json").write_text("{not json")
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    bot.run(duration_s=0.2)
+    assert list(tmp_path.glob("notebook.json.bad-*"))
+    assert any(e["kind"] == "notebook_load_failed" for e in events(tmp_path))
+    assert bot.notebook.goal == ""
+
+
+def test_final_snapshot_on_clean_exit(tmp_path):
+    Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False, snapshot_every_s=1e9).run(duration_s=0.2)
+    assert list(tmp_path.glob("snapshot-*.state"))
+
+
+def test_events_log_rotates(tmp_path, monkeypatch):
+    monkeypatch.setattr("pimlo.bot.EVENTS_MAX_BYTES", 200)
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    for i in range(20):
+        bot._event("x", pad="y" * 50)
+    assert (tmp_path / "events.jsonl.1").exists()
+    assert (tmp_path / "events.jsonl").stat().st_size < 400
 
 
 @pytest.mark.rom
