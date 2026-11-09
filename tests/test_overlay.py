@@ -6,10 +6,8 @@ import os
 import numpy as np
 from PIL import Image, ImageDraw
 
-from pimlo.overlay import (FAST, FONTS, GAME_BOX, H, W, EventFollower, OverlayState, _wrap, compose,
-                           render_panels)
-
-FAST_RGB = tuple(int(FAST[i:i + 2], 16) for i in (1, 3, 5))
+from pimlo.overlay import (CX0, CX1, FONTS, GAME_BOX, H, MIND_Y0, MIND_Y1, PROG_Y0, SURFACE, VIOLET, W,
+                           EventFollower, OverlayState, _rgb, _wrap, compose, render_panels)
 
 
 def _ev(path, *events, mode="a"):
@@ -153,22 +151,25 @@ def test_render_full_state_with_thumbnail():
     assert panels.shape == (H, W, 3)
 
 
-def test_compose_scales_frame_x5_into_box():
+def test_compose_scales_frame_x7_into_box():
     rng = np.random.default_rng(0)
     frame = rng.integers(0, 256, (144, 160, 3), dtype=np.uint8)
     panels = np.zeros((H, W, 3), np.uint8)
     out = compose(panels, frame)
     x, y, w, h = GAME_BOX
-    cx, cy = x + w // 2, y + h // 2
-    assert np.array_equal(out[cy, cx], frame[72, 80])
-    assert np.array_equal(out[y + 5 * 3, x + 5 * 3], frame[3, 3])
+    assert np.array_equal(out[y + 7 * 3, x + 7 * 3], frame[3, 3])
+    assert np.array_equal(out[y + h - 1, x + w - 1], frame[143, 159])  # 160x144 fills the box exactly
+    assert np.array_equal(out[y + h // 2, x + w // 2], frame[72, 80])
     assert not panels.any()  # the input is not modified
 
 
 def test_compose_without_frame_draws_waiting_box():
     out = compose(np.zeros((H, W, 3), np.uint8), None)
     x, y, w, h = GAME_BOX
-    assert tuple(out[y + 5, x + 5]) == (0x9B, 0xBC, 0x0F)
+    assert out.shape == (H, W, 3)
+    assert tuple(out[y + 5, x + 5]) == _rgb(SURFACE)
+    band = out[y + h // 2 - 20:y + h // 2 + 20, x:x + w]
+    assert np.any(np.any(band != np.array(_rgb(SURFACE), np.uint8), axis=-1))  # the waiting text
 
 
 def test_example_png_renders(tmp_path):
@@ -182,7 +183,9 @@ def test_compose_with_empty_frame_draws_waiting_box():
     out = compose(np.zeros((H, W, 3), np.uint8), np.zeros((0, 0, 3), np.uint8))
     assert out.shape == (1080, 1920, 3)
     x, y, w, h = GAME_BOX
-    assert tuple(out[y + 5, x + 5]) == (0x9B, 0xBC, 0x0F)
+    assert tuple(out[y + 5, x + 5]) == _rgb(SURFACE)
+    band = out[y + h // 2 - 20:y + h // 2 + 20, x:x + w]
+    assert np.any(np.any(band != np.array(_rgb(SURFACE), np.uint8), axis=-1))  # the waiting text
 
 
 _RUN_WRITES = itertools.count(1)
@@ -223,13 +226,12 @@ def test_run_json_missing_or_malformed_does_not_raise(tmp_path):
     assert f.poll(now=0.0).run_name is None
 
 
-def test_run_row_is_first_in_run_panel_and_keeps_others():
-    base = OverlayState(uptime_s=5.0, decisions=2, notebook_entries=1)
+def test_run_name_shows_in_progress_area_only():
+    base = OverlayState(uptime_s=5.0, decisions=2)
     named = render_panels(OverlayState(**{**base.__dict__, "run_name": "Red"}), 0.0, None)
     plain = render_panels(base, 0.0, None)
-    x0, y0, x1, y1 = 1520, 764, 1896, 1056
-    assert not np.array_equal(named[y0:y1, x0:x1], plain[y0:y1, x0:x1])
-    assert np.array_equal(named[:764, :], plain[:764, :])  # other panels unchanged
+    assert not np.array_equal(named[PROG_Y0:1020, CX0:CX1], plain[PROG_Y0:1020, CX0:CX1])
+    assert np.array_equal(named[:PROG_Y0, :], plain[:PROG_Y0, :])  # everything above the progress area unchanged
 
 
 def test_long_run_name_and_status_render_without_error():
@@ -256,12 +258,13 @@ def test_wrap_caps_operator_line_at_two_lines_with_ellipsis():
     assert len(lines) == 2 and lines[-1].endswith("…")
 
 
-def test_operator_line_is_teal_under_goal():
-    panels = render_panels(OverlayState(operator_msg="please go up"), now=0.0, look_png=None)
-    band = panels[100:170, 44:520]
-    assert np.any(np.all(band == np.array(FAST_RGB, np.uint8), axis=-1))
-    plain = render_panels(OverlayState(), now=0.0, look_png=None)
-    assert not np.any(np.all(plain[100:170, 44:520] == np.array(FAST_RGB, np.uint8), axis=-1))
+def test_operator_exchange_is_violet_in_mind():
+    violet = np.array(_rgb(VIOLET), np.uint8)
+    chat = render_panels(OverlayState(chat_active=True, operator_msg="please go up", operator_t=0.0),
+                         now=1.0, look_png=None)
+    assert np.any(np.all(chat[MIND_Y0:MIND_Y1, CX0:CX1] == violet, axis=-1))
+    plain = render_panels(OverlayState(), now=1.0, look_png=None)
+    assert not np.any(np.all(plain[MIND_Y0:MIND_Y1, CX0:CX1] == violet, axis=-1))
 
 
 def test_prompt_edit_events_are_ignored(tmp_path):
