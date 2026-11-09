@@ -23,6 +23,9 @@ from pimlo.runtime import GameLoopError
 
 log = logging.getLogger("pimlo.service")
 BACKOFF_START_S, BACKOFF_MAX_S = 2.0, 60.0
+# A healthy streamer rewrites stream.jpg every 2 s. Restart a child that has run past
+# STALL_GRACE_S while stream.jpg is missing or older than STALL_AFTER_S (checked every STALL_CHECK_S).
+STALL_CHECK_S, STALL_GRACE_S, STALL_AFTER_S = 5.0, 60.0, 30.0
 
 
 def STREAMER_CMD(run_dir: Path, encoder: str) -> list[str]:
@@ -87,8 +90,13 @@ class Service:
                 self._stopping.wait(delay)
                 delay = min(delay * 2, BACKOFF_MAX_S)
                 continue
+            next_check = time.monotonic() + STALL_CHECK_S
             while proc.poll() is None and not self._stopping.wait(0.2):
-                pass
+                if time.monotonic() >= next_check:
+                    next_check = time.monotonic() + STALL_CHECK_S
+                    if self._stalled(started):
+                        log.warning("streamer stalled; restarting")
+                        _terminate(proc)  # the exit path below respawns it
             if self._stopping.is_set():
                 return
             self.stream_restarts += 1
@@ -98,16 +106,29 @@ class Service:
             self._stopping.wait(delay)
             delay = min(delay * 2, BACKOFF_MAX_S)
 
+    def _stalled(self, started: float) -> bool:
+        if time.monotonic() - started <= STALL_GRACE_S:
+            return False
+        try:
+            age = time.time() - (self.run_dir / "stream.jpg").stat().st_mtime
+        except OSError:  # missing counts as stalled
+            return True
+        return age > STALL_AFTER_S
+
     def stop_stream(self) -> None:
         self._stopping.set()
         p = self._proc
         if p is not None and p.poll() is None:
-            p.terminate()
-            try:
-                p.wait(5)
-            except subprocess.TimeoutExpired:
-                p.kill()
-                p.wait()
+            _terminate(p)
+
+
+def _terminate(p: subprocess.Popen) -> None:
+    p.terminate()
+    try:
+        p.wait(5)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
 
 
 def main(argv: list[str] | None = None, ready: Callable[[Service, object], None] | None = None) -> None:

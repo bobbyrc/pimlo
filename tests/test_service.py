@@ -72,6 +72,23 @@ def test_streamer_monitor_respawns_exiting_child(tmp_path, monkeypatch):
     assert out["svc"].stream_restarts >= 1
 
 
+def test_monitor_restarts_stalled_streamer(tmp_path, monkeypatch):
+    # alive but never writes stream.jpg: the stall check must kill and respawn it
+    monkeypatch.setattr(service, "STREAMER_CMD", lambda run_dir, encoder: [sys.executable, "-c", "import time; time.sleep(60)"])
+    monkeypatch.setattr(service, "BACKOFF_START_S", 0.1)
+    monkeypatch.setattr(service, "STALL_CHECK_S", 0.2)
+    monkeypatch.setattr(service, "STALL_GRACE_S", 1)
+    monkeypatch.setattr(service, "STALL_AFTER_S", 1)
+    svc = service.Service(None, Settings(), tmp_path, "libx264")
+    svc.start_monitor()
+    deadline = time.monotonic() + 10
+    while svc.stream_restarts < 1 and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert svc.stream_restarts >= 1
+    svc.stop_stream()
+    assert svc._proc.poll() is not None  # no streamer child left running
+
+
 def test_list_models_empty_on_error():
     svc = service.Service(None, Settings(planner_url="http://127.0.0.1:1"), None, "libx264")
     assert svc.list_models() == []
