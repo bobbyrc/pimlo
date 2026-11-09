@@ -263,23 +263,110 @@ Suggested text for the owner to type in operator chat:
 > right above you, then walk LEFT along the posts, over the top of the house, until there is an
 > opening in the posts above you. Then walk UP through it.
 
-## How we will test the fixes (Phase 2, pending approval)
+## Phase 2: fixes and A/B result
 
-- A/B test from the stuck state: main against the fix branch. Each arm starts from
-  `snapshot-1794249587.state` plus the 13:41 `notebook.json`, without `operator.jsonl`. So only the
-  generic fixes are tested.
-- Run locally on hyperion with `--no-stream` and a temp `PIMLO_DATA_DIR`, one bot at a time.
-- 4 trials per arm, each capped at 20 minutes. Measure the time and the number of turns until:
-  - the player leaves the east strip (x <= 15 on map 0, or any map change), and
-  - the player reaches the next map north (map 12).
-  Position comes from the snapshots.
-- Load on aspen: about 2 h 40 min of one extra bot. That is roughly 1200 calls to the 9B and about
-  100 to the 27B. To be confirmed with the coordinator before starting.
-- A3 cannot show up in this A/B, because there are no operator messages. It is covered by unit
-  tests.
+The owner approved fixes A1-A6. A8 is not approved. The approved fixes are implemented on branch
+bobbyrc/stuck-analysis-2. A1 uses the owner's wording "Find out what you control: press one
+direction and watch what moves, or what the scene moves around." A4 says "the buttons you have used
+least". A5 and A6 are recorded in `AGENTS.md`: A6 in owner rule 6's list of allowed aids, and A5 in
+the notebook gotchas.
+
+### Method
+
+- Trials start from `snapshot-1794249587.state` (player at map 0, x 16, y 3) plus the 13:41
+  `notebook.json` (sha1 `7051160025e90cc488fd85cfd51f1fd64c31c0f6`). There is no `operator.jsonl`.
+- Arms: main = `dd9e17b` (the main this branch was built on), fix = `03d9390`.
+- Local runs on hyperion with `--no-stream --no-laya` and a temp `PIMLO_DATA_DIR`. One bot at a
+  time, alternating main and fix, with a 20-minute cap per trial.
+- Position is sampled once a second from RAM, after the snapshot is restored.
+- "Left the strip" means x <= 15 on map 0, or any map change. "Escaped" means reaching map 12, the
+  next map north.
+- Harness: `docs/measurements/stuck_ab.py`. Commands (MAIN_CHECKOUT and FIX_CHECKOUT are the two
+  checkout paths, OUT is the output directory):
+
+```
+uv run python docs/measurements/stuck_ab.py run --arm main=MAIN_CHECKOUT --arm fix=FIX_CHECKOUT --trials 4 --snapshot snapshot-1794249587.state --notebook notebook.json --minutes 20 --expect-start 0,16,3 --out OUT
+uv run python docs/measurements/stuck_ab.py summary OUT
+```
+
+### Result
+
+| arm | trial | end | left strip | escaped | turns | escalated turns | stuck trips | turns with "robot" in the thought | LEFT presses |
+|---|---|---|---|---|---|---|---|---|---|
+| main | 1 | 20-min cap | no | no | 109 | 0 | 1 | 95 | 2 |
+| main | 2 | 20-min cap | no | no | 89 | 1 | 4 | 88 | 11 |
+| main | 3 | 20-min cap | no | no | 108 | 0 | 2 | 70 | 8 |
+| fix | 1 | 20-min cap | no | no | 106 | 0 | 2 | 90 | 1 |
+| fix | 2 | 20-min cap | no | no | 98 | 0 | 1 | 57 | 17 |
+| fix | 3 | stopped at ~3.5 min (latency stop) | yes, at 46.4 s (turn 5, x 15) | no | 18 | 0 | 0 | 18 | 6 |
+
+Summary: main 0 of 3 left the strip; fix 0 of 2 complete trials, plus 1 partial trial that left the
+strip before it was stopped. No trial reached the next map. The bot still chased the "robot" in most
+turns in both arms. This is not enough to show an effect either way.
+
+Note: fix-3's `result.json` says `time_cap` because the harness does not tell a stop signal from the
+cap. It was stopped by the latency stop (below).
+
+### Latency stop
+
+The owner allowed the A/B to run alongside the live bot only while live turns stayed under about 2x
+slower. Latency here means how long a turn takes to get its answer from the model.
+
+- Baseline: median latency of the live 9B's non-escalated turns in the hour before the A/B started
+  (14:22): 7.1 s (473 turns).
+- During the run, the median of the last 20 live turns was 10-13 s (1.4-1.8x).
+- At 16:06 it reached 14.4 s (2.03x). The A/B was stopped by PID, so main-4 and fix-4 were not
+  run and fix-3 was cut short. The owner then chose to stop testing.
+
+### Why a 20-minute window shows little
+
+A stuck escalation needs two stuck trips without progress. Each 20-minute trial had 0-1
+escalations, so A5 (halving votes on escalation) barely fired. Meanwhile the 5.8k-character
+notebook, full of near-copies of the false lessons, is in every prompt and drowns out the new lines
+(A1, A2, A6). The fixes are designed to wear the false lessons down over hours of stuck play, so
+their effect has to be judged over hours.
+
+## How to judge the fixes after deploy
+
+The owner keeps the live run `first-run-20261109-070832` with its existing notebook, so the fixes
+have to dig it out from where it is. Note the deploy time (the service restart) as DEPLOY_T (unix
+seconds).
+
+1. Just before the deploy, copy the run folder read-only from apple into `$BEFORE`, using the same
+   rsync command as in "Evidence and method".
+2. A few hours after the deploy, copy it again into `$AFTER` the same way.
+
+Progress benchmark (position and areas, milestones, stuck count):
+
+```
+uv run python -m pimlo.benchmark report "$BEFORE"/first-run-20261109-070832 "$AFTER"/first-run-20261109-070832
+```
+
+Turn-level behaviour before vs after (stuck trips, escalations, presses, goals, notebook ops), and
+the hourly table with stuck counts and the share of thoughts mentioning "robot" (the `w_robot`
+column against the `look` count):
+
+```
+uv run python docs/measurements/stuck_analysis.py loop "$AFTER"/first-run-20261109-070832/events.jsonl --since $((DEPLOY_T - 10800)) --until $DEPLOY_T
+uv run python docs/measurements/stuck_analysis.py loop "$AFTER"/first-run-20261109-070832/events.jsonl --since $DEPLOY_T
+uv run python docs/measurements/stuck_analysis.py timeline "$AFTER"/first-run-20261109-070832/events.jsonl
+uv run python docs/measurements/stuck_analysis.py notebook "$AFTER"/first-run-20261109-070832/notebook.json
+```
+
+What counts as working:
+
+- The player leaves the east strip and the town (map 0) within a few hours of the deploy.
+- The share of thoughts mentioning "robot" falls, and so does the vote total of the rapid-pattern
+  entries.
+- Stuck trips per hour fall.
+
+What counts as not working: the same strip and the same entries after 3 hours of stuck escalations.
+In that case the next candidates are A8 (keep the 27B for a few turns) or a stronger vote decay,
+both needing owner approval.
 
 ## Open questions and limits
 
 - The position before 13:29 is unknown, because snapshots are pruned to 3. The 09:29 operator
   message and the bot's descriptions put it at the town's east fence at that time.
-- 4 trials per arm only detect large effects.
+- The A/B ran 3 complete 20-minute trials for main and 2 for fix (plus one partial fix trial),
+  too short for A5 to fire; see the Phase 2 section.
