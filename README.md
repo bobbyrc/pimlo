@@ -153,7 +153,12 @@ server logs older than 7 days (they contain every screenshot as base64, ~100 MB/
 
 ### Admin page
 
-Live game and stream preview, status JSON, Pause / Resume / Look now / Restart stream / Reset
+Operator chat: message pimlo at any time, like steering Claude Code. Each message reaches it on its
+next turn (that turn uses the escalation model and must reply), the latest instruction stays at the
+top of every prompt until you send another, and the conversation is shown on stream. It is stored
+per run in `runs/<id>/operator.jsonl`.
+
+Also: live game and stream preview, status JSON, Pause / Resume / Look now / Restart stream / Reset
 emulator (reset is not supported yet — see Known issues), model hot-swap per role (lists the
 vision models LM Studio reports; persists in `models.json`), notebook and last 50 events.
 

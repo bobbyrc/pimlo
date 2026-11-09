@@ -25,9 +25,12 @@ disagree, the spec wins and this file should be fixed.
 7. **Models:** Bonsai 2 9B is the default slow brain, the 27B is the escalation model (stuck twice
    in a row); thinking off. Other local models on aspen may be tried and measured the same way.
    The admin page hot-swaps models per role without a restart.
-8. **"Stream the struggle":** the owner prefers keeping the rules and showing the bot struggle over
+8. **Operator steering is the owner's channel.** Guidance typed in the admin chat is the only
+   sanctioned way game-specific help reaches the model, and it is shown on stream. Product code still
+   never hardcodes game knowledge.
+9. **"Stream the struggle":** the owner prefers keeping the rules and showing the bot struggle over
    bending rules to make it look good.
-9. **aspen serves LLMs only.** Don't run other workloads there (small housekeeping like the log
+10. **aspen serves LLMs only.** Don't run other workloads there (small housekeeping like the log
    cleanup LaunchAgent is fine).
 
 ## Safety and outward-facing actions
