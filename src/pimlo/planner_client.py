@@ -82,7 +82,10 @@ class PlannerClient:
         image_png: bytes | None,
         schema: dict,
         max_tokens: int = 16384,
+        reasoning: str = "on",
     ) -> PlanResult:
+        if reasoning not in ("on", "off"):
+            raise ValueError(f"reasoning must be 'on' or 'off', not {reasoning!r}")
         user_content = [{"type": "text", "text": user_text}]
         if image_png is not None:
             url = "data:image/png;base64," + base64.b64encode(image_png).decode()
@@ -97,14 +100,17 @@ class PlannerClient:
                 "type": "json_schema",
                 "json_schema": {"name": "plan", "schema": schema},
             },
-            "reasoning_effort": "medium",
             "max_tokens": max_tokens,
-            # Sampling values from PrismML's thinking-mode recommendation for Bonsai.
-            "temperature": 1.0,
-            "top_p": 0.95,
-            "top_k": 20,
-            "min_p": 0.0,
         }
+        # Sampling values are PrismML's per-mode recommendations for Bonsai. LM Studio only
+        # accepts reasoning_effort "none" for off (it maps to the model's reasoning=off; "off" is
+        # HTTP 400) and treats any other level as on; enable_thinking is ignored.
+        if reasoning == "off":
+            body |= {"reasoning_effort": "none", "temperature": 0.7, "top_p": 0.8, "top_k": 20,
+                     "min_p": 0.0, "presence_penalty": 1.5}
+        else:
+            body |= {"reasoning_effort": "medium", "temperature": 1.0, "top_p": 0.95, "top_k": 20,
+                     "min_p": 0.0}
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
