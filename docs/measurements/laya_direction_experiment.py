@@ -4,7 +4,7 @@ Run: uv run python docs/measurements/laya_direction_experiment.py
 """
 
 from pimlo.config import load_settings
-from pimlo.laya_client import Decider
+from pimlo.laya_client import Decider, LayaBudgetError
 
 MOVES = {"UP": (0, -1), "DOWN": (0, 1), "LEFT": (-1, 0), "RIGHT": (1, 0)}
 # (x, y, target x, target y); each has exactly one best direction on the larger axis gap.
@@ -18,8 +18,11 @@ def options(x, y, tx, ty):
         nx, ny = x + dx, y + dy
         toward = abs(nx - tx) + abs(ny - ty) < abs(x - tx) + abs(y - ty)
         axis = f"x {x}→{nx}" if dx else f"y {y}→{ny}"
-        out[name] = f"{axis}, {'toward' if toward else 'away from'} target {'x ' + str(tx) if dx else 'y ' + str(ty)}"
+        out[name] = f"{axis} {'toward' if toward else 'away'}"
     return out
+
+
+QUESTION = "Step toward the target?"
 
 
 def main():
@@ -29,7 +32,11 @@ def main():
     for x, y, tx, ty in CASES:
         opts = options(x, y, tx, ty)
         best = next(n for n, (dx, dy) in MOVES.items() if abs(x + dx - tx) + abs(y + dy - ty) < abs(x - tx) + abs(y - ty))
-        r = d.choose(f"x {x} y {y} · target x {tx} y {ty}", "Which way to step toward the target?", opts)
+        try:
+            r = d.choose(f"x {x} y {y} · target x {tx} y {ty}", QUESTION, opts)
+        except LayaBudgetError as e:
+            print(f"CUT ({x},{y})->({tx},{ty}): {e}")
+            continue
         ok = r.choice == best
         right += ok
         print(f"{'OK ' if ok else 'BAD'} ({x},{y})->({tx},{ty}) want {best} got {r.choice} "

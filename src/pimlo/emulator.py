@@ -29,6 +29,7 @@ class RetroEmulator:
         rom_link.unlink(missing_ok=True)
         rom_link.symlink_to(rom_path.resolve())
 
+        stable_retro.data.Integrations.clear_custom_paths()  # a prior emulator's work_dir would shadow ours
         stable_retro.data.Integrations.add_custom_path(str(work_dir))
         self._env = stable_retro.make(
             game,
@@ -58,6 +59,19 @@ class RetroEmulator:
 
     def ram(self, name: str) -> int:
         return int(self._env.data.lookup_value(name))
+
+    def read_memory(self, address: int, length: int) -> bytes:
+        """Read-only raw bytes; ValueError unless the whole range lies in mapped memory."""
+        blocks = self._env.data.memory.blocks  # {start address: bytes}
+        out, pos, end = bytearray(), address, address + length
+        while pos < end:
+            start = next((a for a, b in blocks.items() if a <= pos < a + len(b)), None)
+            if start is None:
+                raise ValueError(f"address {pos:#x} (range {address:#x}+{length}) is outside mapped memory")
+            chunk = blocks[start][pos - start : end - start]
+            out += chunk
+            pos += len(chunk)
+        return bytes(out)
 
     def ram_names(self) -> list[str]:
         return list(self._env.data.list_variables())

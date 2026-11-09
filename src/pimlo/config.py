@@ -1,6 +1,6 @@
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_DATA_DIR = Path("~/.local/share/pimlo").expanduser()
@@ -16,8 +16,8 @@ class Settings:
     planner_model: str = "ternary-bonsai-2-27b"
     planner_timeout_s: float = 180.0
     laya_bundle: str = "aac6fef/laya-multilingual-coreml-ane"
-    bonsai_server_api_key: str | None = None
-    twitch_stream_key: str | None = None
+    bonsai_server_api_key: str | None = field(default=None, repr=False)
+    twitch_stream_key: str | None = field(default=None, repr=False)
 
 
 def _read_secrets(path: Path) -> dict[str, str]:

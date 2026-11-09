@@ -45,3 +45,41 @@ def test_schema_invalid_question_is_not_budget_error():
     with pytest.raises(Exception) as ei:
         d.choose("x", "Pick one", {})
     assert not isinstance(ei.value, LayaBudgetError)
+
+
+class _FakeAgent:
+    def __init__(self, usage):
+        self._result = {**FIX, "usage": usage}
+
+    def predict(self, state, q, min_confidence):
+        return self._result
+
+
+def _decider(usage):
+    d = Decider.__new__(Decider)  # skip bundle loading
+    d._agent, d._min_confidence = _FakeAgent(usage), 0.6
+    return d
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        {"input_tokens": 96, "state_tokens": 120, "state_tokens_dropped": 40, "truncated": True, "truncated_questions": ["q"]},
+        {"input_tokens": 96, "truncated": 0, "truncated_questions": ["q"]},
+        {"input_tokens": 96, "truncated": 0, "options": {"q": {"total": 4, "distinct": 2, "tokens_per_option": 8}}},
+    ],
+)
+def test_silent_truncation_raises_budget_error(usage):
+    with pytest.raises(LayaBudgetError):
+        _decider(usage).choose("s", "Pick", {"Scratch": "a", "Growl": "b"})
+
+
+def test_untruncated_usage_passes():
+    assert _decider(FIX["usage"]).choose("s", "Pick", {"Scratch": "a", "Growl": "b"}).choice in {"Scratch", "Growl"}
+
+
+@pytest.mark.laya
+def test_long_state_raises_budget_error():
+    d = Decider("aac6fef/laya-multilingual-coreml-ane")
+    with pytest.raises(LayaBudgetError, match="state cut"):
+        d.choose("word " * 300, "Pick one", {"A": "first", "B": "second"})

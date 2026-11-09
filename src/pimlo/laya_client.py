@@ -25,6 +25,19 @@ def parse_choice(result: dict, key: str) -> tuple[str, dict[str, float], bool, i
     return ans["choice"], dict(ans["probabilities"]), bool(ans.get("low_confidence", False)), tokens
 
 
+def _raise_if_cut(usage: dict) -> None:
+    """The library cuts over-long input silently and only reports it in `usage`; fail loudly instead."""
+    cuts = []
+    if usage.get("truncated"):  # int when several windows; test > 0, not `is True`
+        cuts.append(f"state cut by {usage.get('state_tokens_dropped', 0)} of {usage.get('state_tokens', '?')} tokens")
+    if usage.get("truncated_questions"):
+        cuts.append(f"questions truncated: {usage['truncated_questions']}")
+    if usage.get("options"):
+        cuts.append(f"options lost their own token span: {usage['options']}")
+    if cuts:
+        raise LayaBudgetError("; ".join(cuts))
+
+
 class Decider:
     def __init__(self, bundle: str, min_confidence: float = 0.6, local_files_only: bool = False):
         if not 0.0 <= min_confidence <= 1.0:
@@ -43,5 +56,6 @@ class Decider:
                 raise
             raise LayaBudgetError(str(e)) from e
         ms = (time.perf_counter() - t0) * 1000
+        _raise_if_cut(result.get("usage") or {})
         choice, probs, low, tokens = parse_choice(result, "q")
         return Decision(choice, probs, low, ms, tokens)

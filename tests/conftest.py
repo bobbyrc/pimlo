@@ -6,10 +6,10 @@ from pimlo.games.pokemon_red import INTEGRATION_DIR
 
 
 @pytest.fixture
-def emu():
+def emu(tmp_path):
     s = load_settings()
     if not s.rom_path.exists():
         pytest.skip(f"ROM not found at {s.rom_path}")
-    e = RetroEmulator(s.game, INTEGRATION_DIR, s.rom_path, s.data_dir / "work")
+    e = RetroEmulator(s.game, INTEGRATION_DIR, s.rom_path, tmp_path / "work")
     yield e
     e.close()

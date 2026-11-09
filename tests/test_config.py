@@ -42,3 +42,11 @@ def test_empty_secret_value_is_none(tmp_path):
 def test_planner_model_env_override(tmp_path):
     s = load_settings(env={"PIMLO_PLANNER_MODEL": "x"}, secrets_path=tmp_path / "x")
     assert s.planner_model == "x"
+
+
+def test_repr_hides_secrets(tmp_path):
+    s = load_settings(
+        env={"BONSAI_SERVER_API_KEY": "sekret-one", "TWITCH_STREAM_KEY": "sekret-two"},
+        secrets_path=tmp_path / "x",
+    )
+    assert "sekret" not in repr(s)

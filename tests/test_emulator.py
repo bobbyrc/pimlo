@@ -65,3 +65,40 @@ def test_snapshot_restore_roundtrip(emu):
 def test_unknown_button_rejected(emu):
     with pytest.raises(ValueError):
         emu.step(frozenset({"TURBO"}))
+
+
+@pytest.mark.rom
+def test_second_emulator_uses_its_own_work_dir(tmp_path):
+    from pimlo.config import load_settings
+    from pimlo.games.pokemon_red import INTEGRATION_DIR
+
+    import stable_retro
+
+    s = load_settings()
+    if not s.rom_path.exists():
+        pytest.skip("ROM not found")
+    for name in ("a", "b"):  # stable-retro allows one emulator per process
+        e = RetroEmulator(s.game, INTEGRATION_DIR, s.rom_path, tmp_path / name)
+        try:
+            path = stable_retro.data.get_file_path(s.game, "data.json", inttype=stable_retro.data.Integrations.CUSTOM_ONLY)
+            assert str(path).startswith(str(tmp_path / name))
+        finally:
+            e.close()
+
+
+@pytest.mark.rom
+def test_read_memory(emu):
+    import json
+
+    from pimlo.games.pokemon_red import INTEGRATION_DIR
+
+    for _ in range(600):
+        emu.step()
+    addr = json.loads((INTEGRATION_DIR / "data.json").read_text())["info"]["player_x"]["address"]
+    assert emu.read_memory(addr, 1)[0] == emu.ram("player_x")
+    assert len(emu.read_memory(0xC000, 2048)) == 2048
+    assert len(emu.read_memory(0xCFF0, 0x20)) == 0x20  # spans two blocks
+    with pytest.raises(ValueError):
+        emu.read_memory(0x0000, 4)
+    with pytest.raises(ValueError):
+        emu.read_memory(0xDFFE, 4)
