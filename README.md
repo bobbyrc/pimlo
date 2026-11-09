@@ -96,7 +96,7 @@ cp secrets.env.example ~/.config/pimlo/secrets.env && chmod 600 ~/.config/pimlo/
 ### Tests
 
 ```bash
-uv run pytest -q                 # offline suite (384 tests, ~45 s)
+uv run pytest -q                 # offline suite (~45 s)
 uv run pytest -m rom             # needs the ROM
 uv run pytest -m laya            # needs the Laya CoreML bundle
 uv run pytest -m aspen           # needs LM Studio on aspen and the API key
@@ -175,7 +175,7 @@ The living tracker is `tasks/todo.md`. Highlights:
 
 - **Laya is idle on stream:** the 9B has not yet named a memory byte, so it cannot write a usable
   fast question. Unusable questions are now rejected with feedback and the brief has a worked
-  example (c69b138); watch whether it starts naming bytes.
+  example; watch whether it starts naming bytes.
 - **The 9B struggles with the notebook interface** (many rejected votes on non-existent ids,
   malformed ops). The feedback loop works; prompt or model changes may help.
 - **No console reset:** stable-retro exposes none that keeps the battery save. Options:
