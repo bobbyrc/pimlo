@@ -116,7 +116,8 @@ MERGE_LINE = ('{"op": "merge", "ids": ["l3", "l7"], "text": "...", "evidence": "
 VOTE_CAP = (' Adding something you already know counts as a vote for it instead. Votes stop at 20, so a belief '
             'that keeps failing can always be voted out.')
 REPLY_LINE = ('Reply in JSON with "thought" (one or two sentences), "presses", "expect" (what you expect the screen '
-              'to show after your presses), and optionally "notebook" and "read". Your recent turns show what you '
+              'to show after your presses), and optionally "notebook", "read" and "reply" (your answer when your '
+              'operator has messaged you). Your recent turns show what you '
               'expected and whether the screen changed; when something did not work, try something different and '
               'fix or vote down the notebook entry that misled you.')
 

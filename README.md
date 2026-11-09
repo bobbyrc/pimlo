@@ -7,8 +7,13 @@ to be game-agnostic so fighters, racers and other consoles can follow.
 
 - **Live:** Twitch, from the Mac mini `apple`, with the "Cockpit" overlay showing what the models
   are thinking.
-- **Admin page (LAN):** http://apple.local.example.com:8787 — live game, stream preview, status,
-  pause/resume, look now, restart stream, model hot-swap, notebook, recent events.
+- **Admin page (LAN):** http://apple.local.example.com:8787. It offers:
+  - operator chat to steer pimlo;
+  - runs (switch games, saves and everything learned);
+  - live game and stream preview, and status;
+  - pause/resume, look now, restart stream;
+  - model hot-swap;
+  - the notebook and recent events.
 - **Agents working here:** read [AGENTS.md](AGENTS.md) first; it has the binding owner rules.
 
 ## How it works
@@ -20,8 +25,8 @@ to be game-agnostic so fighters, racers and other consoles can follow.
  │  ├─ game thread: stable-retro (gambatte core), 59.73 fps         │ HTTP  │  ternary-bonsai-2-9b │
  │  ├─ bot loop: stuck flag, slow brain looks ───────────────────────┼──────▶│  ternary-bonsai-2-27b│
  │  │            fast loop (Laya on the Neural Engine)               │ key + │  (vision, thinking   │
- │  ├─ admin HTTP server :8787                                      │ Tail- │   off)               │
- │  └─ writes run dir: frame.bin, events.jsonl, notebook.json, ...  │ scale └──────────────────────┘
+ │  ├─ admin HTTP server :8787 (runs, operator chat, controls)      │ Tail- │   off)               │
+ │  └─ writes runs/<id>/: frame.bin, events.jsonl, notebook.json …  │ scale └──────────────────────┘
  │ streamer child (python -m pimlo.streamer)                        │
  │  └─ reads frame.bin + events.jsonl → Cockpit 1080p30 → ffmpeg ───┼──▶ Twitch (RTMP)
  └─────────────────────────────────────────────────────────────────┘
@@ -29,19 +34,41 @@ to be game-agnostic so fighters, racers and other consoles can follow.
 
 **Two brains.**
 
-- **Slow brain** (`slow_brain.py`): a vision LLM (Bonsai 2 9B by default, 27B when stuck twice in a
-  row) "looks" at a gridded screenshot plus its notebook, its last actions, which memory bytes
-  changed, and feedback on its last answer. It replies in JSON: a thought, up to 12 button presses,
-  notebook operations, and memory it wants to read next time. About 3–5 s per look.
+- **Slow brain** (`slow_brain.py`): a vision LLM "looks" at the game. It is Bonsai 2 9B by default;
+  the 27B handles looks when it is stuck twice in a row, and looks that carry a new operator message.
+  - **Each look gets:**
+    - a gridded screenshot;
+    - the operator's messages, if any;
+    - its notebook;
+    - its last 6 turns: thought, presses, what it expected, and whether the screen changed;
+    - which memory bytes changed;
+    - feedback on its last answer.
+  - **It replies in JSON:**
+    - a thought and up to 12 button presses;
+    - `expect`, what it thinks will happen;
+    - notebook operations;
+    - memory it wants to read next time;
+    - a `reply` when the operator has written.
+  - **Timing:** about 5–7 s per look with the 9B.
 - **Fast brain** (`fast_loop.py`, `fast_brain.py`): Laya, a tiny on-device yes/no classifier
   (~5–30 ms). The slow brain hands it a *fast question* over memory bytes it has named
   (e.g. "Which button moves x toward 40?" with one option per button describing the state). Laya
   presses the best option many times a second and hands control back when unsure or when nothing
   changes. Laya cannot learn; all learning lives in the notebook.
 
-**The notebook** (`notebook.py`) is the bot's only memory: beliefs, lessons, places (voted up/down;
-deleted at 0), a goal, up to 8 saved press routines, up to 24 named memory bytes, and the current
-fast question. Capped at 6000 characters. The bot writes all of it; nothing is seeded.
+**The notebook** (`notebook.py`) is the bot's only memory. The bot writes all of it; nothing is
+seeded. It holds:
+- beliefs, lessons and places (voted up/down, capped at 20 votes, deleted at 0);
+- a goal;
+- up to 8 saved press routines and up to 24 named memory bytes;
+- the current fast question.
+
+Its tools: `add`, `vote`, `forget`, `edit`, `merge`, `goal`, `routine`, `name`, `fast`.
+- Re-adding something it already knows counts as a vote, unless the two differ by a button or a
+  number.
+- At most 2 new entries per turn.
+- Capped at 6,000 characters: the 5 newest entries are protected, and after that the lowest-voted,
+  least recently confirmed go first.
 
 **The player brief** (`brief.py`) is the system prompt: game-agnostic interface documentation — the
 goal (beat the game), the controls format, every notebook operation with an example, memory reads,
@@ -71,8 +98,9 @@ guards the imports.
 | `framebus.py` | memory-mapped latest-frame file (seqlock) from bot to streamer |
 | `overlay.py` | Cockpit renderer: follows events.jsonl + notebook.json, draws 1920×1080 |
 | `streamer.py` | overlay + ffmpeg (VideoToolbox) → RTMP; restarts ffmpeg; exits if its parent dies |
-| `admin.py` | LAN admin HTTP server and page |
-| `service.py` | wires it all together; streamer supervision; bot-liveness exit |
+| `admin.py` | LAN admin HTTP server and page (controls, models, runs, operator chat) |
+| `runs.py` | run store (`runs/<id>/`, current pointer, archive) and the game catalog found on disk |
+| `service.py` | wires it all together; starts the current run; run switching (exit 4); streamer supervision; bot-liveness exit |
 | `games/pokemon_red/` | integration files and observation-only labels (never shown to the model) |
 | `experiments/` | the go/no-go experiments (see Results) |
 | `probe.py` | measurement CLI |
@@ -102,8 +130,9 @@ uv run pytest -m laya            # needs the Laya CoreML bundle
 uv run pytest -m aspen           # needs LM Studio on aspen and the API key
 ```
 
-`tests/test_streamer.py::test_killed_ffmpeg_is_restarted` is timing-sensitive under full-suite load;
-rerun it alone if it is the only failure.
+`tests/test_streamer.py::test_killed_ffmpeg_is_restarted` and
+`tests/test_service.py::test_advancing_frame_seq_does_not_exit` are timing-sensitive under full-suite
+load; rerun them alone if they are the only failures.
 
 ### Running
 
@@ -153,9 +182,25 @@ server logs older than 7 days (they contain every screenshot as base64, ~100 MB/
 
 ### Admin page
 
-Live game and stream preview, status JSON, Pause / Resume / Look now / Restart stream / Reset
-emulator (reset is not supported yet — see Known issues), model hot-swap per role (lists the
-vision models LM Studio reports; persists in `models.json`), notebook and last 50 events.
+- **Operator chat:** message pimlo at any time, like steering Claude Code.
+  - Each message reaches it on its next turn; that turn uses the escalation model and must reply.
+  - The latest instruction stays at the top of every prompt until you send another.
+  - The conversation is shown on stream, and stored per run in `runs/<id>/operator.jsonl`.
+  - Undelivered messages survive restarts.
+- **Runs:**
+  - Create a run for any playable game, switch, rename or archive.
+  - A run is a game plus its saves, notebook, events, chat and model choices.
+  - Switching saves a snapshot and restarts into the chosen run, about 25–35 s off air; switching
+    back resumes exactly where it was.
+  - Drop a ROM into `~/.local/share/pimlo/roms` to make its game playable. Only Game Boy games are
+    enabled until the button set is generalised.
+- **Controls:**
+  - live game and stream preview, and status JSON;
+  - Pause / Resume / Look now / Restart stream / Reset emulator (reset isn't supported yet; see
+    Known issues);
+  - model hot-swap per role: it lists the vision models LM Studio reports and persists the choice in
+    `models.json`;
+  - the notebook and the last 50 events.
 
 ## Results so far
 
@@ -167,6 +212,8 @@ vision models LM Studio reports; persists in `models.json`), notebook and last 5
 | Exp 4 (fast vision, prompt v1/v2) | Screenshot → button in ≤ 0.5 s, better than random? | Fast enough (2B 0.16 s, Qwen3.6-35B-A3B 0.33 s), never better than random (best 26 vs 32–37) |
 | Exp 5 (steered fast vision) | Same, with the slow brain setting a goal | No (Qwen3.6 33 vs 35 tiles; steering hurt the 2B) |
 | MVP live run | Does the whole system run unattended? | Yes: ~3–5 s looks, 0 failures, self-heals, survives reboot |
+| Memory tools (Plan 4) | Do better notebook tools stop repeated mistakes? | Tools work: errors back to baseline, 44/100 re-adds become votes, looping stopped; the 9B still holds superstitions |
+| Operator chat | Does steering improve play? | It fixes the objective (goal, talking to people), not navigation: the 9B can't execute directions and claims false success |
 
 Details in `docs/measurements/`. Thinking must be off for Bonsai (`reasoning_effort: "none"`);
 with it on, the 27B took 20+ minutes per call.
@@ -175,11 +222,13 @@ with it on, the 27B took 20+ minutes per call.
 
 The living tracker is `tasks/todo.md`. Highlights:
 
-- **Laya is idle on stream:** the 9B has not yet named a memory byte, so it cannot write a usable
-  fast question. Unusable questions are now rejected with feedback and the brief has a worked
-  example; watch whether it starts naming bytes.
-- **The 9B struggles with the notebook interface** (many rejected votes on non-existent ids,
-  malformed ops). The feedback loop works; prompt or model changes may help.
+- **The 9B is the bottleneck.**
+  - **Screen reading and spatial reasoning:** it misreads screens (fence posts seen as "cabinets"),
+    can't follow directions it accepts, and claims progress it didn't make.
+  - **Next experiment:** hot-swap the slow brain to the 27B or Qwen3.6-35B-A3B and repeat the
+    operator-chat measurement.
+- **Laya is still idle on stream.** A hex-address bug (`C0F3` without `0x` was rejected) blocked
+  every memory read and `name` op until it was fixed. The bot has not yet named a byte since then.
 - **No console reset:** stable-retro exposes none that keeps the battery save. Options:
   power-cycle with save carry-over, or add `retro_reset` to the binding.
 - **Empty-frame streamer crash:** guarded at three layers; root cause never reproduced.
@@ -190,7 +239,7 @@ The living tracker is `tasks/todo.md`. Highlights:
 
 - `src/pimlo/` — product code; `src/pimlo/experiments/` — experiments; `src/pimlo/games/` — per-game data.
 - `docs/superpowers/specs/2026-11-08-pimlo-emulator-bot-design.md` — the binding design spec.
-- `docs/superpowers/plans/` — implementation plans (1, 2a, 2b, 3).
+- `docs/superpowers/plans/` — implementation plans (1, 2a, 2b, 3, 4).
 - `docs/measurements/` — every measurement and experiment result.
 - `deploy/apple/`, `deploy/aspen/` — runtime and model-host setup.
 - `tasks/todo.md` (tracker), `tasks/lessons.md` (mistakes not to repeat).

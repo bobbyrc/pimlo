@@ -19,6 +19,7 @@ BG, PANEL, BORDER, TEXT, DIM = "#0e0f14", "#171923", "#2a2d3a", "#d8dbe6", "#8a9
 SLOW, FAST, MEM, WAIT = "#c9a2ff", "#5fd4c4", "#ffd84d", "#9bbc0f"
 FONT_PATH = "/System/Library/Fonts/Menlo.ttc"
 FAST_WINDOW_S, STUCK_WINDOW_S, RESET_S = 60, 600, 10
+REPLY_SHOW_S = 20  # how long pimlo's reply replaces its thought on stream
 
 
 def _font(size: int):
@@ -47,6 +48,8 @@ class OverlayState:
     notebook_entries: int = 0; stuck_recent: int = 0               # stuck events in last 10 min
     status: str = ""                                               # e.g. "paused", "resetting", "" normally
     run_name: str | None = None                                    # from run.json; None when absent
+    operator_msg: str | None = None                                # latest operator chat message
+    pimlo_reply: str | None = None                                 # pimlo's reply, while it is recent
 
 
 class EventFollower:
@@ -83,6 +86,9 @@ class EventFollower:
         self._nb_entries = 0
         self._run_mtime = None
         self._run_name: str | None = None
+        self._operator_msg: str | None = None
+        self._reply: str | None = None
+        self._reply_t = 0.0
 
     def poll(self, now: float) -> OverlayState:
         self._read_events()
@@ -122,6 +128,8 @@ class EventFollower:
             stuck_recent=len(self._stuck_t),
             status=status,
             run_name=self._run_name,
+            operator_msg=self._operator_msg,
+            pimlo_reply=self._reply if self._reply and now - self._reply_t < REPLY_SHOW_S else None,
         )
 
     def _read_events(self) -> None:
@@ -186,6 +194,10 @@ class EventFollower:
             if ev.get("latency_ms") is not None:
                 self._lat.append(float(ev["latency_ms"]))
             self._actions.append(f"{'+'.join(ev.get('buttons') or [])} (fast)")
+        elif kind == "operator":
+            self._operator_msg = ev.get("text") or None
+        elif kind == "reply":
+            self._reply, self._reply_t = ev.get("text") or None, t
         elif kind == "stuck":
             self._stuck_t.append(t)
         elif kind == "paused":
@@ -295,9 +307,15 @@ def _draw_planner(d, s: OverlayState) -> None:
     else:
         _txt(d, (x, y), "no goal yet", 20, DIM)
         y += 34
+    if s.operator_msg:
+        for line in _wrap(d, f"operator: {s.operator_msg}", FONTS[20], width, max_lines=2):
+            _txt(d, (x, y), line, 20, FAST)
+            y += 28
     y += 12
-    for line in _wrap(d, s.thought, FONTS[20], width, max_lines=8):
-        _txt(d, (x, y), line, 20, DIM)
+    body = f"pimlo: {s.pimlo_reply}" if s.pimlo_reply else s.thought
+    max_lines = 6 if s.operator_msg else 8  # the operator line takes two lines of room
+    for line in _wrap(d, body, FONTS[20], width, max_lines=max_lines):
+        _txt(d, (x, y), line, 20, TEXT if s.pimlo_reply else DIM)
         y += 28
 
 

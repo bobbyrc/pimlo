@@ -22,12 +22,15 @@ disagree, the spec wins and this file should be fixed.
 6. **Allowed generic aids:** stuck flag, grid overlay, screen-changed signal, memory diffs, bot-
    written text routines, and RAM monitoring for Laya. Anything else that helps the bot needs the
    owner's approval.
-7. **Models:** Bonsai 2 9B is the default slow brain, the 27B is the escalation model (stuck twice
-   in a row); thinking off. Other local models on aspen may be tried and measured the same way.
+7. **Models:** Bonsai 2 9B is the default slow brain. The 27B is the escalation model, used when the
+   bot is stuck twice in a row and on every look that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
    The admin page hot-swaps models per role without a restart.
-8. **"Stream the struggle":** the owner prefers keeping the rules and showing the bot struggle over
+8. **Operator steering is the owner's channel.** Guidance typed in the admin chat is the only
+   sanctioned way game-specific help reaches the model, and it is shown on stream. Product code still
+   never hardcodes game knowledge.
+9. **"Stream the struggle":** the owner prefers keeping the rules and showing the bot struggle over
    bending rules to make it look good.
-9. **aspen serves LLMs only.** Don't run other workloads there (small housekeeping like the log
+10. **aspen serves LLMs only.** Don't run other workloads there (small housekeeping like the log
    cleanup LaunchAgent is fine).
 
 ## Safety and outward-facing actions
@@ -63,10 +66,18 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 - **Crash = restart + resume.** Unexpected exceptions in the bot loop log a `fatal` event (with
   traceback) and exit; the watchdog restarts and the bot resumes from the newest snapshot. Don't add
   catch-alls that hide bugs.
-- **Events** (`events.jsonl`, one JSON object per line with `t` and `kind`) are the contract between
-  bot, overlay and admin. Kinds include `start, resume, look_start, look, look_failed, fast,
-  handback, stuck, escalate, snapshot, command, command_failed, paused, resumed_play, fatal`. If you
-  add or rename a field, update `overlay.py`'s `EventFollower` and its tests in the same change.
+- **Events** (`runs/<id>/events.jsonl`, one JSON object per line with `t` and `kind`) are the
+  contract between bot, overlay and admin.
+  - **Kinds:**
+    - lifecycle: `start, resume, snapshot, fatal`;
+    - looks: `look_start, look, look_failed, escalate` (escalate has `reason` when it is `operator`);
+    - fast layer: `fast, handback`;
+    - stuck flag and notebook: `stuck, notebook_drop`;
+    - admin commands: `command, command_failed, paused, resumed_play, run_switch`;
+    - operator chat: `operator, reply, operator_dropped, operator_undeliverable`.
+  - **`look` fields:** `thought, buttons, expect, notebook_ops, goal, model, latency_s, problems`.
+  - If you add or rename a field, update `overlay.py`'s `EventFollower` and its tests in the same
+    change.
 - **Atomic files:** write temp + `os.replace` for anything another process reads.
 - **Branches and commits:** work on a feature branch, never directly on `main`; the owner decides
   when to merge. End commits with the co-author attribution your harness gives.
@@ -91,6 +102,12 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   The bot's fast question needs ≥ 2 non-empty options and at least one `{named_byte}` slot.
 - **Notebook cap (6000 chars):** routines (max 8) and named bytes (max 24) are bounded because
   `enforce_cap` can only delete beliefs/lessons/places; unbounded routines once wiped every lesson.
+  - **Eviction:** it protects the 5 newest entries, then drops the lowest votes and least recently
+    confirmed first. Evicting by `(votes, created)` killed every new 2-vote entry at once.
+  - **Votes** are capped at 20, so superstitions can be voted out.
+  - **At most 2 adds per turn.**
+  - **Dedupe-as-vote** needs word Jaccard ≥ 0.75 and no button or number in the difference ("Press
+    A…" and "Press B…" are different facts).
 - **Frame bus:** never truncate `frame.bin` while a reader has it mapped (SIGBUS). The writer only
   grows the file and zeroes the header.
 - **Child processes:** the streamer exits when its parent changes (otherwise an orphan keeps the
@@ -106,6 +123,16 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   `name` op until it was fixed.
 - **Runs:** each run's data lives in `~/.local/share/pimlo/runs/<id>/`; `runs/current` names the
   playing run. Switching exits the service with code 4 and the watchdog restarts into the new run.
+  - If the current run's game isn't playable (missing ROM) or the pointer is broken, startup falls
+    back to the newest playable run. Never let it crash-loop.
+  - The run that is playing can't be archived.
+- **Operator chat:** messages live in `runs/<id>/operator.jsonl`.
+  - `delivered` marker lines record what has reached the model, so pending messages survive
+    restarts.
+  - Up to 5 messages go out per look, with 20 pending at most; a message is given up after 3
+    failed looks.
+  - A small model can invert an instruction: operator turns use the escalation model and must
+    `reply`.
 - `apple.local` doesn't resolve from hyperion; use `apple.local.example.com`.
 
 ## Where to look
@@ -115,5 +142,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | What the bot sees and may do | `src/pimlo/brief.py`, `slow_brain.py` (`build_prompt`, `SCHEMA`) |
 | Why a decision was made | the spec ("Decided by the owner"), plan "Rulings", `tasks/lessons.md` |
 | What's left | `tasks/todo.md` |
-| Live behaviour | apple `~/.local/share/pimlo/run/events.jsonl`, admin `/events`, `docs/measurements/2026-11-mvp-live.md` |
+| Live behaviour | apple `~/.local/share/pimlo/runs/<id>/events.jsonl` (`runs/current` names the run), admin `/events` |
+| Operator conversation | `runs/<id>/operator.jsonl`, admin `/chat` |
 | Model performance | `docs/measurements/2026-11-fast-vision.md`, `2026-11-bonsai-*.md` |
+| Whether a change helped play | `docs/measurements/2026-11-memory-tools.md`, `2026-11-operator-chat.md` (method: 16-min windows, screenshots every 2 min) |

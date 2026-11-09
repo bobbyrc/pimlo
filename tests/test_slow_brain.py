@@ -83,10 +83,11 @@ class Fake:
     model = "?"
 
     def __init__(self, exc=None):
-        self.exc, self.calls = exc, []
+        self.exc, self.calls, self.schemas = exc, [], []
 
     def complete_json(self, system, user, img, schema, reasoning="on"):
         self.calls.append((self.model, reasoning))
+        self.schemas.append(schema)
         if self.exc:
             raise self.exc
         return PlanResult({"thought": "x", "presses": []}, None, 1.5, 7, 9, None)
@@ -165,3 +166,80 @@ def test_prompt_turns_section_after_notebook_and_absent_when_empty():
     assert text.index("Your notebook:") < text.index("Your recent turns") < text.index("Your last actions:")
     text2, _ = build_prompt(inp(recent_turns=[]))
     assert "Your recent turns" not in text2
+
+
+OPERATOR_HEAD = ('New message from your operator (the person running this stream). Read it, follow it, '
+                 'and answer it in "reply":\n')
+
+
+def test_operator_message_is_first_and_exact():
+    text, _ = build_prompt(inp(operator_new=["go left", "  now  up "]))
+    assert text.startswith(OPERATOR_HEAD + "go left\nnow up\n\n")
+    assert text.index("New message") < text.index("Your last actions:")
+    plain, _ = build_prompt(inp(operator_new=[]))
+    assert "operator" not in plain.lower()
+
+
+def test_operator_history_is_last_eight_oldest_first_and_truncated():
+    hist = [("operator", f"m{i}") for i in range(10)] + [("pimlo", "x" * 400)]
+    text, _ = build_prompt(inp(operator_history=hist))
+    head = "Earlier conversation with your operator (oldest first):\n"
+    assert text.count(head) == 1
+    section = text.split(head)[1].split("\n\n")[0]
+    lines = section.split("\n")
+    assert lines[0] == "- operator: m3" and len(lines) == 8
+    assert lines[-1] == "- you: " + "x" * 300
+
+
+def test_operator_history_section_comes_after_new_message():
+    text, _ = build_prompt(inp(operator_new=["hi"], operator_history=[("operator", "old")]))
+    assert text.index("New message") < text.index("Earlier conversation") < text.index("Your last actions:")
+    text2, _ = build_prompt(inp(operator_history=[]))
+    assert "Earlier conversation" not in text2
+
+
+def test_parse_reply_string_or_empty():
+    assert parse({"thought": "t", "presses": [], "reply": "on it"}, Notebook(), BUTTONS).reply == "on it"
+    assert parse({"thought": "t", "presses": []}, Notebook(), BUTTONS).reply == ""
+    assert parse({"thought": "t", "presses": [], "reply": 5}, Notebook(), BUTTONS).reply == ""
+    assert "reply" in SCHEMA["properties"] and "reply" not in SCHEMA["required"]
+
+
+def test_operator_turn_requires_reply_and_schema_unchanged():
+    f = Fake()
+    b = SlowBrain(f, Settings())
+    b.look(inp(operator_new=["hi"]), False)
+    b.look(inp(), False)
+    assert f.schemas[0]["required"] == ["thought", "presses", "reply"]
+    assert f.schemas[1] is SCHEMA
+    assert SCHEMA["required"] == ["thought", "presses"]
+
+
+LATEST_HEAD = "Your operator's latest instruction (keep following it until they say otherwise):\n"
+
+
+def test_latest_instruction_is_first_part_when_no_new_message():
+    text, _ = build_prompt(inp(operator_latest="stay in the gym"))
+    assert text.startswith(LATEST_HEAD + "stay in the gym\n\n")
+    assert build_prompt(inp())[0].count("latest instruction") == 0
+
+
+def test_latest_instruction_hidden_when_new_message_present():
+    text, _ = build_prompt(inp(operator_new=["go left"], operator_latest="stay in the gym",
+                               operator_history=[("operator", "stay in the gym")]))
+    assert "latest instruction" not in text
+    assert text.startswith(OPERATOR_HEAD + "go left\n\n")
+    assert text.count("stay in the gym") == 1  # only as an ordinary history line
+
+
+def test_latest_instruction_leaves_history_but_older_entries_stay():
+    hist = [("operator", "first"), ("pimlo", "ok"), ("operator", "stay in the gym")]
+    text, _ = build_prompt(inp(operator_latest="stay in the gym", operator_history=hist))
+    assert text.count("stay in the gym") == 1
+    section = text.split("Earlier conversation with your operator (oldest first):\n")[1].split("\n\n")[0]
+    assert section == "- operator: first\n- you: ok"
+
+
+def test_no_history_section_when_only_latest_instruction_is_in_history():
+    text, _ = build_prompt(inp(operator_latest="x", operator_history=[("operator", "x")]))
+    assert text.startswith(LATEST_HEAD + "x\n\n") and "Earlier conversation" not in text

@@ -6,7 +6,10 @@ import os
 import numpy as np
 from PIL import Image, ImageDraw
 
-from pimlo.overlay import GAME_BOX, H, W, EventFollower, OverlayState, compose, render_panels
+from pimlo.overlay import (FAST, FONTS, GAME_BOX, H, W, EventFollower, OverlayState, _wrap, compose,
+                           render_panels)
+
+FAST_RGB = tuple(int(FAST[i:i + 2], 16) for i in (1, 3, 5))
 
 
 def _ev(path, *events, mode="a"):
@@ -232,3 +235,30 @@ def test_run_row_is_first_in_run_panel_and_keeps_others():
 def test_long_run_name_and_status_render_without_error():
     s = OverlayState(run_name="x" * 500, status="paused", uptime_s=1.0)
     assert render_panels(s, 0.0, None).shape == (H, W, 3)
+
+
+def test_follower_tracks_latest_operator_message_and_recent_reply(tmp_path):
+    ev = tmp_path / "events.jsonl"
+    _ev(ev, {"t": 100.0, "kind": "operator", "text": "go left"},
+        {"t": 105.0, "kind": "reply", "text": "on it"},
+        {"t": 106.0, "kind": "operator", "text": "stop"})
+    f = EventFollower(tmp_path)
+    s = f.poll(110.0)
+    assert s.operator_msg == "stop" and s.pimlo_reply == "on it"
+    assert f.poll(124.0).pimlo_reply == "on it"  # 19 s after the reply
+    s = f.poll(126.0)  # 21 s after: back to the thought
+    assert s.pimlo_reply is None and s.operator_msg == "stop"
+
+
+def test_wrap_caps_operator_line_at_two_lines_with_ellipsis():
+    d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+    lines = _wrap(d, "word " * 200, FONTS[20], 476, max_lines=2)
+    assert len(lines) == 2 and lines[-1].endswith("…")
+
+
+def test_operator_line_is_teal_under_goal():
+    panels = render_panels(OverlayState(operator_msg="please go up"), now=0.0, look_png=None)
+    band = panels[100:170, 44:520]
+    assert np.any(np.all(band == np.array(FAST_RGB, np.uint8), axis=-1))
+    plain = render_panels(OverlayState(), now=0.0, look_png=None)
+    assert not np.any(np.all(plain[100:170, 44:520] == np.array(FAST_RGB, np.uint8), axis=-1))
