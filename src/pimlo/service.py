@@ -18,9 +18,11 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
+import pimlo
 from pimlo import admin, bot as botmod
 from pimlo.config import load_settings
 from pimlo.framebus import FrameBus
+from pimlo.runs import RunStore, list_games
 from pimlo.runtime import GameLoopError
 
 log = logging.getLogger("pimlo.service")
@@ -40,6 +42,12 @@ def STREAMER_CMD(run_dir: Path, encoder: str) -> list[str]:
             "--twitch", "--encoder", encoder]
 
 
+def _games(s):
+    import stable_retro
+    roots = [Path(pimlo.__file__).parent / "games", Path(stable_retro.__file__).parent / "data"]
+    return list_games(s.data_dir / "roms", roots)
+
+
 def _get_data(url: str, key: str | None) -> list[dict]:
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"} if key else {})
     with urllib.request.urlopen(req, timeout=5) as r:
@@ -49,8 +57,10 @@ def _get_data(url: str, key: str | None) -> list[dict]:
 class Service:
     """Implements admin.Controller."""
 
-    def __init__(self, bot, settings, run_dir: Path, encoder: str):
+    def __init__(self, bot, settings, run_dir: Path, encoder: str, store: RunStore | None = None, run=None):
         self.bot, self.settings, self.run_dir, self.encoder = bot, settings, run_dir, encoder
+        self.store, self.run = store, run  # both None with --run-dir: runs are ignored
+        self.exit_code = 0
         self.stream_restarts = 0
         self._proc: subprocess.Popen | None = None
         self._stopping = threading.Event()
@@ -60,7 +70,8 @@ class Service:
 
     def status(self) -> dict:
         p = self._proc
-        return {**self.bot.status(), "stream_alive": p is not None and p.poll() is None,
+        run = self.run and {"id": self.run.id, "name": self.run.name, "game": self.run.game}
+        return {**self.bot.status(), "run": run, "stream_alive": p is not None and p.poll() is None,
                 "stream_restarts": self.stream_restarts}
 
     def latest_frame(self):
@@ -81,6 +92,49 @@ class Service:
             return [m["id"] for m in _get_data(f"{base}/v1/models", key)]
         except Exception:
             return []
+
+    # -- runs -----------------------------------------------------------------------------
+    def _store(self) -> RunStore:
+        if self.store is None:
+            raise ValueError("runs are disabled (--run-dir given)")
+        return self.store
+
+    def list_runs(self) -> list[dict]:
+        cur = self.run.id if self.run else None
+        return [{"id": r.id, "name": r.name, "game": r.game, "created": r.created, "current": r.id == cur}
+                for r in self._store().list()]
+
+    def list_games(self) -> list[dict]:
+        return [{"id": g.id, "playable": g.rom_path is not None, "supported": g.supported}
+                for g in _games(self.settings)]
+
+    def create_run(self, game: str, name: str) -> dict:
+        store = self._store()
+        g = next((g for g in _games(self.settings) if g.id == game), None)
+        if g is None:
+            raise ValueError(f"unknown game {game!r}")
+        if g.rom_path is None:
+            raise ValueError(f"game {game!r} is not playable: no matching ROM in {self.settings.data_dir / 'roms'}")
+        if not g.supported:
+            raise ValueError(f"game {game!r} is not supported yet (only Game Boy games)")
+        r = store.create(game, name)
+        return {"id": r.id, "name": r.name, "game": r.game, "created": r.created, "current": False}
+
+    def switch_run(self, run_id: str) -> None:
+        store = self._store()
+        store.get(run_id)  # KeyError if unknown
+        store.set_current(run_id)
+        self.bot._event_quiet("run_switch", **{"from": self.run.id if self.run else None, "to": run_id})
+        self.exit_code = 4  # the watchdog restarts the service into the new run
+        self.bot.stop()
+
+    def rename_run(self, run_id: str, name: str) -> None:
+        r = self._store().rename(run_id, name)
+        if self.run and r.id == self.run.id:
+            self.run = r
+
+    def archive_run(self, run_id: str) -> None:
+        self._store().archive(run_id)
 
     # -- streamer child -------------------------------------------------------------------
     def start_monitor(self) -> None:
@@ -175,7 +229,21 @@ def main(argv: list[str] | None = None, ready: Callable[[Service, object], None]
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 
     s = load_settings()
-    run_dir = args.run_dir or s.data_dir / "run"
+    store = run = integration_dir = None
+    if args.run_dir is None:
+        store = RunStore(s.data_dir)
+        store.migrate_legacy(s.data_dir / "run", s.game)
+        run = store.current()
+        if run is None:
+            run = store.create(s.game, "First run")
+            store.set_current(run.id)
+        game = next((g for g in _games(s) if g.id == run.game), None)
+        if game is None or game.rom_path is None:
+            log.error("run %s: game %r is missing or has no matching ROM; cannot start", run.id, run.game)
+            sys.exit(2)
+        s = dataclasses.replace(s, game=run.game, rom_path=game.rom_path)
+        integration_dir = game.integration_dir
+    run_dir = args.run_dir or run.dir
     run_dir.mkdir(parents=True, exist_ok=True)
     models = run_dir / "models.json"
     if models.exists():
@@ -186,10 +254,10 @@ def main(argv: list[str] | None = None, ready: Callable[[Service, object], None]
         except (OSError, ValueError, TypeError):
             log.exception("models_json_ignored")
 
-    emu, brain, fast_loop = botmod.build_parts(s, args.no_laya)
+    emu, brain, fast_loop = botmod.build_parts(s, args.no_laya, integration_dir=integration_dir)
     bus = FrameBus(run_dir / "frame.bin", create=True)
     bot = botmod.Bot(emu, brain, fast_loop, run_dir, realtime=not args.fast, frame_sink=bus.write)
-    svc = Service(bot, s, run_dir, args.encoder)
+    svc = Service(bot, s, run_dir, args.encoder, store, run)
     server = admin.serve(svc, "0.0.0.0", args.port)
     if not args.no_stream:
         svc.start_monitor()
@@ -211,6 +279,8 @@ def main(argv: list[str] | None = None, ready: Callable[[Service, object], None]
         server.shutdown()
         server.server_close()
         bus.close()
+    if svc.exit_code:
+        sys.exit(svc.exit_code)
 
 
 if __name__ == "__main__":
