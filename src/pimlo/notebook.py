@@ -79,7 +79,7 @@ class Notebook:
         for op in ops:
             try:
                 self._apply_one(op, now)
-            except (ValueError, TemplateError) as e:
+            except (ValueError, TemplateError, TypeError, KeyError, AttributeError) as e:
                 name = op.get("op") if isinstance(op, dict) else None
                 errors.append(f"{name or 'op'}: {e}")
         return errors
@@ -88,9 +88,11 @@ class Notebook:
         if not isinstance(op, dict):
             raise ValueError(f"not an object: {op!r}")
         kind = op.get("op")
+        if not isinstance(kind, str):
+            raise ValueError(f"op must be a string, got {kind!r}")
         if kind == "add":
             k = op.get("kind")
-            if k not in KINDS:
+            if not isinstance(k, str) or k not in KINDS:
                 raise ValueError(f"kind must be one of {sorted(KINDS)}")
             text, evidence = _str(op, "text"), _str(op, "evidence")
             prefix = KINDS[k]
@@ -98,7 +100,7 @@ class Notebook:
             self._next[prefix] += 1
             self.entries[eid] = Entry(eid, k, text, evidence, 2, now, now)
         elif kind == "vote":
-            e = self.entries.get(op.get("id"))
+            e = self.entries.get(_str(op, "id"))
             if e is None:
                 raise ValueError(f"no entry {op.get('id')!r}")
             delta = op.get("delta")
@@ -110,7 +112,7 @@ class Notebook:
             if e.votes <= 0:
                 del self.entries[e.id]
         elif kind == "forget":
-            if self.entries.pop(op.get("id"), None) is None:
+            if self.entries.pop(_str(op, "id"), None) is None:
                 raise ValueError(f"no entry {op.get('id')!r}")
         elif kind == "goal":
             self.goal = _str(op, "text")
