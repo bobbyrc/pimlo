@@ -17,7 +17,7 @@
       "paused", "resumed_play", "run_switch"],
   };
   const ROLE_BASE = {
-    slow: "Every look.",
+    slow: "Every turn.",
     esc: "Stuck twice in a row, and every operator message.",
   };
 
@@ -307,7 +307,7 @@
     const look = $("pill-look");
     look.hidden = !st.look_in_flight;
     if (st.look_in_flight) {
-      const label = ["Looking", latestStart ? shortModel(latestStart.model) : ""]
+      const label = ["Taking a turn", latestStart ? shortModel(latestStart.model) : ""]
         .filter(Boolean).join(" · ");
       paint(look, label, (el) => {
         el.className = "pill think";
@@ -320,7 +320,7 @@
     const fe = $("pill-fails");
     fe.hidden = fails <= 0;
     fe.className = "pill warn";
-    fe.textContent = plural(fails, "failed look", "failed looks");
+    fe.textContent = plural(fails, "failed turn", "failed turns");
 
     const alive = !!st.stream_alive;
     paint($("pill-stream"), alive ? "on" : "off", (el) => {
@@ -345,8 +345,8 @@
   }
 
   async function lookNow() {
-    const res = await command("look_now", {}, "Look now");
-    if (res.ok) toast("Look requested — runs after the current one");
+    const res = await command("look_now", {}, "Take a turn now");
+    if (res.ok) toast("Turn requested — runs after the current one");
   }
 
   // ---------- chat ----------
@@ -393,9 +393,9 @@
     if (it.state === "delivered") {
       who.appendChild(stEl("st delivered", icon("check2"), "Delivered"));
     } else if (it.state === "pending") {
-      who.appendChild(stEl("st queued", icon("clock"), "Queued · next look"));
+      who.appendChild(stEl("st queued", icon("clock"), "Queued · next turn"));
     } else if (it.state === "gave_up") {
-      who.appendChild(stEl("st failed", null, "Gave up after 3 failed looks"));
+      who.appendChild(stEl("st failed", null, "Gave up after 3 failed turns"));
     }
     el.appendChild(who);
     return el;
@@ -463,7 +463,7 @@
 
     if (!chatItems.length && !chatLocals.length) {
       box.appendChild(emptyBlock("chat", "No messages yet",
-        "What you write reaches pimlo on its next look, and is shown on stream."));
+        "What you write reaches pimlo on its next turn, and is shown on stream."));
     }
     let lastDay = "";
     for (const it of chatItems) {
@@ -609,20 +609,20 @@
     const ftxt = $("look-flight").querySelector(".ftxt");
     if (!ftxt) return;
     const secs = Math.max(0, Math.round(Date.now() / 1000 - flight.t));
-    ftxt.textContent = ["Looking", shortModel(flight.model), flight.operator ? "operator" : "",
+    ftxt.textContent = ["Taking a turn", shortModel(flight.model), flight.operator ? "operator" : "",
       secs + " s"].filter(Boolean).join(" · ");
   }
 
   function buildLookBody(look, fail, inFlight) {
     const body = clear($("look-body"));
     if (!look) {
-      body.appendChild(emptyBlock("eye", "No look yet", "pimlo's first look shows up here."));
+      body.appendChild(emptyBlock("eye", "No turn yet", "pimlo's first turn shows up here."));
       return;
     }
     if (fail && fail.t > look.t && !inFlight) {
       const err = h("div", "err");
       err.appendChild(icon("warn"));
-      err.appendChild(document.createTextNode("Last look failed: " + (fail.error || "")));
+      err.appendChild(document.createTextNode("Last turn failed: " + (fail.error || "")));
       body.appendChild(err);
     }
     body.appendChild(h("p", "thought", "“" + (look.thought || "") + "”"));
@@ -874,7 +874,7 @@
   function showNotebookEmpty() {
     $("nb-count").hidden = true;
     clear($("nb-body")).appendChild(emptyBlock(null, null,
-      "No notebook yet — pimlo writes one after its first look."));
+      "No notebook yet — pimlo writes one after its first turn."));
   }
 
   function nbEntry(e) {
@@ -989,6 +989,258 @@
     }
     grid2.appendChild(nbColumn("Fast question", null, fastBody));
     body.appendChild(grid2);
+  }
+
+  // ---------- progress ----------
+  // progress v1 field names; v2 renames them to turns / turn_failures.
+  const PF = { turns: "looks", turnFailures: "look_failures" };
+  let pgText = null, pgDoc = null, pgHist = [], pgAll = false;
+
+  function fmtDur(s) {
+    if (s === null || s === undefined) return "—";
+    const t = Math.max(0, Math.floor(Number(s)));
+    return Math.floor(t / 3600) + ":" + pad(Math.floor((t % 3600) / 60)) + ":" + pad(t % 60);
+  }
+  function num(n) {
+    return n === null || n === undefined ? "—" : Number(n).toLocaleString("en-US");
+  }
+  const isReached = (m) => m.reached !== null && m.reached !== undefined;
+
+  async function pollProgress() {
+    let text;
+    try {
+      text = await fetchText("/progress");
+    } catch (e) {
+      if (e.status === 404 && pgText !== "404") {
+        pgText = "404";
+        pgDoc = null;
+        showProgressEmpty();
+      }
+      return;
+    }
+    if (text !== pgText) {
+      pgText = text;
+      let doc = null;
+      try { doc = JSON.parse(text); } catch (e) { doc = null; }
+      if (!doc || typeof doc !== "object" || doc.version !== 1) {
+        pgDoc = null;
+        showProgressEmpty();
+      } else {
+        pgDoc = doc;
+        renderProgress();
+      }
+    }
+    updateProgressAge();
+  }
+
+  async function pollProgressHistory() {
+    try {
+      const hist = JSON.parse(await fetchText("/progress/history?n=300"));
+      if (Array.isArray(hist)) {
+        pgHist = hist;
+        renderProgressChart();
+      }
+    } catch (e) { /* keep the last chart data */ }
+  }
+
+  function showProgressEmpty() {
+    $("pg-count").hidden = true;
+    $("pg-age").textContent = "";
+    clear($("pg-body")).appendChild(emptyBlock("clock", "No progress yet",
+      "The bot writes it within 10 s of playing."));
+  }
+
+  function updateProgressAge() {
+    if (!pgDoc) return;
+    const age = Date.now() / 1000 - pgDoc.updated;
+    const el = $("pg-age");
+    if (age > 30) {
+      el.className = "meta pg-stale";
+      el.textContent = "Stale · as of " + hhmmss(pgDoc.updated);
+    } else {
+      el.className = "meta";
+      clear(el).appendChild(document.createTextNode("Updated "));
+      el.appendChild(agoSpan(pgDoc.updated));
+    }
+  }
+
+  function renderProgress() {
+    const d = pgDoc;
+    const body = clear($("pg-body"));
+    if (typeof d.probe_error === "string" && d.probe_error) {
+      const err = h("div", "err");
+      err.appendChild(icon("warn", 15));
+      err.appendChild(h("span", "", "Game reader stopped: " + d.probe_error.split("\n")[0]));
+      body.appendChild(err);
+    }
+    body.appendChild(progressStats(d.totals || {}));
+
+    const milestones = Array.isArray(d.milestones) ? d.milestones : [];
+    const display = Array.isArray(d.display) ? d.display : [];
+    const reached = milestones.filter(isReached);
+    const count = $("pg-count");
+    count.hidden = !milestones.length;
+    if (milestones.length) count.textContent = reached.length + " / " + milestones.length + " milestones";
+
+    if (!d.game_probe && !milestones.length && !display.length) {
+      body.appendChild(h("div", "pnote", "This game has no progress reader; showing totals only."));
+      return;
+    }
+
+    const grid = h("div", "pgrid");
+    const left = h("div", "pcol");
+    const right = h("div", "pcol");
+    left.appendChild(h("h3", "", "Now"));
+    const kv = h("dl", "kv");
+    for (const item of display) {
+      kv.appendChild(h("dt", "", item.label));
+      kv.appendChild(h("dd", "", item.value));
+    }
+    left.appendChild(kv);
+    const chart = h("div", "pchart");
+    chart.id = "pg-chart";
+    chart.appendChild(h("h3", "", "Milestones by turn"));
+    const svgHost = h("div", "");
+    svgHost.id = "pg-chart-svg";
+    chart.appendChild(svgHost);
+    left.appendChild(chart);
+
+    const M = milestones.length;
+    const hd = h("h3", "", "Milestones");
+    if (M) {
+      const all = button("btn ghost sm", pgAll ? "Show less" : "Show all " + M, () => {
+        pgAll = !pgAll;
+        renderProgress();
+      });
+      all.id = "pg-all";
+      hd.appendChild(all);
+    }
+    right.appendChild(hd);
+    if (pgAll) {
+      right.appendChild(h("div", "mgroup", "All milestones"));
+      right.appendChild(msList(milestones.map((m) => msLi(m))));
+    } else {
+      right.appendChild(h("div", "mgroup", "Reached"));
+      const recent = reached.slice().sort((a, b) =>
+        (b.reached[PF.turns] || 0) - (a.reached[PF.turns] || 0) ||
+        (b.reached.t || 0) - (a.reached.t || 0));
+      right.appendChild(msList(recent.length ? recent.map((m) => msLi(m)) :
+        [msLi({ label: "None yet", kind: null, reached: null })]));
+      const next = milestones.filter((m) => !isReached(m)).slice(0, 3);
+      if (next.length) {
+        right.appendChild(h("div", "mgroup", "Next in the game"));
+        right.appendChild(msList(next.map((m) => msLi(m))));
+      }
+    }
+    const areas = Array.isArray(d.areas) ? d.areas : [];
+    if (areas.length) {
+      right.appendChild(h("div", "mgroup", "Areas visited · " + areas.length));
+      const wrap = h("div", "areas");
+      for (const a of areas) wrap.appendChild(h("span", "area", a.label));
+      right.appendChild(wrap);
+    }
+
+    grid.appendChild(left);
+    grid.appendChild(right);
+    body.appendChild(grid);
+    const foot = h("div", "pnote");
+    foot.appendChild(icon("eye", 14));
+    foot.appendChild(document.createTextNode("Operator view only. pimlo never sees this panel or its data."));
+    body.appendChild(foot);
+    renderProgressChart();
+  }
+
+  function progressStats(t) {
+    const tiles = [
+      ["Play time", fmtDur(t.wall_s),
+        "emulated " + fmtDur(t.emulated_s) + (t.emulated_estimated ? " (est.)" : "")],
+      ["Turns", num(t[PF.turns]), num(t.escalations) + " escalated"],
+      ["Presses", num(t.presses), num(t.fast_presses) + " fast"],
+      ["Steps", num(t.steps), "in-game moves"],
+      ["Stuck", num(t.stuck), plural(t[PF.turnFailures] || 0, "turn failure", "turn failures")],
+      ["Sessions", num(t.sessions), "service starts"],
+    ];
+    const wrap = h("div", "stats");
+    for (const [label, v, s] of tiles) {
+      const tile = h("div", "stat");
+      tile.appendChild(h("div", "label", label));
+      tile.appendChild(h("div", "v", v));
+      tile.appendChild(h("div", "s", s));
+      wrap.appendChild(tile);
+    }
+    return wrap;
+  }
+
+  function msList(items) {
+    const ul = h("ul", "ms");
+    for (const li of items) ul.appendChild(li);
+    return ul;
+  }
+
+  // A milestone row. The "None yet" placeholder passes reached: null and no kind.
+  function msLi(m) {
+    const done = isReached(m);
+    const li = h("li", done ? "done" : "todo");
+    const ic = h("span", "ic");
+    if (done) ic.appendChild(icon("check"));
+    li.appendChild(ic);
+    const nm = h("span", "nm", m.label);
+    if (m.kind) {
+      nm.appendChild(document.createTextNode(" "));
+      nm.appendChild(h("span", "badge", m.kind));
+    }
+    li.appendChild(nm);
+    li.appendChild(h("span", "when", done ?
+      "turn " + num(m.reached[PF.turns]) + " · " + fmtDur(m.reached.wall_s) : ""));
+    return li;
+  }
+
+  function renderProgressChart() {
+    const target = $("pg-chart-svg");
+    if (!target) return;
+    clear(target);
+    const samples = pgHist.filter((s) => s && typeof s[PF.turns] === "number" &&
+      typeof s.milestones === "number");
+    if (samples.length < 2) {
+      target.appendChild(h("span", "muted", "The chart starts after two samples (one a minute)."));
+      return;
+    }
+    const W = Math.max(200, target.clientWidth), H = 140;
+    const x0 = 32, x1 = W - 8, y0 = 116, y1 = 12;
+    const s0 = samples[0];
+    const lmin = s0[PF.turns];
+    const lmax = samples[samples.length - 1][PF.turns];
+    const span = Math.max(1, lmax - lmin);
+    const ymax = Math.max(1, ...samples.map((s) => s.milestones));
+    const X = (l) => x0 + ((l - lmin) / span) * (x1 - x0);
+    const Y = (m) => y0 - (m / ymax) * (y0 - y1);
+
+    const svg = document.createElementNS(NS, "svg");
+    const attr = (el, a) => {
+      for (const k of Object.keys(a)) el.setAttribute(k, String(a[k]));
+      return el;
+    };
+    const text = (x, y, anchor, value, cls) => {
+      const el = attr(document.createElementNS(NS, "text"),
+        { class: cls, x, y, "text-anchor": anchor || "start" });
+      el.textContent = value;
+      return el;
+    };
+    attr(svg, { viewBox: "0 0 " + W + " " + H, role: "img",
+      "aria-label": "Milestones reached against turns taken" });
+    svg.appendChild(attr(document.createElementNS(NS, "line"), { class: "grid", x1: x0, y1: y0, x2: x1, y2: y0 }));
+    svg.appendChild(attr(document.createElementNS(NS, "line"), { class: "grid", x1: x0, y1: y1, x2: x1, y2: y1 }));
+    let d = "M" + X(s0[PF.turns]) + "," + Y(s0.milestones);
+    for (const s of samples.slice(1)) d += " H" + X(s[PF.turns]) + " V" + Y(s.milestones);
+    d += " H" + x1; // a stalled bot (same looks every sample) still gets a visible line
+    svg.appendChild(attr(document.createElementNS(NS, "path"),
+      { class: "ar", d: d + " V" + y0 + " H" + X(s0[PF.turns]) + " Z" }));
+    svg.appendChild(attr(document.createElementNS(NS, "path"), { class: "ln", d }));
+    svg.appendChild(text(26, y0 + 4, "end", "0", "ax"));
+    svg.appendChild(text(26, y1 + 4, "end", String(ymax), "ax"));
+    svg.appendChild(text(x0, 136, "start", num(lmin), "ax"));
+    svg.appendChild(text(x1, 136, "end", num(lmax) + " turns", "ax"));
+    target.appendChild(svg);
   }
 
   // ---------- runs and games ----------
@@ -1327,7 +1579,7 @@
       renderEditor();
       return;
     }
-    toast("Saved — used from the next look", "ok");
+    toast("Saved — used from the next turn", "ok");
     await loadPrompts();
     const after = selectedPrompt();
     if (after && ta.value === sent) ta.value = after.text;
@@ -1434,6 +1686,8 @@
     chat: pollChat,
     events: pollEvents,
     notebook: pollNotebook,
+    progress: pollProgress,
+    progresshist: pollProgressHistory,
     runs: pollRuns,
     lastturn: pollLastTurn,
   };
@@ -1443,6 +1697,13 @@
     setInterval(() => run("chat"), 1500);
     setInterval(() => run("events"), 2000);
     setInterval(() => run("notebook"), 5000);
+    setInterval(() => run("progress"), 5000);
+    setInterval(() => run("progresshist"), 60000);
+    let pgResize = null;
+    window.addEventListener("resize", () => {
+      clearTimeout(pgResize);
+      pgResize = setTimeout(() => { try { renderProgressChart(); } catch (e) { report(e); } }, 150);
+    });
     setInterval(() => { if (currentTab === "runs") run("runs"); }, 5000);
     setInterval(() => { if (currentTab === "prompts") run("lastturn"); }, 5000);
     setInterval(() => { try { tick(); } catch (e) { report(e); } }, 1000);
@@ -1452,6 +1713,8 @@
       run("chat", true);
       run("events", true);
       run("notebook", true);
+      run("progress", true);
+      run("progresshist", true);
       if (currentTab === "runs") run("runs", true);
       if (currentTab === "prompts") run("lastturn", true);
     });
@@ -1635,6 +1898,8 @@
     run("chat", true);
     run("events", true);
     run("notebook", true);
+    run("progress", true);
+    run("progresshist", true);
     run("runs", true);
     startTimers();
   }

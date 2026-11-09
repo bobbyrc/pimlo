@@ -903,3 +903,57 @@ def test_trailing_dot_in_gethostname_matches_without_adding_local(make_server, r
     port = base.rsplit(":", 1)[1]
     assert with_host(base, "GET", "/status", f"apple.lan:{port}")[0] == 200
     assert with_host(base, "GET", "/status", f"apple.lan.local:{port}")[0] == 403
+
+
+def test_progress_json_is_404_then_the_exact_bytes(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    assert request(base + "/progress")[0] == 404
+    raw = b'{"version": 1,  "looks": 3}\n'
+    (run_dir / "progress.json").write_bytes(raw)
+    status, ctype, body = request(base + "/progress")
+    assert status == 200 and ctype == "application/json" and body == raw
+
+
+def test_progress_history_is_empty_when_absent(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    status, _, body = request(base + "/progress/history")
+    assert status == 200 and json.loads(body) == []
+
+
+def test_progress_history_skips_bad_lines_and_keeps_five_fields(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    rows = [{"t": 1, "wall_s": 60, "looks": 2, "milestones": 1, "areas": 1, "extra": "x"},
+            {"t": 2, "wall_s": 120}]
+    text = "\n".join(json.dumps(r) for r in rows) + "\n" + "not json\n" + "[1, 2]\n"
+    text += '{"t": 3, "wall_s"'  # a partly written last line
+    (run_dir / "progress.jsonl").write_text(text)
+    status, _, body = request(base + "/progress/history")
+    assert status == 200
+    assert json.loads(body) == [
+        {"t": 1, "wall_s": 60, "looks": 2, "milestones": 1, "areas": 1},
+        {"t": 2, "wall_s": 120, "looks": None, "milestones": None, "areas": None},
+    ]
+
+
+def test_progress_history_downsamples_keeping_first_and_last(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    rows = [{"t": i, "looks": i} for i in range(10)]
+    (run_dir / "progress.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    status, _, body = request(base + "/progress/history?n=4")
+    got = json.loads(body)
+    assert status == 200 and len(got) == 4
+    assert got[0]["t"] == 0 and got[-1]["t"] == 9
+    assert [r["t"] for r in got] == [0, 3, 6, 9]  # round(i * 9 / 3) for i in 0..3
+
+
+def test_progress_history_n_must_be_an_integer(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    status, _, body = request(base + "/progress/history?n=abc")
+    assert status == 400 and json.loads(body) == {"error": "n must be an integer"}
+
+
+def test_progress_routes_check_host(make_server, run_dir, testbox):
+    base = make_server(FakeController(run_dir))
+    port = base.rsplit(":", 1)[1]
+    assert with_host(base, "GET", "/progress", f"evil.example:{port}")[0] == 403
+    assert with_host(base, "GET", "/progress/history", f"evil.example:{port}")[0] == 403

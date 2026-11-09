@@ -26,6 +26,7 @@ from PIL import Image
 
 from pimlo.audiobus import AudioBus
 from pimlo.framebus import FrameBus
+from pimlo.progress import F_LOOKS
 
 
 class Controller(Protocol):
@@ -141,6 +142,28 @@ def _chat_lines(run_dir: Path, n: int) -> list:
         else:
             e["state"] = "delivered" if e["t"] <= upto else "pending"
     return chat
+
+
+_PROGRESS_KEYS = ("t", "wall_s", F_LOOKS, "milestones", "areas")
+
+
+def _progress_history(path: Path, n: int) -> list[dict]:
+    """Samples from progress.jsonl, oldest first, at most n of them (first and last kept)."""
+    if not path.exists():
+        return []
+    samples = []
+    for line in path.read_bytes().split(b"\n"):
+        if not line.strip():
+            continue
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue  # a partly written last line while the bot appends
+        if isinstance(e, dict):
+            samples.append({k: e.get(k) for k in _PROGRESS_KEYS})
+    if len(samples) > n:
+        samples = [samples[round(i * (len(samples) - 1) / (n - 1))] for i in range(n)]
+    return samples
 
 
 class _Reject(Exception):
@@ -311,6 +334,15 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(200, ctl.status())
         elif url.path == "/notebook":
             self._file(run_dir / "notebook.json", "application/json")
+        elif url.path == "/progress":
+            self._file(run_dir / "progress.json", "application/json")
+        elif url.path == "/progress/history":
+            try:
+                n = int(parse_qs(url.query).get("n", ["300"])[0])
+            except ValueError:
+                self._json(400, {"error": "n must be an integer"})
+                return
+            self._json(200, _progress_history(run_dir / "progress.jsonl", min(max(n, 2), 2000)))
         elif url.path == "/prompts":
             self._json(200, ctl.list_prompts())
         elif url.path == "/last_prompt":
