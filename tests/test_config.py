@@ -5,7 +5,8 @@ def test_defaults_without_env_or_file(tmp_path):
     s = load_settings(env={}, secrets_path=tmp_path / "missing.env")
     assert s.game == "PokemonRed-GameBoy"
     assert s.planner_url == "http://aspen.local.example.com:1234"
-    assert s.planner_model == "ternary-bonsai-2-27b"
+    assert s.slow_model == "ternary-bonsai-2-9b"
+    assert s.escalation_model == "ternary-bonsai-2-27b"
     assert s.bonsai_server_api_key is None
 
 
@@ -39,9 +40,11 @@ def test_empty_secret_value_is_none(tmp_path):
     assert load_settings(env={}, secrets_path=p).twitch_stream_key is None
 
 
-def test_planner_model_env_override(tmp_path):
-    s = load_settings(env={"PIMLO_PLANNER_MODEL": "x"}, secrets_path=tmp_path / "x")
-    assert s.planner_model == "x"
+def test_model_env_overrides(tmp_path):
+    s = load_settings(
+        env={"PIMLO_SLOW_MODEL": "x", "PIMLO_ESCALATION_MODEL": "y"}, secrets_path=tmp_path / "x"
+    )
+    assert (s.slow_model, s.escalation_model) == ("x", "y")
 
 
 def test_repr_hides_secrets(tmp_path):

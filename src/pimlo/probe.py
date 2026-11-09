@@ -66,7 +66,7 @@ def main(argv: list[str] | None = None) -> None:
     if not a.no_planner:
         from pimlo.planner_client import PlannerClient
 
-        r = PlannerClient(s.planner_url, s.planner_model, s.bonsai_server_api_key, s.planner_timeout_s).complete_json(
+        r = PlannerClient(s.planner_url, s.slow_model, s.bonsai_server_api_key, s.planner_timeout_s).complete_json(
             "You look at a game screen. Reply in JSON.", "What text is on screen?", png, PLAN_SCHEMA)
         out["planner_latency_s"] = r.latency_s
         # LM Studio sends no timings, so derive speed from the whole call (includes prompt processing).

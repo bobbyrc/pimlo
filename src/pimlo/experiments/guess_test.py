@@ -121,7 +121,7 @@ def main(argv: list[str] | None = None) -> None:
     s = load_settings()
     ap = argparse.ArgumentParser(prog="pimlo.experiments.guess_test")
     ap.add_argument("--recording", type=Path, default=s.data_dir / "experiments" / "recording.json")
-    ap.add_argument("--model", default=s.planner_model)
+    ap.add_argument("--model", default=s.slow_model)
     ap.add_argument("--reasoning", choices=["on", "off"], default="off")
     ap.add_argument("--trials", type=int, default=3)
     ap.add_argument("--rounds", type=int, default=12)
