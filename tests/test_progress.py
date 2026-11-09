@@ -298,3 +298,34 @@ def test_on_event_tolerates_odd_fields(tmp_path):
     c.flush()
     t = read_doc(tmp_path)["totals"]
     assert t["looks"] == 3 and t["presses"] == 0 and t["stuck"] == 1
+
+
+def _assert_broken_declaration_keeps_totals(tmp_path):
+    p = load_probe(tmp_path)
+    assert p is not None and p.catalog == []  # a failing probe, not a crash
+    errors = []
+    c = ProgressCollector(tmp_path, p, on_error=errors.append, clock=Clock())
+    c.on_event("look", {"presses": 1})
+    c.observe(PROBE_EVERY_FRAMES, {})
+    doc = read_doc(tmp_path)
+    assert "failed to load" in doc["probe_error"]
+    assert doc["game_probe"] is False
+    assert len(errors) == 1 and "failed to load" in errors[0]
+    assert doc["totals"]["looks"] == 1  # generic totals still written
+
+
+def test_load_probe_bad_json_gives_failing_probe(tmp_path):
+    (tmp_path / "progress_probe.json").write_text("{not json")
+    _assert_broken_declaration_keeps_totals(tmp_path)
+
+
+def test_load_probe_missing_module_gives_failing_probe(tmp_path):
+    (tmp_path / "progress_probe.json").write_text('{"module": "no_such_probe_module_xyz"}')
+    _assert_broken_declaration_keeps_totals(tmp_path)
+
+
+def test_load_probe_module_raising_at_import_gives_failing_probe(tmp_path, monkeypatch):
+    (tmp_path / "raises_at_import_probe_mod.py").write_text('raise ValueError("boom")\n')
+    (tmp_path / "progress_probe.json").write_text('{"module": "raises_at_import_probe_mod"}')
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _assert_broken_declaration_keeps_totals(tmp_path)

@@ -131,11 +131,7 @@ def _from_snapshots(run_dir: Path, game_id: str | None, games: dict[str, runs.Ga
     if game.rom_path is None:
         out["notes"].append(f"ROM for {game.id} is not in the ROMs folder: no milestones")
         return out
-    try:
-        probe = progress.load_probe(game.integration_dir)
-    except (ImportError, OSError, ValueError, KeyError) as e:
-        out["notes"].append(f"progress probe for {game.id} failed to load ({e!r}): no milestones")
-        return out
+    probe = progress.load_probe(game.integration_dir)
     if probe is None:
         out["notes"].append(f"{game.id} has no progress probe: no milestones")
         return out
@@ -171,7 +167,11 @@ def _from_snapshots(run_dir: Path, game_id: str | None, games: dict[str, runs.Ga
                 except Exception as e:
                     out["notes"].append(f"{snap.name}: restore failed: {e!r}")
                     continue
-                result = probe.fn(snapshot_memory(emu.read_memory, REGIONS[console]))
+                try:
+                    result = probe.fn(snapshot_memory(emu.read_memory, REGIONS[console]))
+                except Exception as e:  # a broken probe ends the milestone analysis, not the report
+                    out["notes"].append(f"progress probe failed: {e}")
+                    break
                 at = _counts_upto(events, _snap_time(snap))
                 for rid in result.get("reached", []):
                     reached.setdefault(rid, {"looks": at.looks, "wall_s": at.wall_s, "approx": True})
