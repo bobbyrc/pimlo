@@ -235,6 +235,10 @@ slow brain, teal = fast brain.
 - The bot saves in-game regularly (as a rule it is told, not a routine it is given).
 - Admin web UI with live video, restart stream, configure models, reset emulator.
 - v1 success = 24 h untouched + visible learning; Brock is a milestone.
+- **Stream the struggle** (owner's decision, 2026-11-09, after all four Plan 2a experiments were
+  no-go — see `docs/measurements/2026-11-plan-2a*.md`): keep every rule (no game knowledge, no
+  helpers, local models only) and accept very slow progress. The stream's value is watching the bot
+  try to learn from nothing; v1 success stays "24 h untouched + visible learning in the notebook".
 - **Screen-first** (owner's decision, 2026-11-09, after Experiments 1, 1b and 2 were no-go: the local
   models could not discover memory meanings or write precise fast-brain questions on their own). The
   bot steers mainly from screenshots read by the 9B (≈0.3 s per image); raw memory stays available
