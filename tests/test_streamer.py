@@ -120,7 +120,6 @@ def test_three_second_file_run_is_playable(tmp_path):
     out = tmp_path / "tmp" / "out.flv"
     out.parent.mkdir()
     (run / "events.jsonl").write_text(json.dumps({"t": time.time(), "kind": "start"}) + "\n")
-    Image.new("RGB", (160, 144), (200, 30, 30)).save(run / "look.png")  # exercises the thumbnail path
     bus, stop, feeder = _start_feed(run)
     try:
         proc = subprocess.run(_cli(run, out, 3), capture_output=True, text=True, timeout=60, check=False)
@@ -319,3 +318,33 @@ def test_killed_ffmpeg_is_restarted(tmp_path):
     assert proc.returncode == 0, err
     assert out.stat().st_size > 0
     assert len(re.findall(r"ffmpeg started pid=\d+", log.read_text())) == 2
+
+
+@needs_ffmpeg
+def test_overlay_run_writes_stream_jpg_and_never_touches_progress(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    out = tmp_path / "out.flv"
+    now = time.time()
+    (run / "events.jsonl").write_text(
+        json.dumps({"t": now - 1, "kind": "start"}) + "\n"
+        + json.dumps({"t": now, "kind": "look", "thought": "Heading left.", "buttons": ["UP", "A"],
+                      "expect": "a door", "goal": "Find the way out"}) + "\n")
+    doc = {"version": 1, "updated": now, "totals": {"wall_s": 3600.5, "looks": 120, "presses": 900},
+           "display": [{"key": "location", "label": "Location", "value": "Town (5, 6)"}],
+           "milestones": [{"id": "m1", "label": "Did a thing", "kind": "story",
+                           "reached": {"t": now - 100, "wall_s": 1200.0, "emulated_s": 1190.0,
+                                       "looks": 40, "presses": 300}}]}
+    progress = run / "progress.json"
+    progress.write_text(json.dumps(doc))
+    before = (progress.read_bytes(), progress.stat().st_mtime_ns)
+    bus, stop, feeder = _start_feed(run)
+    try:
+        proc = subprocess.run(_cli(run, out, 3), capture_output=True, text=True, timeout=60, check=False)
+    finally:
+        stop.set()
+        feeder.join()
+        bus.close()
+    assert proc.returncode == 0, proc.stderr
+    assert Image.open(run / "stream.jpg").size == (1920, 1080)
+    assert (progress.read_bytes(), progress.stat().st_mtime_ns) == before

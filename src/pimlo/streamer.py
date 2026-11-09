@@ -1,4 +1,4 @@
-"""Streamer: draws the cockpit overlay around the latest game frame and pipes it into ffmpeg.
+"""Streamer: draws the overlay around the latest game frame and pipes it into ffmpeg.
 
 ffmpeg (a separate program) encodes the raw pixels and pushes them to Twitch, or writes a file
 for tests. If ffmpeg dies, this process logs its exit code and starts a new one after a wait.
@@ -24,7 +24,7 @@ from PIL import Image
 from pimlo.audiobus import AudioBus
 from pimlo.config import load_settings
 from pimlo.framebus import FrameBus
-from pimlo.overlay import EventFollower, compose, render_panels
+from pimlo.overlay import EventFollower, animate, compose, render_layer
 
 TWITCH_LOG_TARGET = "rtmp://live.twitch.tv/app/<redacted>"  # the real URL holds the stream key
 BACKOFF_START, BACKOFF_MAX, HEALTHY_S = 2.0, 60.0, 300.0
@@ -116,13 +116,6 @@ def _reap(proc: subprocess.Popen) -> int:
     except subprocess.TimeoutExpired:
         proc.kill()
         return proc.wait()
-
-
-def _look_mtime(run_dir: Path) -> int | None:
-    try:
-        return (run_dir / "look.png").stat().st_mtime_ns
-    except FileNotFoundError:
-        return None
 
 
 def _open_bus(run_dir: Path, log: _Log) -> FrameBus:
@@ -218,8 +211,7 @@ class _Streamer:
         t_end = time.monotonic() + seconds if seconds is not None else float("inf")
         # If the service is hard-killed, its finally never runs and we are re-parented (to PID 1).
         parent = os.getppid()
-        state = last_key = panels = None
-        look_key = look_png = None
+        state = last_key = panels = layer = None
         last_render = last_poll = last_jpg = last_parent = float("-inf")
         frames, work_s = 0, 0.0
         run_t0 = last_stats = time.monotonic()
@@ -241,16 +233,14 @@ class _Streamer:
                     state = follower.poll(time.time())
                     # uptime_s moves every poll, so compare it at whole seconds only
                     key = replace(state, uptime_s=float(int(state.uptime_s)))
-                    mtime = _look_mtime(self.run_dir)
                     thinking_due = state.thinking_since is not None and now - last_render >= 1.0
-                    if panels is None or key != last_key or mtime != look_key or thinking_due:
-                        if mtime != look_key:
-                            look_key = mtime
-                            look_png = (self.run_dir / "look.png").read_bytes() if mtime is not None else None
-                        panels = render_panels(state, time.time(), look_png)
+                    if panels is None or key != last_key or thinking_due:
+                        layer = render_layer(state, time.time())
+                        panels = layer.img
                         last_render, last_key = now, key
 
                 composed = np.ascontiguousarray(compose(panels, frame))
+                animate(composed, layer, time.time())
                 if self.proc is None and now >= self.retry_at:
                     self._start(now)
                 if self.proc is not None:
