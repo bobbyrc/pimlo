@@ -162,7 +162,17 @@ values every step (e.g. `RIGHT: x {x}→{x+1}, target x {tx}`), plus a generic p
 tracks itself: what happened the last time that button was pressed here (named values changed or
 not). Bonsai rewrites this context whenever it looks, and especially when Laya abstains or nothing
 changes for a while. The slot filling is plain substitution of values Bonsai named; it knows nothing
-about any game. *My call.* Low-confidence answers
+about any game. *My call.*
+
+**Question style (measured, docs/measurements/2026-11-laya-styles.md):** Laya is asked one **yes/no
+question per option**, batched (`predict_batch`): the state names the option being considered plus
+its live facts, and the question is fixed per decision (e.g. "Does this move get closer to the
+target?"). The bot presses the option with the highest P(yes). In the 20-case test this chose a
+valid move 18/20 times at ~31 ms per decision with high confidence, while every multiple-choice
+style was near chance (4–6/20). Our code only takes the highest P(yes); tie-breaking and "blocked"
+handling stay in what Bonsai writes, never in game rules of ours. Confidence alone does not mean
+correct (one yes/no variant was confidently wrong), so the slow brain also watches whether the fast
+brain's moves actually change the named values. Low-confidence answers
 stop the fast brain and hand control back to the slow brain. Early in a run the notebook has no
 named values or questions, so the slow brain drives on its own and the bot is slow; it speeds up as
 the notebook fills in. That shift is the learning viewers see.
