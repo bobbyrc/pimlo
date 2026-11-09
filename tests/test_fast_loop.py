@@ -63,6 +63,34 @@ def test_change_resets_no_change_streak():
         assert out.handback is None
 
 
+def test_no_change_resets_so_same_question_gets_fresh_eight_presses():
+    loop = FastLoop(FakeDecider([0.9, 0.1]), no_change_limit=8)
+    n = notebook()
+    outs = [loop.step(n, {0xC000: 5}) for _ in range(18)]
+    assert outs[8].handback == "no change"  # 8 presses, then hand back
+    assert all(o.press is not None for o in outs[9:17])  # next 8 presses, not handed back at once
+    assert outs[17].handback == "no change"
+
+
+class SeqDecider:
+    def __init__(self, seq):
+        self.seq = list(seq)
+
+    def yes_no_batch(self, states, question):
+        return self.seq.pop(0)
+
+
+def test_low_confidence_step_is_not_counted_and_breaks_the_run():
+    # limit 3, constant values: press, low-confidence, then presses; the low step does not count
+    seq = [[0.9, 0.1], [0.3, 0.2]] + [[0.9, 0.1]] * 4
+    loop = FastLoop(SeqDecider(seq), no_change_limit=3)
+    n = notebook()
+    outs = [loop.step(n, {0xC000: 5}) for _ in range(6)]
+    assert outs[1].handback == "low confidence"
+    assert [o.press is not None for o in outs] == [True, False, True, True, True, False]
+    assert outs[5].handback == "no change"
+
+
 def test_bad_question_cleared_and_handed_back():
     n = notebook(question="Is {hp} low?", options={"UP": "hp {hp}", "DOWN": "hp {hp+1}"})
     n.named = {}  # {hp} now references a removed name

@@ -30,22 +30,26 @@ class FastLoop:
         self.wait = wait
         self._question = None  # fast question the streak below belongs to
         self._prev: dict[str, int] | None = None  # named values at the previous fast step
-        self._streak = 0  # consecutive fast steps with unchanged named values
+        self._streak = 0  # consecutive presses after which the named values did not change
+        self._pressed = False  # whether the previous fast step produced a press
 
     def step(self, notebook: Notebook, memory: dict[int, int]) -> FastOutcome:
         fq = notebook.fast
         if fq is None:
             return FastOutcome(None, {}, "no fast question", 0.0)
         if fq != self._question:  # a new question starts a fresh streak
-            self._question, self._prev, self._streak = fq, None, 0
+            self._question, self._prev, self._streak, self._pressed = fq, None, 0, False
         values = {}
         for name, addr in notebook.named.items():
             if addr not in memory:
                 return self._bad_question(notebook, f"named value {name!r} unavailable")
             values[name] = memory[addr]
-        self._streak = self._streak + 1 if values == self._prev else 0
-        self._prev = values
+        # a press counts only if the values it was followed by are still the same
+        unchanged = self._pressed and values == self._prev
+        self._streak = self._streak + 1 if unchanged else 0
+        self._prev, self._pressed = values, False
         if self._streak >= self.no_change_limit:
+            self._streak = 0  # a slow look that keeps this question gets a fresh run of presses
             return FastOutcome(None, {}, "no change", 0.0)
         t0 = time.perf_counter()
         try:
@@ -55,10 +59,12 @@ class FastLoop:
         ms = (time.perf_counter() - t0) * 1000
         if probs[button] < self.min_p:
             return FastOutcome(None, probs, "low confidence", ms)
+        self._pressed = True
         return FastOutcome(Press(frozenset({button}), self.hold, self.wait), probs, None, ms)
 
     def _bad_question(self, notebook: Notebook, msg: str) -> FastOutcome:
         notebook.fast = None
+        self._streak, self._pressed = 0, False
         notebook.apply(
             [{"op": "add", "kind": "lesson", "text": f"fast question failed: {msg}", "evidence": "fast loop hand-back"}],
             time.time(),
