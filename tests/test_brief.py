@@ -64,6 +64,26 @@ def test_briefs_are_game_agnostic():
         for word in GAME_WORDS:
             assert word not in low, word
         assert not re.search(r"\bhp\b", text, re.I)
+    low = player_brief(BUTTONS, FPS).lower()
+    for console in ("game boy", "gameboy", "nintendo"):
+        assert console not in low, console
+
+
+def test_brief_teaches_evidence():
+    lines = player_brief(BUTTONS, FPS).split("\n")
+    assert "EVIDENCE" in lines
+    text = "\n".join(lines)
+    for s in ('"Screen changed: yes" only means some pixels differ',
+              "a long list of changed bytes is normal",
+              "try the same buttons slowly, one press per turn",
+              "Doing the same thing again is not a reason to vote."):
+        assert s in text, s
+
+
+def test_brief_explains_how_to_learn_a_byte():
+    text = player_brief(BUTTONS, FPS)
+    assert "send a single press in a turn" in text
+    assert "Use it when you keep making the same simple choice" in text
 
 
 class Recorder:
@@ -83,11 +103,13 @@ def _look_input():
                      screen_changed=True, stuck=False, read_results="", feedback=[])
 
 
-def test_slow_brain_system_prompt():
-    assert SlowBrain(Recorder(), Settings()).system == slow_brain.SYSTEM
+def test_slow_brain_system_prompt(tmp_path):
     assert slow_brain.SYSTEM == player_brief(BUTTONS, FPS)
     rec = Recorder()
-    SlowBrain(rec, Settings(), system="X").look(_look_input(), False)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).look(_look_input(), False)
+    assert rec.systems == [slow_brain.SYSTEM]
+    rec = Recorder()
+    SlowBrain(rec, Settings(data_dir=tmp_path), system="X").look(_look_input(), False)
     assert rec.systems == ["X"]
 
 
@@ -113,7 +135,7 @@ EDIT_LINE = ('{"op": "edit", "id": "l3", "text": "...", "evidence": "..."} rewri
              'wrong; it keeps its votes.')
 MERGE_LINE = ('{"op": "merge", "ids": ["l3", "l7"], "text": "...", "evidence": "..."} combines entries that say '
               'the same thing into the first one.')
-VOTE_CAP = (' Adding something you already know counts as a vote for it instead. Votes stop at 20, so a belief '
+VOTE_CAP = (' Adding something you already know adds nothing; vote for it instead. Votes stop at 20, so a belief '
             'that keeps failing can always be voted out.')
 REPLY_LINE = ('Reply in JSON with "thought" (one or two sentences), "presses", "expect" (what you expect the screen '
               'to show after your presses), and optionally "notebook", "read" and "reply" (your answer when your '

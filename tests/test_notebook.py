@@ -259,12 +259,22 @@ def test_merge_errors_change_nothing(ids, msg):
     assert _state(n) == before
 
 
-def test_duplicate_is_counted_as_a_vote_not_added():
+def test_duplicate_is_not_added_and_not_voted():
     n = Notebook()
     _lessons(n, "wall blocks the way north")
     errs = n.apply([{"op": "add", "kind": "lesson", "text": "wall blocks the way north now", "evidence": "e"}], 4.0)
-    assert errs == ["add: already known as l1; counted as a vote"]
-    assert list(n.entries) == ["l1"] and n.entries["l1"].votes == 3 and n.entries["l1"].confirmed == 4.0
+    assert errs == ["add: already known as l1; not added again. Vote it +1 only if it held this turn"]
+    assert list(n.entries) == ["l1"] and n.entries["l1"].votes == 2 and n.entries["l1"].confirmed == 1.0
+
+
+def test_duplicate_of_a_one_vote_entry_leaves_it_at_one_vote():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north")
+    n.apply([{"op": "vote", "id": "l1", "delta": -1}], 2.0)
+    assert n.entries["l1"].votes == 1
+    errs = n.apply([{"op": "add", "kind": "lesson", "text": "wall blocks the way north now", "evidence": "e"}], 3.0)
+    assert errs == ["add: already known as l1; not added again. Vote it +1 only if it held this turn"]
+    assert n.entries["l1"].votes == 1 and n.entries["l1"].confirmed == 1.0
 
 
 def test_non_duplicate_is_still_added():
@@ -281,7 +291,7 @@ def test_duplicate_only_matches_the_same_kind():
     assert set(n.entries) == {"l1", "p1"}
 
 
-def test_vote_is_capped_at_20_and_dedupe_vote_too():
+def test_vote_is_capped_at_20():
     n = Notebook()
     _lessons(n, "wall blocks the way north")
     for i in range(30):
@@ -307,7 +317,7 @@ def test_rephrasing_with_only_filler_words_is_a_duplicate():
     n = Notebook()
     n.apply([{"op": "add", "kind": "lesson", "text": "Fast RIGHT then DOWN activates the cluster", "evidence": "e"}], 1.0)
     errs = n.apply([{"op": "add", "kind": "lesson", "text": "Fast RIGHT then DOWN activates cluster", "evidence": "e"}], 2.0)
-    assert errs == ["add: already known as l1; counted as a vote"] and list(n.entries) == ["l1"]
+    assert errs == ["add: already known as l1; not added again. Vote it +1 only if it held this turn"] and list(n.entries) == ["l1"]
 
 
 def test_missing_id_message_lists_at_most_40_ids():
@@ -431,13 +441,13 @@ def test_third_new_entry_in_one_turn_is_rejected():
     assert sorted(e.text for e in n.entries.values()) == ["alpha beta gamma", "delta epsilon zeta"]
 
 
-def test_dedupe_as_vote_does_not_use_the_turn_limit():
+def test_duplicate_add_does_not_use_the_turn_limit():
     n = Notebook()
     errs = n.apply([{"op": "add", "kind": "lesson", "text": "alpha beta gamma", "evidence": "e"},
                     {"op": "add", "kind": "lesson", "text": "delta epsilon zeta", "evidence": "e"},
                     {"op": "add", "kind": "lesson", "text": "alpha beta gamma", "evidence": "e"}], 1.0)
-    assert errs == ["add: already known as l1; counted as a vote"]
-    assert n.entries["l1"].votes == 3 and len(n.entries) == 2
+    assert errs == ["add: already known as l1; not added again. Vote it +1 only if it held this turn"]
+    assert n.entries["l1"].votes == 2 and len(n.entries) == 2
     n.apply([{"op": "add", "kind": "lesson", "text": "eta theta iota", "evidence": "e"}], 2.0)
     assert len(n.entries) == 3  # a new turn starts a fresh limit
 

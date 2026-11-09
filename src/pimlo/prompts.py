@@ -1,0 +1,183 @@
+"""Prompt registry: every fixed text the models get, with per-id overrides stored on disk.
+
+Data (the notebook, memory diffs, operator messages, screen contents) is not a prompt and lives
+elsewhere. An override is a file at <data_dir>/prompts/<id>.txt and applies to every run. A bad
+override is never fatal: the default is used and the problem is reported.
+Validation feedback (the problems strings from parse and Notebook.apply) and data formatting such as
+the notebook's own headings are generated, not prompts, and are not in the registry.
+"""
+
+import os
+import re
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+from pimlo.brief import PLAYER
+
+PROMPTS_DIR = "prompts"
+
+
+@dataclass(frozen=True)
+class _Spec:
+    id: str
+    title: str
+    description: str
+    placeholders: tuple[str, ...]
+    default: str
+
+
+@dataclass(frozen=True)
+class Prompt:
+    id: str
+    title: str
+    description: str
+    placeholders: tuple[str, ...]
+    default: str
+    text: str  # effective text: the override if one is in effect, else default
+    overridden: bool  # True only when a valid, readable override file is in effect
+
+
+REGISTRY: tuple[_Spec, ...] = (
+    _Spec("player_brief", "Player brief", "System prompt of every slow look: the rules and controls.",
+          ("buttons", "fps"), PLAYER),
+    _Spec("turn_operator_latest", "Operator's latest instruction",
+          "Shown first on looks with no new operator message.",
+          ("message",),
+          "Your operator's latest instruction (keep following it until they say otherwise):\n{message}"),
+    _Spec("turn_operator_new", "New operator message",
+          "Shown first on looks that carry new operator messages.",
+          ("messages",),
+          'New message from your operator (the person running this stream). Read it, follow it, '
+          'and answer it in "reply":\n{messages}'),
+    _Spec("turn_operator_history", "Operator conversation history",
+          "Earlier operator messages and the bot's replies, oldest first.",
+          ("history",),
+          "Earlier conversation with your operator (oldest first):\n{history}"),
+    _Spec("turn_notebook", "Notebook section", "Heading above the bot's notebook.",
+          ("notebook",), "Your notebook:\n{notebook}"),
+    _Spec("turn_recent", "Recent turns section", "Heading above the recent turn lines.",
+          ("turns",), "Your recent turns (oldest first):\n{turns}"),
+    _Spec("turn_line", "One recent turn",
+          "One line per recent turn: what the bot thought, pressed, expected and saw.",
+          ("thought", "pressed", "expected", "changed", "notebook"),
+          "- thought: {thought} | pressed: {pressed} | expected: {expected} | screen changed after: {changed} "
+          "| notebook: {notebook}"),
+    _Spec("turn_actions", "Last actions section", "Heading above the last button presses.",
+          ("actions",), "Your last actions:\n{actions}"),
+    _Spec("turn_screen_changed", "Screen changed line", "Whether the screen changed since the last look.",
+          ("changed",), "Screen changed since your last look: {changed}"),
+    _Spec("turn_stuck", "Stuck line", "Shown when the stuck flag is set.",
+          (), "You seem stuck: try something different."),
+    _Spec("turn_memory", "Memory changes section",
+          "Memory bytes that changed since the last look (noise already hidden).",
+          ("changes",),
+          "Memory bytes that changed since your last look (old → new; bytes that change on "
+          "their own are hidden):\n{changes}"),
+    _Spec("turn_reads", "Memory reads section", "Results of the memory reads the bot asked for.",
+          ("reads",), "Bytes you asked to read:\n{reads}"),
+    _Spec("turn_problems", "Problems section", "Problems found in the bot's last answer.",
+          ("problems",), "Problems with your last answer:\n{problems}"),
+    _Spec("turn_closing", "Closing request", "The last line of every slow look: what to answer.",
+          (),
+          "Choose up to 12 button presses (or run a saved routine), update your notebook, and optionally ask to read memory next time. Vote on an entry only when this screen shows whether what you expected happened. The image is the current screen with a faint grid every 16 pixels."),
+    _Spec("fast_failed_lesson", "Fast question failed lesson",
+          "Notebook lesson the fast loop adds when a fast question breaks.",
+          ("error",), "fast question failed: {error}"),
+)
+_BY_ID = {s.id: s for s in REGISTRY}
+
+
+def defaults() -> dict[str, str]:
+    return {s.id: s.default for s in REGISTRY}
+
+
+def fill(text: str, values: dict[str, str]) -> str:
+    """Replace only the named placeholders, in one pass, so inserted values are never re-scanned."""
+    if not values:
+        return text
+    pattern = re.compile(r"\{(" + "|".join(map(re.escape, values)) + r")\}")
+    return pattern.sub(lambda m: values[m.group(1)], text)
+
+
+def _spec(prompt_id: str) -> _Spec:
+    if prompt_id not in _BY_ID:
+        raise ValueError(f"unknown prompt {prompt_id!r}")
+    return _BY_ID[prompt_id]
+
+
+def _path(data_dir: Path, prompt_id: str) -> Path:
+    return data_dir / PROMPTS_DIR / f"{prompt_id}.txt"
+
+
+def _check(spec: _Spec, text: str) -> None:
+    if not text.strip():
+        raise ValueError("prompt text is empty")
+    missing = [f"{{{p}}}" for p in spec.placeholders if f"{{{p}}}" not in text]
+    if missing:
+        raise ValueError("missing placeholders: " + ", ".join(missing))
+
+
+def _load(data_dir: Path, spec: _Spec) -> tuple[str, bool]:
+    """(text, overridden). Raises ValueError for an override that exists but cannot be used."""
+    try:
+        raw = _path(data_dir, spec.id).read_bytes()
+    except FileNotFoundError:
+        return spec.default, False
+    except OSError as e:
+        raise ValueError(f"override file unreadable: {e}") from e
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise ValueError(f"override file unreadable: {e}") from e
+    _check(spec, text)
+    return text, True
+
+
+def get_text(data_dir: Path, prompt_id: str) -> str:
+    return _load(data_dir, _spec(prompt_id))[0]
+
+
+def set_prompt(data_dir: Path, prompt_id: str, text: str) -> None:
+    spec = _spec(prompt_id)
+    _check(spec, text)
+    path = _path(data_dir, prompt_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = text.encode("utf-8")  # before mkstemp, so a bad encode leaves no temp file behind
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def reset_prompt(data_dir: Path, prompt_id: str) -> None:
+    _spec(prompt_id)
+    _path(data_dir, prompt_id).unlink(missing_ok=True)
+
+
+def list_prompts(data_dir: Path) -> list[Prompt]:
+    out = []
+    for s in REGISTRY:
+        try:
+            text, overridden = _load(data_dir, s)
+        except ValueError:
+            text, overridden = s.default, False
+        out.append(Prompt(s.id, s.title, s.description, s.placeholders, s.default, text, overridden))
+    return out
+
+
+def effective_texts(data_dir: Path | None) -> tuple[dict[str, str], list[str]]:
+    if data_dir is None:
+        return defaults(), []
+    texts, problems = {}, []
+    for s in REGISTRY:
+        try:
+            texts[s.id] = _load(data_dir, s)[0]
+        except ValueError as e:
+            texts[s.id] = s.default
+            problems.append(f"prompt override {s.id!r} not used ({e}); used the default text")
+    return texts, problems

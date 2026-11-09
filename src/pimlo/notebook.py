@@ -25,7 +25,7 @@ DEDUPE = 0.75  # word-set Jaccard at or above this, same kind, and no differing 
 _BUTTON_WORDS = frozenset(b.lower() for b in BUTTONS)
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _HEX = re.compile(r"[0-9a-fA-F]{1,4}")
-MAX_ADDS = 2  # new entries per apply() call; dedupe-as-vote adds do not count
+MAX_ADDS = 2  # new entries per apply() call; duplicate adds do not count
 PROTECTED = 5  # the newest entries enforce_cap keeps while any older one remains
 
 
@@ -186,10 +186,8 @@ class Notebook:
             text, evidence = _str(op, "text"), _evidence(op)
             dups = [e for e in self.entries.values() if e.kind == k and _is_duplicate(text, e.text)]
             best = max(dups, key=lambda e: _similar(text, e.text), default=None)
-            if best is not None:
-                best.votes = min(best.votes + 1, VOTE_CAP)
-                best.confirmed = now
-                return f"already known as {best.id}; counted as a vote"
+            if best is not None:  # re-adding is not a vote: the model must vote explicitly
+                return f"already known as {best.id}; not added again. Vote it +1 only if it held this turn"
             if self._new >= MAX_ADDS:
                 raise ValueError("at most 2 new entries per turn; vote, edit or merge existing ones instead")
             self._new += 1

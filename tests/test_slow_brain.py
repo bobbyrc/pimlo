@@ -93,27 +93,27 @@ class Fake:
         return PlanResult({"thought": "x", "presses": []}, None, 1.5, 7, 9, None)
 
 
-def test_failed_call_returns_empty_decision():
-    d = SlowBrain(Fake(PlannerError("boom")), Settings()).look(inp(), False)
+def test_failed_call_returns_empty_decision(tmp_path):
+    d = SlowBrain(Fake(PlannerError("boom")), Settings(data_dir=tmp_path)).look(inp(), False)
     assert d.presses == [] and any("boom" in p for p in d.problems)
     assert d.completion_tokens is None
 
 
-def test_completion_tokens_filled():
-    d = SlowBrain(Fake(), Settings()).look(inp(), False)
+def test_completion_tokens_filled(tmp_path):
+    d = SlowBrain(Fake(), Settings(data_dir=tmp_path)).look(inp(), False)
     assert (d.prompt_tokens, d.completion_tokens) == (7, 9)
 
 
-def test_escalate_uses_escalation_model():
+def test_escalate_uses_escalation_model(tmp_path):
     f = Fake()
-    b = SlowBrain(f, Settings(slow_model="s", escalation_model="e"))
+    b = SlowBrain(f, Settings(data_dir=tmp_path, slow_model="s", escalation_model="e"))
     assert b.look(inp(), True).model == "e" and b.look(inp(), False).model == "s"
     assert [c[0] for c in f.calls] == ["e", "s"]
 
 
-def test_reasoning_always_off():
+def test_reasoning_always_off(tmp_path):
     f = Fake()
-    SlowBrain(f, Settings()).look(inp(), True)
+    SlowBrain(f, Settings(data_dir=tmp_path)).look(inp(), True)
     assert f.calls[0][1] == "off"
 
 
@@ -205,9 +205,9 @@ def test_parse_reply_string_or_empty():
     assert "reply" in SCHEMA["properties"] and "reply" not in SCHEMA["required"]
 
 
-def test_operator_turn_requires_reply_and_schema_unchanged():
+def test_operator_turn_requires_reply_and_schema_unchanged(tmp_path):
     f = Fake()
-    b = SlowBrain(f, Settings())
+    b = SlowBrain(f, Settings(data_dir=tmp_path))
     b.look(inp(operator_new=["hi"]), False)
     b.look(inp(), False)
     assert f.schemas[0]["required"] == ["thought", "presses", "reply"]

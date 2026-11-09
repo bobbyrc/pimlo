@@ -242,6 +242,17 @@ def test_recent_turns_keep_last_six(tmp_path):
         assert len(inp.recent_turns) == min(i, 6)
 
 
+def test_look_gets_run_dir_and_look_start_reports_screen_changed(tmp_path):
+    brain = RecordingBrain([A])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: getattr(brain, "inputs", []))
+    stop_join(bot, t)
+    assert brain.inputs[0].run_dir == bot.run_dir
+    start = next(e for e in events(tmp_path) if e["kind"] == "look_start")
+    assert isinstance(start["screen_changed"], bool)
+
+
 def test_look_event_has_expect_and_notebook_ops(tmp_path):
     brain = TurnBrain([A])
     bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)

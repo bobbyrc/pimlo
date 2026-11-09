@@ -1,0 +1,201 @@
+import json
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from pimlo import prompts
+from pimlo.config import Settings
+from pimlo.notebook import BUTTONS, Notebook
+from pimlo.planner_client import PlanResult
+from pimlo.runtime import FPS
+from pimlo.slow_brain import SYSTEM, LookInput, SlowBrain, Turn, build_prompt
+
+GOLDEN = Path(__file__).parent / "data" / "prompt_golden.json"
+IDS = [
+    "player_brief", "turn_operator_latest", "turn_operator_new", "turn_operator_history", "turn_notebook",
+    "turn_recent", "turn_line", "turn_actions", "turn_screen_changed", "turn_stuck", "turn_memory",
+    "turn_reads", "turn_problems", "turn_closing", "fast_failed_lesson",
+]
+GAME_WORDS = re.compile(r"pok[eé]mon|game ?boy|nintendo|pallet|\boak\b|\bgym|badge|trainer", re.I)
+
+
+def _rich_inputs() -> dict[str, LookInput]:
+    notebook = Notebook()
+    notebook.apply([{"op": "goal", "text": "find the exit"},
+                    {"op": "add", "kind": "belief", "text": "walls block", "evidence": "tried twice"},
+                    {"op": "add", "kind": "lesson", "text": "A opens things"}], 1.0)
+    notebook.apply([{"op": "add", "kind": "place", "text": "start room"}], 1.0)
+
+    def obs():
+        return SimpleNamespace(frame=np.zeros((144, 160, 3), np.uint8), memory={0xC000: 1, 0xC001: 5})
+
+    turns = [Turn("t1", ["A"], "door opens", True, ["add lesson: x"]), Turn("t2", [], "", None, [])]
+    common = dict(obs=obs(), previous_memory={0xC000: 0, 0xC001: 5}, recent_memory=[], notebook=notebook,
+                  actions=["a1", "a2"], read_results="C000: 01", feedback=["bad thing"], recent_turns=turns)
+    latest = LookInput(**common, screen_changed=True, stuck=True,
+                       operator_new=[], operator_latest="stay here",
+                       operator_history=[("operator", "old msg"), ("pimlo", "ok"), ("operator", "stay here")])
+    new = LookInput(**common, screen_changed=False, stuck=False,
+                    operator_new=["go left", "  now  up "], operator_latest="",
+                    operator_history=[("operator", "old msg"), ("pimlo", "ok"), ("operator", "stay here")])
+    return {"latest": latest, "new": new}
+
+
+def _inp(**kw) -> LookInput:
+    obs = SimpleNamespace(frame=np.zeros((144, 160, 3), np.uint8), memory={0xC000: 1})
+    d = dict(obs=obs, previous_memory=None, recent_memory=[], notebook=Notebook(), actions=[],
+             screen_changed=True, stuck=False, read_results="", feedback=[])
+    d.update(kw)
+    return LookInput(**d)
+
+
+class Recorder:
+    model = "?"
+
+    def __init__(self):
+        self.calls = []
+
+    def complete_json(self, system, user, img, schema, reasoning="on"):
+        self.calls.append((self.model, system, user))
+        return PlanResult({"thought": "x", "presses": []}, None, 1.5, 7, 9, None)
+
+
+def test_prompts_match_golden():
+    golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
+    assert SYSTEM == golden["system"]
+    for name, inp in _rich_inputs().items():
+        assert build_prompt(inp)[0] == golden["user"][name], name
+
+
+def test_look_without_overrides_sends_golden_system_and_user(tmp_path):
+    golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
+    for name, inp in _rich_inputs().items():
+        rec = Recorder()
+        SlowBrain(rec, Settings(data_dir=tmp_path)).look(inp, False)
+        assert rec.calls == [(Settings.slow_model, golden["system"], golden["user"][name])], name
+
+
+def test_defaults_keys_and_placeholders():
+    d = prompts.defaults()
+    assert list(d) == IDS
+    for spec in prompts.REGISTRY:
+        for p in spec.placeholders:
+            assert "{" + p + "}" in spec.default, (spec.id, p)
+
+
+def test_override_round_trip_and_file_location(tmp_path):
+    prompts.set_prompt(tmp_path, "turn_closing", "CLOSE NOW {x}")
+    assert (tmp_path / "prompts" / "turn_closing.txt").read_text(encoding="utf-8") == "CLOSE NOW {x}"
+    assert prompts.get_text(tmp_path, "turn_closing") == "CLOSE NOW {x}"
+    (p,) = [p for p in prompts.list_prompts(tmp_path) if p.id == "turn_closing"]
+    assert p.overridden is True and p.text == "CLOSE NOW {x}" and p.default == prompts.defaults()["turn_closing"]
+    assert not list((tmp_path / "prompts").glob("*.tmp"))
+
+
+def test_reset_removes_override_and_second_reset_is_noop(tmp_path):
+    prompts.set_prompt(tmp_path, "turn_stuck", "calm down {x}")
+    prompts.reset_prompt(tmp_path, "turn_stuck")
+    assert not (tmp_path / "prompts" / "turn_stuck.txt").exists()
+    prompts.reset_prompt(tmp_path, "turn_stuck")
+    assert prompts.get_text(tmp_path, "turn_stuck") == prompts.defaults()["turn_stuck"]
+
+
+def test_set_prompt_rejects_bad_input_without_writing(tmp_path):
+    with pytest.raises(ValueError, match="unknown prompt"):
+        prompts.set_prompt(tmp_path, "nope", "x")
+    with pytest.raises(ValueError, match="prompt text is empty"):
+        prompts.set_prompt(tmp_path, "turn_stuck", "   \n")
+    with pytest.raises(ValueError, match=r"missing placeholders: \{buttons\}, \{fps\}"):
+        prompts.set_prompt(tmp_path, "player_brief", "no placeholders here")
+    assert not (tmp_path / "prompts").exists()
+
+
+def test_unknown_id_is_rejected_everywhere(tmp_path):
+    with pytest.raises(ValueError, match="unknown prompt 'nope'"):
+        prompts.get_text(tmp_path, "nope")
+    with pytest.raises(ValueError, match="unknown prompt 'nope'"):
+        prompts.reset_prompt(tmp_path, "nope")
+
+
+def test_fill_touches_only_given_names_and_is_single_pass():
+    text = '{"a": {x}} {name+1} {buttons} {fps}'
+    assert prompts.fill(text, {"buttons": "A"}) == '{"a": {x}} {name+1} A {fps}'
+    assert prompts.fill("{buttons}", {"buttons": "{fps}", "fps": "60"}) == "{fps}"
+    assert prompts.fill("{x}", {}) == "{x}"
+
+
+def test_each_default_is_game_agnostic():
+    for text in prompts.defaults().values():
+        assert not GAME_WORDS.search(text), text[:80]
+
+
+def test_hot_reload_applies_on_next_look(tmp_path):
+    rec = Recorder()
+    brain = SlowBrain(rec, Settings(data_dir=tmp_path))
+    brain.look(_inp(), False)
+    prompts.set_prompt(tmp_path, "turn_closing", "CLOSE NOW")
+    brain.look(_inp(), False)
+    first, second = rec.calls[0][2], rec.calls[1][2]
+    assert not first.endswith("CLOSE NOW") and second.endswith("CLOSE NOW")
+
+
+def test_player_brief_override_changes_next_system(tmp_path):
+    rec = Recorder()
+    brain = SlowBrain(rec, Settings(data_dir=tmp_path))
+    prompts.set_prompt(tmp_path, "player_brief", "B {buttons} F {fps}")
+    brain.look(_inp(), False)
+    expected = f"B {', '.join(BUTTONS)} F {round(FPS)}"
+    assert rec.calls[0][1] == expected
+
+
+def test_broken_overrides_fall_back_and_are_reported(tmp_path):
+    d = tmp_path / "prompts"
+    d.mkdir()
+    (d / "turn_stuck.txt").write_bytes(b"\xff\xfe")
+    (d / "player_brief.txt").write_text("B {buttons} only", encoding="utf-8")
+    rec = Recorder()
+    decision = SlowBrain(rec, Settings(data_dir=tmp_path)).look(_inp(stuck=True), False)
+    assert rec.calls[0][1] == prompts.defaults()["player_brief"].replace("{buttons}", ", ".join(BUTTONS)).replace(
+        "{fps}", str(round(FPS)))
+    assert "You seem stuck: try something different." in rec.calls[0][2]
+    notes = " ".join(decision.problems)
+    assert "turn_stuck" in notes and "player_brief" in notes
+    listed = {p.id: p for p in prompts.list_prompts(tmp_path)}
+    for pid in ("turn_stuck", "player_brief"):
+        assert listed[pid].overridden is False and listed[pid].text == prompts.defaults()[pid]
+
+
+def test_last_prompt_json_is_written(tmp_path):
+    rec = Recorder()
+    brain = SlowBrain(rec, Settings(data_dir=tmp_path, slow_model="s", escalation_model="e"))
+    inp = _inp(run_dir=tmp_path)
+    decision = brain.look(inp, True)
+    record = json.loads((tmp_path / "last_prompt.json").read_text(encoding="utf-8"))
+    assert set(record) == {"t", "model", "system", "user"}
+    assert record["model"] == "e" == decision.model
+    assert record["user"] == rec.calls[0][2]
+    assert record["system"] == rec.calls[0][1]
+    assert decision.problems == []
+
+
+def test_unwritable_run_dir_is_reported_not_raised(tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    decision = SlowBrain(Recorder(), Settings(data_dir=tmp_path)).look(_inp(run_dir=blocker), False)
+    assert decision.presses == []
+    assert any("last_prompt.json" in p for p in decision.problems)
+
+
+def test_lone_surrogate_in_operator_text_is_reported_not_raised(tmp_path):
+    decision = SlowBrain(Recorder(), Settings(data_dir=tmp_path)).look(
+        _inp(operator_new=["hi \ud800"], run_dir=tmp_path), False)
+    assert any("last_prompt.json" in p for p in decision.problems)
+
+
+def test_set_prompt_twice_leaves_only_the_prompt_file(tmp_path):
+    prompts.set_prompt(tmp_path, "turn_stuck", "calm {x}")
+    prompts.set_prompt(tmp_path, "turn_stuck", "calm again")
+    assert sorted(p.name for p in (tmp_path / "prompts").iterdir()) == ["turn_stuck.txt"]
