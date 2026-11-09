@@ -18,7 +18,7 @@ from pimlo.memory import REGIONS, snapshot_memory
 from pimlo.probe import _png
 
 SCRIPT: list[Press] = [
-    Press(frozenset({b}), 16, 16) for b in ("RIGHT", "RIGHT", "LEFT", "LEFT", "DOWN", "DOWN", "UP", "UP", "A", "B")
+    Press(frozenset({b}), 16, 16) for b in ("RIGHT", "LEFT", "RIGHT", "LEFT", "DOWN", "UP", "DOWN", "UP", "A", "B")
 ]
 
 

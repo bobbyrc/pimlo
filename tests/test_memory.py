@@ -50,7 +50,7 @@ def test_press_table():
     nf.observe([{5: 0}, {5: 1}])  # 5 is idle noise
     out = press_table(steps, nf).split("\n")
     assert out[0] == "Presses in order: RIGHT, LEFT, A+B"
-    # 4 changed under every press -> dropped; 5 noise -> dropped; fewest-changed first, then address
+    # 4 changed under every press -> dropped; 5 noise -> dropped; no repeats, so by |delta| then address
     assert out[1:] == [
         "0x0001: RIGHT +1 | LEFT 0 | A+B 0",
         "0x0002: RIGHT -1 | LEFT 0 | A+B 0",
@@ -58,3 +58,15 @@ def test_press_table():
     ]
     capped = press_table(steps, nf, cap=1, labels={1: "m0001"}).split("\n")
     assert capped[1:] == ["m0001: RIGHT +1 | LEFT 0 | A+B 0", "… and 2 more"]
+
+
+def test_press_table_ranks_consistent_bytes_first():
+    from pimlo.memory import NoiseFilter, press_table
+
+    def step(name, d1, d2, d3):  # bytes 1..3 start at 10 and move by the given deltas
+        return (name, {1: 10, 2: 10, 3: 10, 9: 0}, {1: 10 + d1, 2: 10 + d2, 3: 10 + d3, 9: 0})
+
+    steps = [step("RIGHT", 1, 0, 1), step("RIGHT", 1, 0, 0), step("LEFT", -1, 0, 0), step("LEFT", -1, 1, 0)]
+    lines = press_table(steps, NoiseFilter()).split("\n")[1:]
+    # 1: consistent under both buttons; 2: changed once (RIGHT 0,0 ok; LEFT 0,+1 inconsistent); 3: RIGHT inconsistent
+    assert [l[:6] for l in lines] == ["0x0001", "0x0002", "0x0003"]

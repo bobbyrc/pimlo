@@ -92,7 +92,18 @@ def press_rows(
         if all(deltas):  # changed under every press: not tied to any one button
             continue
         rows.append((addr, deltas))
-    return sorted(rows, key=lambda r: (sum(d != 0 for d in r[1]), r[0]))
+
+    def key(row: tuple[int, list[int]]) -> tuple[int, int, int, int]:
+        # Repeated presses of one button should move a byte the same way each time.
+        by_name: dict[str, list[int]] = {}
+        for (n, _, _), d in zip(steps, row[1]):
+            by_name.setdefault(n, []).append(d)
+        repeated = [ds for ds in by_name.values() if len(ds) > 1]
+        inconsistent = sum(len(set(ds)) > 1 for ds in repeated)
+        consistent_nonzero = sum(len(set(ds)) == 1 and ds[0] != 0 for ds in repeated)
+        return inconsistent, -consistent_nonzero, max(abs(d) for d in row[1]), row[0]
+
+    return sorted(rows, key=key)
 
 
 def press_table(
