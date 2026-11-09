@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import threading
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Protocol
@@ -353,7 +354,12 @@ setInterval(loadRuns, 5000);
 """
 
 
-def _last_events(path: Path, n: int) -> list[Any]:
+def _is_chat_line(e: Any) -> bool:
+    """Operator-chat lines shown to the page; "delivered" markers are bookkeeping for the bot."""
+    return not (isinstance(e, dict) and e.get("from") == "delivered")
+
+
+def _last_events(path: Path, n: int, keep: Callable[[Any], bool] = lambda e: True) -> list[Any]:
     if not path.exists():
         return []
     with path.open("rb") as f:
@@ -368,9 +374,11 @@ def _last_events(path: Path, n: int) -> list[Any]:
         if not line.strip():
             continue
         try:
-            events.append(json.loads(line))
+            e = json.loads(line)
         except ValueError:
             continue  # a partly written last line while the bot appends
+        if keep(e):
+            events.append(e)
         if len(events) == n:
             break
     return events[::-1]
@@ -437,8 +445,10 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "n must be an integer"})
                 return
             n = min(max(n, 1), 500)
-            name = "events.jsonl" if url.path == "/events" else "operator.jsonl"
-            self._json(200, _last_events(run_dir / name, n))
+            if url.path == "/events":
+                self._json(200, _last_events(run_dir / "events.jsonl", n))
+            else:
+                self._json(200, _last_events(run_dir / "operator.jsonl", n, _is_chat_line))
         elif url.path == "/models":
             self._json(200, ctl.list_models())
         elif url.path == "/runs":

@@ -596,8 +596,10 @@ class ChatBrain:
 
 
 def chat_lines(run_dir):
+    """The chat lines in operator.jsonl, without the bot's "delivered" bookkeeping markers."""
     p = run_dir / "operator.jsonl"
-    return [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
+    rows = [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
+    return [r for r in rows if r["from"] != "delivered"]
 
 
 def test_say_is_delivered_once_and_reply_appended(tmp_path):
@@ -650,8 +652,9 @@ def test_say_is_truncated_to_1000_chars(tmp_path):
 
 
 def test_chat_loads_last_50_lines_and_skips_bad_ones(tmp_path):
-    lines = ["junk"] + [json.dumps({"t": 1.0, "from": "operator", "text": f"m{i}"}) for i in range(60)]
-    (tmp_path / "operator.jsonl").write_text("\n".join(lines) + "\n")
+    rows = [json.dumps({"t": float(i), "from": "operator", "text": f"m{i}"}) for i in range(60)]
+    marker = json.dumps({"t": 60.0, "from": "delivered", "upto": 59.0})  # all 60 were answered
+    (tmp_path / "operator.jsonl").write_text("\n".join(["junk"] + rows + [marker]) + "\n")
     brain = ChatBrain()
     bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
     t = run_bg(bot)
@@ -660,6 +663,107 @@ def test_chat_loads_last_50_lines_and_skips_bad_ones(tmp_path):
     stop_join(bot, t)
     hist = next(i.operator_history for i in brain.inputs if i.operator_new)
     assert hist == [("operator", f"m{i}") for i in range(52, 60)]  # the last 8, the new message excluded
+
+
+class AlwaysFailBrain(ChatBrain):
+    def look(self, inp, escalate):
+        self.inputs.append(inp)
+        return SlowDecision("", [], [], [], ["planner call failed: boom"], "m", 0.0, None, None)
+
+
+def test_undelivered_say_survives_restart_then_is_history(tmp_path):
+    bot1 = Bot(FakeEmu(), ChatBrain(), None, tmp_path, realtime=False)
+    bot1.command("pause")  # no look may start before the message is recorded
+    bot1.command("say", text="go to the gym")
+    t1 = run_bg(bot1)
+    wait_until(lambda: bot1.status()["operator_pending"] == 1)
+    stop_join(bot1, t1)
+
+    brain2 = ChatBrain()
+    bot2 = Bot(FakeEmu(), brain2, None, tmp_path, realtime=False)
+    assert bot2.status()["operator_pending"] == 1
+    t2 = run_bg(bot2)
+    wait_until(lambda: (tmp_path / "operator.jsonl").exists() and '"delivered"' in (tmp_path / "operator.jsonl").read_text(), timeout=30)
+    stop_join(bot2, t2)
+    assert brain2.inputs[0].operator_new == ["go to the gym"]
+    rows = [json.loads(line) for line in (tmp_path / "operator.jsonl").read_text().splitlines()]
+    marker = next(r for r in rows if r["from"] == "delivered")
+    assert marker["upto"] == rows[0]["t"]
+
+    brain3 = ChatBrain()
+    bot3 = Bot(FakeEmu(), brain3, None, tmp_path, realtime=False)
+    assert bot3.status()["operator_pending"] == 0
+    t3 = run_bg(bot3)
+    wait_until(lambda: brain3.inputs)
+    stop_join(bot3, t3)
+    assert brain3.inputs[0].operator_new == []
+    assert ("operator", "go to the gym") in brain3.inputs[0].operator_history
+    assert all(who in ("operator", "pimlo") for who, _ in brain3.inputs[0].operator_history)
+
+
+def test_one_look_carries_at_most_five_operator_messages(tmp_path):
+    brain = ChatBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    for i in range(7):
+        bot.command("say", text=f"m{i}")
+    t = run_bg(bot)
+    wait_until(lambda: len(brain.inputs) >= 2)
+    stop_join(bot, t)
+    assert brain.inputs[0].operator_new == [f"m{i}" for i in range(5)]
+    assert brain.inputs[1].operator_new == ["m5", "m6"]
+
+
+def test_pending_queue_is_capped_at_20_and_drops_the_oldest(tmp_path):
+    brain = ChatBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    for i in range(25):
+        bot.command("say", text=f"m{i}")
+    t = run_bg(bot)
+    wait_until(lambda: len(brain.inputs) >= 4, timeout=30)  # 20 kept, 5 per look
+    stop_join(bot, t)
+    carried = [x for i in brain.inputs for x in i.operator_new]
+    assert carried == [f"m{i}" for i in range(5, 25)]
+    assert [e["text"] for e in events(tmp_path) if e["kind"] == "operator_dropped"] == [f"m{i}" for i in range(5)]
+
+
+def test_message_moves_to_history_after_three_failed_looks(tmp_path, monkeypatch):
+    monkeypatch.setattr("pimlo.bot.BACKOFF_START_S", 0.0)  # retry at once
+    brain = AlwaysFailBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    bot.command("say", text="poison")
+    t = run_bg(bot)
+    wait_until(lambda: len(brain.inputs) >= 4, timeout=30)
+    stop_join(bot, t)
+    assert [i.operator_new for i in brain.inputs[:3]] == [["poison"]] * 3
+    assert brain.inputs[3].operator_new == [] and ("operator", "poison") in brain.inputs[3].operator_history
+    assert [e["text"] for e in events(tmp_path) if e["kind"] == "operator_undeliverable"] == ["poison"]
+
+
+def test_look_now_does_not_bypass_failure_backoff(tmp_path, monkeypatch):
+    monkeypatch.setattr("pimlo.bot.BACKOFF_START_S", 60.0)
+    brain = ChatBrain(fail_first=True)
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "look_failed" in kinds(tmp_path))
+    bot.command("say", text="hi")
+    wait_until(lambda: bot.status()["operator_pending"] == 1)
+    stop_join(bot, t)
+    assert kinds(tmp_path).count("look_start") == 1  # the say did not start a look during the backoff
+    assert len(brain.inputs) == 1
+
+
+def test_blank_reply_is_not_stored(tmp_path):
+    class BlankReplyBrain(FakeBrain):
+        def look(self, inp, escalate):
+            return SlowDecision("t", [], [], [], [], "m", 0.0, None, None, reply="   ")
+
+    bot = Bot(FakeEmu(), BlankReplyBrain(), None, tmp_path, realtime=False)
+    bot.command("say", text="hi")
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "look" in kinds(tmp_path))
+    stop_join(bot, t)
+    assert [c["from"] for c in chat_lines(tmp_path)] == ["operator"]
+    assert "reply" not in kinds(tmp_path)
 
 
 def test_screens_seen_counts_new_screens_and_survives_seen_reset(tmp_path, monkeypatch):

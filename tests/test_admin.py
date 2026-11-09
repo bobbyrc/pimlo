@@ -359,6 +359,15 @@ def test_chat_endpoint_tails_operator_log(make_server, run_dir):
     assert request(base + "/chat?n=x")[0] == 400
 
 
+def test_chat_endpoint_hides_delivered_markers(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    rows = [{"t": 1.0, "from": "operator", "text": "a"}, {"t": 2.0, "from": "pimlo", "text": "b"},
+            {"t": 3.0, "from": "delivered", "upto": 1.0}, {"t": 4.0, "from": "operator", "text": "c"}]
+    (run_dir / "operator.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    status, _, body = request(base + "/chat?n=2")
+    assert status == 200 and json.loads(body) == [rows[1], rows[3]]  # the marker takes no slot
+
+
 def test_page_has_operator_chat(make_server, run_dir):
     body = request(make_server(FakeController(run_dir)) + "/")[2]
     for needle in (b"Operator chat", b'id="say"', b'maxlength="1000"', b"/chat?n=50", b"sayKey", b"pending: "):

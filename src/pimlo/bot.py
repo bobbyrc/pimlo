@@ -35,6 +35,7 @@ EVENTS_MAX_BYTES = 50_000_000
 BACKOFF_START_S, BACKOFF_MAX_S = 5.0, 60.0
 OPERATOR_FILE, OPERATOR_LOAD = "operator.jsonl", 50  # the operator chat log, and how much of it is loaded
 CHAT_MAX_CHARS = 1000
+MAX_PENDING, MAX_PER_LOOK, MAX_CARRIES = 20, 5, 3  # operator queue: total, per look, failed looks before history
 
 
 def _fmt(press, source: str) -> str:
@@ -99,8 +100,7 @@ class Bot:
         self._actions: deque[str] = deque(maxlen=10)
         self._screens_seen_total = 0  # never reset, unlike _seen_sigs
         # operator chat: _chat holds dicts {"t", "from", "text"}; pending/inflight hold the same dicts
-        self._chat: deque = self._load_chat()
-        self._operator_pending: list[dict] = []
+        self._chat, self._operator_pending = self._load_chat()
         self._operator_inflight: list[dict] = []  # handed to the look now running
 
     # -- public ---------------------------------------------------------------------------
@@ -241,31 +241,65 @@ class Bot:
         if self.fast_loop and self.notebook.fast and not self._handed_back and self.loop.pending() == 0:
             self._fast_step(obs)
 
-    def _load_chat(self) -> deque:
+    def _load_chat(self) -> tuple[deque, list[dict]]:
+        """(recent chat for history, pending messages) from operator.jsonl. An operator line newer
+        than the last "delivered" marker was never answered, so it is pending again."""
         chat: deque = deque(maxlen=OPERATOR_LOAD)
         try:
-            lines = (self.run_dir / OPERATOR_FILE).read_text().splitlines()[-OPERATOR_LOAD:]
+            lines = (self.run_dir / OPERATOR_FILE).read_text().splitlines()
         except (OSError, ValueError):
-            return chat
+            return chat, []
+        entries, upto = [], float("-inf")
         for line in lines:
             try:
                 e = json.loads(line)
             except ValueError:
                 continue  # a bad line is skipped, not fatal
-            if isinstance(e, dict) and e.get("from") in ("operator", "pimlo") and isinstance(e.get("text"), str):
-                chat.append(e)
-        return chat
+            if not isinstance(e, dict):
+                continue
+            if e.get("from") == "delivered" and isinstance(e.get("upto"), (int, float)):
+                upto = max(upto, e["upto"])
+            elif (e.get("from") in ("operator", "pimlo") and isinstance(e.get("text"), str)
+                  and isinstance(e.get("t"), (int, float))):
+                entries.append(e)
+        pending = [e for e in entries if e["from"] == "operator" and e["t"] > upto][-MAX_PENDING:]
+        chat.extend(entries)  # the same dicts as pending, so a look's history can skip them by identity
+        return chat, pending
 
-    def _record(self, who: str, text: str) -> dict:
-        """Append one chat line to operator.jsonl and memory. A failed write is logged, not raised."""
-        entry = {"t": time.time(), "from": who, "text": text}
+    def _append_chat_line(self, entry: dict) -> None:
+        """Append one line to operator.jsonl. A failed write is logged, not raised."""
         try:
             with open(self.run_dir / OPERATOR_FILE, "a") as f:
                 f.write(json.dumps(entry) + "\n")
         except OSError as e:
             self._event_quiet("operator_save_failed", error=repr(e))
+
+    def _record(self, who: str, text: str) -> dict:
+        """Append one chat line to operator.jsonl and memory."""
+        entry = {"t": time.time(), "from": who, "text": text}
+        self._append_chat_line(entry)
         self._chat.append(entry)
         return entry
+
+    def _trim_pending(self) -> None:
+        """Drop the oldest pending messages beyond MAX_PENDING; they stay in the chat log."""
+        while len(self._operator_pending) > MAX_PENDING:
+            old = self._operator_pending.pop(0)
+            self._event_quiet("operator_dropped", text=old["text"])
+
+    def _requeue(self, inflight: list[dict], failed: bool) -> None:
+        """Put back at the front the messages a look did not deliver. After MAX_CARRIES failed looks
+        a message leaves the queue, so one bad message cannot block every look."""
+        keep = []
+        for e in inflight:
+            if failed:
+                e["fails"] = e.get("fails", 0) + 1  # in memory only: the file keeps its original lines
+            if e.get("fails", 0) >= MAX_CARRIES:
+                self._event_quiet("operator_undeliverable", text=e["text"])
+            else:
+                keep.append(e)
+        self._operator_pending[:0] = keep
+        self._trim_pending()
 
     def _sink(self, frame) -> None:
         if self.frame_sink is None:
@@ -310,6 +344,7 @@ class Bot:
                 self._event("command_failed", name=name, error="empty message")
                 return
             self._operator_pending.append(self._record("operator", text))
+            self._trim_pending()
             self._event("operator", text=text)
             self._look_now = True  # react on the very next turn
         else:
@@ -349,10 +384,10 @@ class Bot:
             self.stuck.on_progress()
 
     def _want_look(self, obs, t: float) -> bool:
+        if time.monotonic() < self._retry_at:  # backoff after a failed look holds even for look_now
+            return False
         if self._look_now:
             return True
-        if time.monotonic() < self._retry_at:
-            return False
         fast_active = self.fast_loop is not None and self.notebook.fast is not None
         return (
             (self.loop.pending() == 0 and not fast_active)
@@ -380,7 +415,7 @@ class Bot:
         except Exception as e:  # the debug image must not stop the look
             self._event_quiet("look_png_failed", error=repr(e))
         memory = dict(obs.memory)
-        new, self._operator_pending = self._operator_pending, []
+        new, self._operator_pending = self._operator_pending[:MAX_PER_LOOK], self._operator_pending[MAX_PER_LOOK:]
         self._operator_inflight = new
         new_ids = {id(e) for e in new}
         history = [e for e in self._chat if id(e) not in new_ids][-MAX_OPERATOR_HISTORY:]
@@ -411,17 +446,17 @@ class Bot:
         inflight, self._operator_inflight = self._operator_inflight, []
         if self._discard_look:  # paused while this look ran: its presses describe an old screen
             self._discard_look = False
-            self._operator_pending[:0] = inflight
+            self._requeue(inflight, failed=False)
             self._event("look_discarded", reason="paused")
             return
         try:
             d = fut.result()
         except Exception as e:
-            self._operator_pending[:0] = inflight
+            self._requeue(inflight, failed=True)
             self._fail(f"{type(e).__name__}: {e}")
             return
         if any(p.startswith("planner call failed") for p in d.problems):
-            self._operator_pending[:0] = inflight
+            self._requeue(inflight, failed=True)
             self._fail("; ".join(d.problems))
             return
         self._fails = 0
@@ -444,8 +479,10 @@ class Bot:
         buttons = ["+".join(sorted(p.buttons)) for p in d.presses]
         notebook_ops = [describe_op(o) for o in d.ops]
         self._turns.append(Turn(d.thought, buttons, d.expect, None, notebook_ops))
-        if d.reply:
-            reply = d.reply[:CHAT_MAX_CHARS]
+        if inflight:  # delivered: after a restart, operator lines up to this time are no longer pending
+            self._append_chat_line({"t": time.time(), "from": "delivered", "upto": max(e["t"] for e in inflight)})
+        reply = d.reply.strip()[:CHAT_MAX_CHARS]
+        if reply:
             self._record("pimlo", reply)
             self._event("reply", text=reply)
         self._event("look", thought=d.thought, presses=len(d.presses),
