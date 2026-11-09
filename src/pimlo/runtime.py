@@ -7,9 +7,11 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import Future
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
+from types import MappingProxyType
 
 from pimlo.buttons import Press
 from pimlo.memory import REGIONS, snapshot_memory
@@ -17,11 +19,15 @@ from pimlo.memory import REGIONS, snapshot_memory
 FPS = 59.7275
 
 
+class GameLoopError(RuntimeError):
+    """The game thread died; the original exception is chained."""
+
+
 @dataclass(frozen=True)
 class Observation:
     frame_no: int
     frame: np.ndarray
-    memory: dict[int, int]
+    memory: Mapping[int, int]
     queued_frames: int
 
 
@@ -40,10 +46,21 @@ class GameLoop:
         self._ready = threading.Event()
         self._thread = threading.Thread(target=self._run, name="game", daemon=True)
         self._obs: Observation | None = None
+        self._running = False
+        self.error: BaseException | None = None
+
+    def alive(self) -> bool:
+        return self._thread.is_alive()
+
+    def _check(self) -> None:
+        if self.error is not None:
+            raise GameLoopError(f"game thread died: {self.error!r}") from self.error
 
     def start(self) -> None:
+        self._running = True
         self._thread.start()
         self._ready.wait()
+        self._check()
 
     def stop(self) -> None:
         self._stop.set()
@@ -65,6 +82,7 @@ class GameLoop:
 
     def latest(self) -> Observation:
         self._ready.wait()
+        self._check()
         return self._obs
 
     def pressed_log(self) -> list[tuple[int, str, Press]]:
@@ -80,18 +98,22 @@ class GameLoop:
     def _request(self, fn) -> Future:
         fut: Future = Future()
         with self._lock:
+            if not self._running:
+                raise RuntimeError("game loop not running")
             self._requests.append((fut, fn))
         return fut
 
     def _publish(self, frame_no: int) -> None:
         regions = REGIONS["GameBoy"]
         if frame_no % self.publish_memory_every == 0 or self._obs is None:
-            memory = snapshot_memory(self.emu.read_memory, regions)
+            memory = MappingProxyType(snapshot_memory(self.emu.read_memory, regions))
         else:
             memory = self._obs.memory
         with self._lock:
             queued = len(self._queue)
-        self._obs = Observation(frame_no, self.emu.frame(), memory, queued)
+        frame = np.array(self.emu.frame())  # copy: the emulator may reuse its buffer
+        frame.setflags(write=False)
+        self._obs = Observation(frame_no, frame, memory, queued)
 
     def _serve_requests(self) -> None:
         while True:
@@ -105,6 +127,19 @@ class GameLoop:
                 fut.set_exception(e)
 
     def _run(self) -> None:
+        try:
+            self._loop()
+        except BaseException as e:
+            self.error = e
+        finally:
+            with self._lock:
+                self._running = False
+                pending, self._requests = list(self._requests), deque()
+            for fut, _ in pending:
+                fut.set_exception(self.error or RuntimeError("game loop not running"))
+            self._ready.set()
+
+    def _loop(self) -> None:
         self.thread_ident = threading.get_ident()
         frame_no = 0
         self._publish(frame_no)
@@ -127,4 +162,3 @@ class GameLoop:
                     deadline = now
                 elif deadline > now:
                     time.sleep(deadline - now)
-        self._serve_requests()
