@@ -124,6 +124,9 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     superstition every time the bot repeated it kept false beliefs at 20 votes.
 - **Frame bus:** never truncate `frame.bin` while a reader has it mapped (SIGBUS). The writer only
   grows the file and zeroes the header.
+- **Turn screenshot settle:** a turn that starts because the press queue emptied first waits
+  `SETTLE_FRAMES` (30) game frames. Games take 5-25 frames to show a press, so a screenshot taken
+  at once showed the pre-press screen and the bot saw each menu toggle a turn late.
 - **Stream audio:** the game loop writes samples to `runs/<id>/audio.bin`; the streamer is the
   clock and writes exactly rate/fps samples per video frame through a writer thread (one thread
   writing both ffmpeg pipes can deadlock).

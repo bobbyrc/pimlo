@@ -32,6 +32,7 @@ from pimlo.slow_brain import PRESS_HISTORY_TURNS, TurnInput, Turn, serve_reads
 from pimlo.stuck import StuckFlag
 
 KEEP_SNAPSHOTS = 3
+SETTLE_FRAMES = 30  # a queue-empty turn waits this many frames so its screenshot shows what the presses did (games take 5-25 frames to react; docs/measurements/2026-11-av-sync.md)
 EVENTS_MAX_BYTES = 50_000_000
 BACKOFF_START_S, BACKOFF_MAX_S = 5.0, 60.0
 OPERATOR_FILE, OPERATOR_LOAD = "operator.jsonl", 50  # the operator chat log, and how much of it is loaded
@@ -86,6 +87,7 @@ class Bot:
         self._turn_escalated = False
         self._discard_turn = False  # a turn that was in flight at pause is dropped when it finishes
         self._last_turn_t = -1e18
+        self._idle_from: int | None = None  # obs.frame_no when the press queue was first seen empty
         self._prev_turn_memory: dict[int, int] | None = None
         self._last_turn_sig: str | None = None
         self._recent: deque = deque(maxlen=20)
@@ -392,6 +394,17 @@ class Bot:
         if self._fresh and not new:
             self.stuck.on_progress()
 
+    def _settled(self, obs) -> bool:
+        """True once the press queue has been empty for SETTLE_FRAMES frames. Counting from the
+        frame the bot first saw it empty also covers the game thread popping the last frame
+        before stepping it."""
+        if self.loop.pending():
+            self._idle_from = None
+            return False
+        if self._idle_from is None:
+            self._idle_from = obs.frame_no
+        return obs.frame_no - self._idle_from >= SETTLE_FRAMES
+
     def _want_turn(self, obs, t: float) -> bool:
         if time.monotonic() < self._retry_at:  # backoff after a failed turn holds even for turn_now
             return False
@@ -399,7 +412,7 @@ class Bot:
             return True
         fast_active = self.fast_loop is not None and self.notebook.fast is not None
         return (
-            (self.loop.pending() == 0 and not fast_active)
+            (self._settled(obs) and not fast_active)
             or self._stuck_pending
             or t - self._last_turn_t >= self.turn_every_s
             or self._handed_back
@@ -490,6 +503,7 @@ class Bot:
         if d.presses:
             self.loop.clear_queue()  # the answer replaces whatever was queued from an older screen
             self.loop.submit(d.presses, "slow")
+            self._idle_from = None
         self._handed_back = False
         buttons = ["+".join(sorted(p.buttons)) for p in d.presses]
         notebook_ops = [describe_op(o) for o in d.ops]
@@ -515,6 +529,7 @@ class Bot:
         out = self.fast_loop.step(self.notebook, obs.memory)
         if out.press is not None:
             self.loop.submit([out.press], "fast")
+            self._idle_from = None
             self._event("fast", buttons=sorted(out.press.buttons), probs=out.probs, latency_ms=out.latency_ms)
         else:
             self._handed_back = True

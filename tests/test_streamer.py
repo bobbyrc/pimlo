@@ -46,8 +46,13 @@ def test_ffmpeg_args_game_audio_is_exact():
         "-s", "1920x1080", "-r", "30", "-i", "-",
         "-f", "s16le", "-ar", "32768", "-ac", "2", "-i", "pipe:5", "-c:v", "h264_videotoolbox",
         "-b:v", "4500k", "-maxrate", "4500k", "-bufsize", "9000k", "-g", "60", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-shortest", "-f", "flv", "rtmp://x/y",
+        "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-f", "flv", "rtmp://x/y",
     ]
+
+
+def test_shortest_only_with_the_silent_track():
+    assert "-shortest" in ffmpeg_args("o.flv", 30, "libx264")
+    assert "-shortest" not in ffmpeg_args("o.flv", 30, "libx264", ("pipe:5", 32768))
 
 
 def test_twitch_without_key_exits_2(tmp_path, monkeypatch, capsys):
@@ -236,6 +241,68 @@ def test_slow_frames_do_not_slow_the_stream(tmp_path, monkeypatch):
         bus.close()
     frames = int(re.findall(r"stopped frames=(\d+)", (run / "streamer.log").read_text())[-1])
     assert frames >= 85, f"delivered {frames} frames in 3 s; 30 fps needs ~90"
+
+
+def test_audio_pipe_put_reports_a_dropped_chunk():
+    r, w = os.pipe()  # nobody reads r, so the writer blocks and the queue fills
+    pipe = streamer._AudioPipe(w)
+    results = [pipe.put(b"\x00" * 4096) for _ in range(400)]
+    assert results[0] is True
+    assert False in results
+    os.close(r)  # the writer's blocked write now fails with EPIPE and the thread exits
+    pipe.close()
+    pipe._thread.join(timeout=5)
+    assert not pipe._thread.is_alive()
+
+
+@needs_ffmpeg
+def test_dropped_audio_is_logged_once_and_counted(tmp_path, monkeypatch):
+    run = tmp_path / "run"
+    run.mkdir()
+    out = tmp_path / "tmp" / "out.flv"
+    out.parent.mkdir()
+    (run / "events.jsonl").write_text(json.dumps({"t": time.time(), "kind": "start"}) + "\n")
+    real_put = streamer._AudioPipe.put  # still queue the audio so ffmpeg keeps reading; report every put as dropped
+    monkeypatch.setattr(streamer._AudioPipe, "put", lambda self, data: (real_put(self, data), False)[1])
+    bus, stop, feeder = _start_feed(run)
+    tone, tone_stop, tone_feeder = _start_tone(run)
+    try:
+        main(["--run-dir", str(run), "--out", str(out), "--seconds", "2", "--encoder", "libx264"])
+    finally:
+        stop.set()
+        feeder.join()
+        bus.close()
+        tone_stop.set()
+        tone_feeder.join()
+        tone.close()
+    text = (run / "streamer.log").read_text()
+    assert text.count("audio dropped: ffmpeg is not reading the audio pipe") == 1
+    dropped = int(re.findall(r"stopped frames=.* audio_dropped=(\d+)", text)[-1])
+    assert dropped > 0
+
+
+@needs_ffmpeg
+def test_game_audio_is_not_dropped_at_ffmpeg_start(tmp_path):
+    # with -shortest, ffmpeg stops reading audio ~3.7-10 s in and chunks are dropped; 8 s covers that
+    run = tmp_path / "run"
+    run.mkdir()
+    out = tmp_path / "tmp" / "out.flv"
+    out.parent.mkdir()
+    (run / "events.jsonl").write_text(json.dumps({"t": time.time(), "kind": "start"}) + "\n")
+    bus, stop, feeder = _start_feed(run)
+    tone, tone_stop, tone_feeder = _start_tone(run)
+    try:
+        proc = subprocess.run(_cli(run, out, 8), capture_output=True, text=True, timeout=60, check=False)
+    finally:
+        stop.set()
+        feeder.join()
+        bus.close()
+        tone_stop.set()
+        tone_feeder.join()
+        tone.close()
+    assert proc.returncode == 0, proc.stderr
+    text = (run / "streamer.log").read_text()
+    assert re.findall(r"stopped frames=.* audio_dropped=(\d+)", text)[-1] == "0"
 
 
 PARENT_CODE = (

@@ -5,7 +5,7 @@ drops = [0]; puts = [0]; orig = s._AudioPipe.put
 def put(self, data):
     puts[0] += 1
     if self._q.full(): drops[0] += 1; when.append(time.monotonic()-t0)
-    orig(self, data)
+    return orig(self, data)
 s._AudioPipe.put = put
 import os
 V=os.environ.get("VARIANT","")

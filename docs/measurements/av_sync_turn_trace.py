@@ -1,8 +1,10 @@
 # Real Bot + GameLoop, stub slow brain (5 s think, START/B toggles with hold 4, the model's typical short hold).
 # Records per turn: screenshot frame, presses' first/last frame, next screenshot frame; and frame-bus write gaps.
-import json, sys, tempfile, threading, time, shutil
+import json, os, sys, tempfile, threading, time, shutil
+import numpy as np
 from pathlib import Path
 from pimlo import bot as botmod
+if os.environ.get("SETTLE_FRAMES"): botmod.SETTLE_FRAMES = int(os.environ["SETTLE_FRAMES"])  # 0 = the old behaviour
 from pimlo.buttons import Press
 from pimlo.config import load_settings
 from pimlo.emulator import RetroEmulator
@@ -17,9 +19,9 @@ emu = RetroEmulator(s.game, integ, s.rom_path, Path(tempfile.mkdtemp()))
 looks = []
 class Stub:
     settings = None
-    def look(self, inp, escalate):
+    def take_turn(self, inp, escalate):
         t0 = time.time(); fno = inp.obs.frame_no
-        looks.append({"shot_frame": fno, "screen_changed": inp.screen_changed, "t": t0})
+        looks.append({"shot_frame": fno, "screen_changed": inp.screen_changed, "t": t0, "frame": np.array(inp.obs.frame)})
         time.sleep(5.0)
         b = "START" if len(looks) % 2 else "B"
         return SlowDecision(f"turn {len(looks)}", [Press(frozenset([b]), 4, 0)], [], [], [], "stub", 5.0, None, None)
@@ -44,5 +46,14 @@ for i, L in enumerate(looks[:-1]):
         print(f"turn {i+1}: shot@{L['shot_frame']} press {'+'.join(pr.buttons)} hold {pr.hold} frames {f0}..{f0+pr.hold-1} "
               f"(lands {(f0-L['shot_frame'])/FPS:.2f} s after its screenshot), next shot@{nxt} = {nxt-(f0+pr.hold-1)} frames after last held frame, "
               f"next turn told screen_changed={looks[i+1]['screen_changed']}")
+base = looks[0]["frame"].astype(int)
+def menu(fr): return np.abs(fr.astype(int)[:, 80:] - base[:, 80:]).mean() > 20  # right half differs from the no-menu screen
+seen_same_turn = 0
+for i, L in enumerate(looks[:-1]):
+    want = "open" if (i + 1) % 2 else "closed"  # odd turns press START (opens), even turns press B (closes)
+    got = "open" if menu(looks[i + 1]["frame"]) else "closed"
+    seen_same_turn += want == got
+    print(f"turn {i+1} pressed {'START' if (i+1) % 2 else 'B'} -> menu should be {want}; turn {i+2} screenshot shows {got}")
+print(f"press results seen on the very next turn: {seen_same_turn} of {len(looks) - 1}")
 gs = sorted(gaps)
 print(f"frame-bus writes={len(gs)} gap p50={gs[len(gs)//2]*1000:.1f}ms p99={gs[int(len(gs)*.99)]*1000:.1f}ms max={gs[-1]*1000:.1f}ms >100ms={sum(g>0.1 for g in gs)}")
