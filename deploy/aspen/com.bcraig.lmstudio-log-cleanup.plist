@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- LM Studio logs every request with its screenshot inline (~100 MB/day under pimlo) and never
+     prunes. Daily at 04:00, delete its server logs older than 7 days. User LaunchAgent, no sudo. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.bcraig.lmstudio-log-cleanup</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>find "$HOME/.lmstudio/server-logs" -type f -name '*.log' -mtime +7 -delete; find "$HOME/.lmstudio/server-logs" -mindepth 1 -type d -empty -delete</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>4</integer>
+    <key>Minute</key>
+    <integer>0</integer>
+  </dict>
+</dict>
+</plist>

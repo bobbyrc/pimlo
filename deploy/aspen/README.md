@@ -63,3 +63,15 @@ Added exactly like the 9B, context 8192 (short prompts, one small image per call
   (same format as the 27B file, value 8192).
 - Load: `lms load ternary-bonsai-2-<s> -c 8192 --identifier ternary-bonsai-2-<s> -y`; `lms ps` shows both at ctx 8192.
 - Measurements: `docs/measurements/2026-11-fast-vision.md`.
+
+# LM Studio log cleanup
+
+LM Studio logs every request to `~/.lmstudio/server-logs/` with the screenshot inline as base64
+(~100 MB/day while pimlo runs) and never prunes it. A user LaunchAgent deletes logs older than
+7 days, daily at 04:00:
+
+    cp deploy/aspen/com.bcraig.lmstudio-log-cleanup.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.bcraig.lmstudio-log-cleanup.plist
+
+Run it now: `launchctl kickstart gui/$(id -u)/com.bcraig.lmstudio-log-cleanup`.
+Remove: `launchctl bootout gui/$(id -u)/com.bcraig.lmstudio-log-cleanup` and delete the plist.
