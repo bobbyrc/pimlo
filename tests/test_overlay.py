@@ -1,0 +1,174 @@
+import io
+import json
+import os
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+from pimlo.overlay import GAME_BOX, H, W, EventFollower, OverlayState, compose, render_panels
+
+
+def _ev(path, *events, mode="a"):
+    with open(path, mode) as f:
+        for e in events:
+            f.write(json.dumps(e) + "\n")
+
+
+def _notebook(run_dir, **data):
+    base = {"goal": "", "entries": [], "named": {}, "fast": None}
+    (run_dir / "notebook.json").write_text(json.dumps({**base, **data}))
+
+
+def _png(w, h, color=(200, 30, 30)):
+    buf = io.BytesIO()
+    Image.new("RGB", (w, h), color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_follower_computes_every_field(tmp_path):
+    ev = tmp_path / "events.jsonl"
+    _ev(
+        ev,
+        {"t": 1000.0, "kind": "start", "resumed": False, "fast": True},
+        {"t": 1010.0, "kind": "look_start", "model": "big-1", "escalated": True},
+        {"t": 1015.0, "kind": "look", "thought": "go left", "presses": 2, "ops": 1,
+         "buttons": ["A", "B+UP"], "model": "big-1", "latency_s": 4.0, "prompt_tokens": 900,
+         "completion_tokens": 200, "problems": [], "escalated": True, "goal": "reach the door"},
+        {"t": 1016.0, "kind": "look_start", "model": "big-1", "escalated": False},
+        {"t": 1017.0, "kind": "fast", "buttons": ["UP"], "probs": {"UP": 0.8, "DOWN": 0.2}, "latency_ms": 12.0},
+        {"t": 1018.0, "kind": "fast", "buttons": ["A", "B"], "probs": {"UP": 0.1}, "latency_ms": 20.0},
+        {"t": 1019.0, "kind": "stuck"},
+        {"t": 1020.0, "kind": "command", "name": "reset", "args": {}},
+        {"t": 1025.0, "kind": "look_failed", "error": "boom", "retry_in_s": 5},
+    )
+    _notebook(
+        tmp_path,
+        goal="nb goal",
+        entries=[
+            {"id": "b1", "kind": "belief", "text": "x"},
+            {"id": "l1", "kind": "lesson", "text": "lesson one"},
+            {"id": "l2", "kind": "lesson", "text": "lesson two"},
+        ],
+        named={"hp": 0xC0F3},
+        fast={"question": "is it dark?", "options": {"UP": "a"}},
+    )
+    s = EventFollower(tmp_path).poll(now=1100.0)
+    assert s.slow_model == "big-1"
+    assert s.escalated is False
+    assert s.goal == "reach the door"
+    assert s.thought == "go left"
+    assert s.thinking_since is None  # look_failed at 1025 closed the open look_start
+    assert s.last_latency_s == 4.0 and s.prompt_tokens == 900
+    assert s.tok_per_s == 50.0
+    assert s.fast_question == "is it dark?"
+    assert s.fast_probs == {"UP": 0.1}
+    assert s.fast_latency_ms == [12.0, 20.0]
+    assert s.fast_calls_per_min == 0  # both fast events are older than 60 s at now=1100
+    assert s.actions == ["A (slow)", "B+UP (slow)", "UP (fast)", "A+B (fast)"]
+    assert s.named == {"hp": 0xC0F3}
+    assert s.lessons == ["lesson one", "lesson two"]
+    assert s.uptime_s == 100.0
+    assert s.decisions == 4  # 2 look buttons + 2 fast events
+    assert s.fast_share == 0.5
+    assert s.notebook_entries == 3
+    assert s.stuck_recent == 1
+    assert s.status == ""
+
+
+def test_status_paused_and_resetting(tmp_path):
+    ev = tmp_path / "events.jsonl"
+    _ev(ev, {"t": 100.0, "kind": "paused"})
+    assert EventFollower(tmp_path).poll(now=101.0).status == "paused"
+    _ev(ev, {"t": 102.0, "kind": "resumed_play"}, {"t": 103.0, "kind": "command", "name": "reset", "args": {}})
+    f = EventFollower(tmp_path)
+    assert f.poll(now=104.0).status == "resetting"
+    assert f.poll(now=120.0).status == ""
+
+
+def test_fast_calls_and_stuck_windows(tmp_path):
+    ev = tmp_path / "events.jsonl"
+    _ev(
+        ev,
+        {"t": 0.0, "kind": "stuck"},
+        {"t": 990.0, "kind": "stuck"},
+        {"t": 900.0, "kind": "fast", "buttons": ["A"], "probs": {}, "latency_ms": 1.0},
+        {"t": 970.0, "kind": "fast", "buttons": ["A"], "probs": {}, "latency_ms": 1.0},
+    )
+    s = EventFollower(tmp_path).poll(now=1000.0)
+    assert s.fast_calls_per_min == 1
+    assert s.stuck_recent == 1
+
+
+def test_partial_line_is_held_and_bad_json_ignored(tmp_path):
+    ev = tmp_path / "events.jsonl"
+    good = json.dumps({"t": 1.0, "kind": "stuck"})
+    ev.write_text("this is not json\n" + good + "\n" + '{"t": 2.0, "kind": "st')
+    f = EventFollower(tmp_path)
+    assert f.poll(now=3.0).stuck_recent == 1
+    with open(ev, "a") as fh:
+        fh.write('uck"}\n')
+    assert f.poll(now=3.0).stuck_recent == 2
+
+
+def test_rotation_by_rename_then_new_file(tmp_path):
+    ev = tmp_path / "events.jsonl"
+    _ev(ev, {"t": 1.0, "kind": "stuck"})
+    f = EventFollower(tmp_path)
+    assert f.poll(now=2.0).stuck_recent == 1
+    os.replace(ev, tmp_path / "events.jsonl.1")
+    _ev(ev, {"t": 3.0, "kind": "stuck"}, {"t": 4.0, "kind": "start"})
+    s = f.poll(now=5.0)
+    assert s.stuck_recent == 2  # the new file is read from its start
+    assert s.uptime_s == 1.0
+
+
+def test_shrink_reopens_from_start(tmp_path):
+    ev = tmp_path / "events.jsonl"
+    _ev(ev, {"t": 1.0, "kind": "stuck"}, {"t": 1.5, "kind": "stuck"})
+    f = EventFollower(tmp_path)
+    f.poll(now=2.0)
+    ev.write_text(json.dumps({"t": 3.0, "kind": "stuck"}) + "\n")
+    assert f.poll(now=4.0).stuck_recent == 3
+
+
+def test_render_shape_and_empty_state_does_not_raise():
+    panels = render_panels(OverlayState(), now=0.0, look_png=None)
+    assert panels.shape == (H, W, 3) and panels.dtype == np.uint8
+
+
+def test_render_full_state_with_thumbnail():
+    s = OverlayState(
+        slow_model="m", goal="g " * 80, thought="t " * 400, thinking_since=10.0, escalated=True,
+        fast_question="q " * 100, fast_probs={"UP": 0.81, "DOWN": 0.19},
+        fast_latency_ms=[float(i) for i in range(40)], fast_calls_per_min=99,
+        actions=[f"BTN{i} (slow)" for i in range(12)], named={f"n{i}": 0xC000 + i for i in range(9)},
+        lessons=["x" * 300] * 3, uptime_s=90061.0, decisions=5, fast_share=0.5,
+        notebook_entries=3, stuck_recent=1, status="paused",
+    )
+    panels = render_panels(s, now=30.0, look_png=_png(160, 144))
+    assert panels.shape == (H, W, 3)
+
+
+def test_compose_scales_frame_x5_into_box():
+    rng = np.random.default_rng(0)
+    frame = rng.integers(0, 256, (144, 160, 3), dtype=np.uint8)
+    panels = np.zeros((H, W, 3), np.uint8)
+    out = compose(panels, frame)
+    x, y, w, h = GAME_BOX
+    cx, cy = x + w // 2, y + h // 2
+    assert np.array_equal(out[cy, cx], frame[72, 80])
+    assert np.array_equal(out[y + 5 * 3, x + 5 * 3], frame[3, 3])
+    assert not panels.any()  # the input is not modified
+
+
+def test_compose_without_frame_draws_waiting_box():
+    out = compose(np.zeros((H, W, 3), np.uint8), None)
+    x, y, w, h = GAME_BOX
+    assert tuple(out[y + 5, x + 5]) == (0x9B, 0xBC, 0x0F)
+
+
+def test_example_png_renders(tmp_path):
+    frame = np.full((144, 160, 3), 90, np.uint8)
+    out = tmp_path / "overlay.png"
+    Image.fromarray(compose(render_panels(OverlayState(), 0.0, None), frame)).save(out)
+    assert out.stat().st_size > 0
