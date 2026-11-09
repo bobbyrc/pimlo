@@ -107,3 +107,33 @@ FAST_EXAMPLE = ('Example (made up): you find that pressing RIGHT makes the byte 
 def test_notebook_brief_has_worked_fast_example():
     assert FAST_EXAMPLE in player_brief(BUTTONS, FPS).split("\n")
     assert "Which button moves x toward 40?" in FAST_EXAMPLE
+
+
+EDIT_LINE = ('{"op": "edit", "id": "l3", "text": "...", "evidence": "..."} rewrites an entry you got partly '
+             'wrong; it keeps its votes.')
+MERGE_LINE = ('{"op": "merge", "ids": ["l3", "l7"], "text": "...", "evidence": "..."} combines entries that say '
+              'the same thing into the first one.')
+VOTE_CAP = (' Adding something you already know counts as a vote for it instead. Votes stop at 20, so a belief '
+            'that keeps failing can always be voted out.')
+REPLY_LINE = ('Reply in JSON with "thought" (one or two sentences), "presses", "expect" (what you expect the screen '
+              'to show after your presses), and optionally "notebook" and "read". Your recent turns show what you '
+              'expected and whether the screen changed; when something did not work, try something different and '
+              'fix or vote down the notebook entry that misled you.')
+
+
+def test_brief_has_edit_and_merge_after_forget():
+    lines = player_brief(BUTTONS, FPS).split("\n")
+    i = lines.index('{"op": "forget", "id": "b3"} deletes an entry.')
+    assert lines[i + 1] == EDIT_LINE
+    assert lines[i + 2] == MERGE_LINE
+
+
+def test_brief_documents_vote_cap_on_add_line():
+    lines = player_brief(BUTTONS, FPS).split("\n")
+    add = [line for line in lines if line.startswith('{"op": "add"')]
+    assert len(add) == 1 and add[0].endswith("New entries start with 2 votes." + VOTE_CAP)
+
+
+def test_brief_final_line_mentions_expect():
+    lines = player_brief(BUTTONS, FPS).split("\n")
+    assert lines[-1] == REPLY_LINE
