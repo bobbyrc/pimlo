@@ -54,7 +54,10 @@ specific to Pokémon.
 | The console's raw memory, unlabelled — as "which bytes changed", as raw bytes from any address range the slow brain asks for, and as values at addresses its own notebook has named | Yes (owner's decision) |
 | Its own notebook | Yes — it is the only place game knowledge lives |
 | Owner's rules: it is playing a video game on a console with these buttons; its name is "pimlo" whenever a game asks; save your progress regularly; mistakes stand, there are no do-overs | Yes — these are rules, not hints |
-| The game's title, any walkthrough, labelled memory, goal lists, routines, helpers | No |
+| Generic aids that know nothing about any game: a faint grid overlay on screenshots sent to the slow brain, and a "screen changed / didn't change" signal | Yes (owner's decision, after research) |
+| A stuck flag: generic counters (same buttons repeated, screen unchanged, named values unchanged) that only force a fresh slow-brain look — the code never picks moves | Yes (owner's decision) |
+| Button routines the slow brain wrote into its notebook as text, replayed by name | Yes, text only — no code written by the bot (owner's decision) |
+| The game's title, any walkthrough, labelled memory, goal lists, our routines, game-aware helpers | No |
 
 The models already know about Pokémon from their training data. That can't be removed and is
 accepted; nothing in pimlo adds to it.
@@ -162,7 +165,17 @@ values every step (e.g. `RIGHT: x {x}→{x+1}, target x {tx}`), plus a generic p
 tracks itself: what happened the last time that button was pressed here (named values changed or
 not). Bonsai rewrites this context whenever it looks, and especially when Laya abstains or nothing
 changes for a while. The slot filling is plain substitution of values Bonsai named; it knows nothing
-about any game. *My call.* Low-confidence answers
+about any game. *My call.*
+
+**Question style (measured, docs/measurements/2026-11-laya-styles.md):** Laya is asked one **yes/no
+question per option**, batched (`predict_batch`): the state names the option being considered plus
+its live facts, and the question is fixed per decision (e.g. "Does this move get closer to the
+target?"). The bot presses the option with the highest P(yes). In the 20-case test this chose a
+valid move 18/20 times at ~31 ms per decision with high confidence, while every multiple-choice
+style was near chance (4–6/20). Our code only takes the highest P(yes); tie-breaking and "blocked"
+handling stay in what Bonsai writes, never in game rules of ours. Confidence alone does not mean
+correct (one yes/no variant was confidently wrong), so the slow brain also watches whether the fast
+brain's moves actually change the named values. Low-confidence answers
 stop the fast brain and hand control back to the slow brain. Early in a run the notebook has no
 named values or questions, so the slow brain drives on its own and the bot is slow; it speeds up as
 the notebook fills in. That shift is the learning viewers see.
@@ -214,7 +227,7 @@ slow brain, teal = fast brain.
 - The bot learns as it goes through its own notebook; nothing sets it up for success.
 - Inputs: the screen, plus raw unlabelled memory whose meaning the bot works out itself.
 - Buttons only: no action helpers, not even generic ones.
-- Bonsai 2 27B learns what memory means; Laya uses what it learned for fast decisions.
+- Bonsai (9B by default, 27B when stuck) learns what memory means; Laya uses what it learned for fast decisions.
 - Bonsai on aspen (LLM-only host); the bot on apple; development on hyperion.
 - stable-retro as the emulator layer; no N64/PlayStation.
 - Cockpit overlay with the interesting technical details.
@@ -222,6 +235,24 @@ slow brain, teal = fast brain.
 - The bot saves in-game regularly (as a rule it is told, not a routine it is given).
 - Admin web UI with live video, restart stream, configure models, reset emulator.
 - v1 success = 24 h untouched + visible learning; Brock is a milestone.
+- **Stream the struggle** (owner's decision, 2026-11-09, after all four Plan 2a experiments were
+  no-go — see `docs/measurements/2026-11-plan-2a*.md`): keep every rule (no game knowledge, no
+  helpers, local models only) and accept very slow progress. The stream's value is watching the bot
+  try to learn from nothing; v1 success stays "24 h untouched + visible learning in the notebook".
+- **Screen-first** (owner's decision, 2026-11-09, after Experiments 1, 1b and 2 were no-go: the local
+  models could not discover memory meanings or write precise fast-brain questions on their own). The
+  bot steers mainly from screenshots read by the 9B; raw memory stays available but secondary.
+  Experiment 3 was **no-go** (the 9B covered 12–27 tiles in 100 steps vs 43–51 for random presses, at
+  ~2 s per step); under "stream the struggle" the design keeps screen-first anyway and accepts it.
+  Plan 2b feeds the slow brain the screenshot first, plus memory diffs and its notebook.
+- **Slow brain defaults to Bonsai 2 9B; Bonsai 2 27B is called only when the bot is particularly
+  stuck** (owner's decision, 2026-11-09, after 27B looks took minutes). *My call for the trigger:*
+  escalate when the stuck flag trips twice in a row without the 9B's fresh look producing progress
+  (a named value changing or a new screen); the 27B reads and writes the same notebook. Both run
+  with thinking **off** (LM Studio accepts only on/off; "medium" was silently ignored).
+- After the research report (`reports/LLM agents playing Pokémon.md`): a code-raised stuck flag that
+  only forces a fresh slow-brain look; bot-written text routines replayed by name (no bot-written
+  code); a grid overlay on slow-brain screenshots and a screen-changed signal.
 
 ## My calls (owner to check)
 

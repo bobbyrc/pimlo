@@ -83,3 +83,20 @@ def test_long_state_raises_budget_error():
     d = Decider("aac6fef/laya-multilingual-coreml-ane")
     with pytest.raises(LayaBudgetError, match="state cut"):
         d.choose("word " * 300, "Pick one", {"A": "first", "B": "second"})
+
+
+@pytest.mark.laya
+def test_yes_no_batch_live():
+    d = Decider("aac6fef/laya-multilingual-coreml-ane")
+    p = d.yes_no_batch(
+        ["Considering RIGHT. RIGHT moves toward the target.", "Considering LEFT. LEFT moves away from the target."],
+        "Does the move considered get closer to the target?",
+    )
+    assert len(p) == 2 and p[0] > p[1]
+
+
+@pytest.mark.laya
+def test_yes_no_batch_budget():
+    d = Decider("aac6fef/laya-multilingual-coreml-ane")
+    with pytest.raises(LayaBudgetError):
+        d.yes_no_batch(["word " * 200], "Is this fine?")

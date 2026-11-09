@@ -59,3 +59,11 @@ class Decider:
         _raise_if_cut(result.get("usage") or {})
         choice, probs, low, tokens = parse_choice(result, "q")
         return Decision(choice, probs, low, ms, tokens)
+
+    def yes_no_batch(self, states: list[str], question: str) -> list[float]:
+        """P(yes) per state under one shared yes/no question (`noul` answers are P(yes) floats)."""
+        q = {"q": {"type": "noul", "instructions": question}}
+        results = self._agent.predict_batch(states, q, min_confidence=self._min_confidence)
+        for r in results:
+            _raise_if_cut(r.get("usage") or {})
+        return [float(r["answers"]["q"]["noul"]) for r in results]

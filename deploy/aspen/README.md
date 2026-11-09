@@ -35,3 +35,18 @@ The `lms` CLI cannot create tokens.
 - Image round trips: 6.7 s, 5.9 s, 10.0 s.
 - Text only (`lms chat` on aspen): 36 tokens, 27 tok/s, first token 1.1 s.
 - LM Studio returns no `timings`, so `PlanResult.tokens_per_s` is None (completion tokens / latency gives ~25-30 tok/s).
+
+# Bonsai 2 9B on aspen (LM Studio, GGUF with vision)
+
+The existing `ternary-bonsai-2-9b-mlx` is not used (MLX builds may lack vision); this is the GGUF release.
+- Files, in `~/.lmstudio/models/prism-ml/Ternary-Bonsai-2-9B-gguf/` (from `https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/main/`):
+  `Ternary-Bonsai-2-9B-Q2_0.gguf` (2.6 GB), `Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf` (0.6 GB).
+- Model id: `ternary-bonsai-2-9b` (`lms ls --json` reports vision: true).
+- Default load context 32768 via
+  `~/.lmstudio/.internal/user-concrete-model-default-config/prism-ml/Ternary-Bonsai-2-9B-gguf/Ternary-Bonsai-2-9B-Q2_0.gguf.json`
+  (same format as the 27B file, value 32768). `lms load ternary-bonsai-2-9b --identifier ternary-bonsai-2-9b -y`
+  loads in ~4.5 s; `lms ps` shows it (3.18 GB, ctx 32768) alongside the 27B (ctx 65536).
+- Vision confirmed: an image request on `tests/fixtures/screen.png` with a JSON-schema answer returned `{"text": "PRESS START"}`
+  (239 prompt tokens, so the image was encoded).
+- Reasoning off: this server rejects `reasoning_effort: "off"`; it accepts `"none"` (valid: none, minimal, low, medium, high, xhigh).
+- Measurements: `docs/measurements/2026-11-bonsai-9b.md`.
