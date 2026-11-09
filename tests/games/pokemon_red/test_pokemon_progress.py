@@ -115,6 +115,19 @@ def test_trainers_beaten_counts_beat_flags():
     assert _display(result)["trainers"] == "1 beaten"
 
 
+def test_trainers_beaten_ignores_static_pokemon_flags():
+    mem = _mem()
+    _set_event(mem, "EVENT_BEAT_ROUTE12_SNORLAX")
+    assert probe(mem)["state"]["trainers_beaten"] == 0
+
+
+def test_beat_flags_exclude_wild_and_static_pokemon():
+    from pimlo.games.pokemon_red.progress import _BEAT_FLAGS
+
+    # 353 EVENT_BEAT_* flags in total, 15 of them for wild or static Pokemon.
+    assert len(_BEAT_FLAGS) == 338
+
+
 def test_reached_includes_brock_flag_and_route_1_map():
     mem = _mem()
     _set_event(mem, "EVENT_BEAT_BROCK")
