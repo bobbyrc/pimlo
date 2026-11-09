@@ -128,10 +128,20 @@ def test_brief_has_edit_and_merge_after_forget():
     assert lines[i + 2] == MERGE_LINE
 
 
+TURN_CAP = (' Add at most 2 new entries per turn; the 5 newest are kept while you test them, and after that the '
+            'lowest-voted, least recently confirmed entries are dropped when the notebook is full.')
+
+
 def test_brief_documents_vote_cap_on_add_line():
     lines = player_brief(BUTTONS, FPS).split("\n")
     add = [line for line in lines if line.startswith('{"op": "add"')]
-    assert len(add) == 1 and add[0].endswith("New entries start with 2 votes." + VOTE_CAP)
+    assert len(add) == 1 and add[0].endswith("New entries start with 2 votes." + VOTE_CAP + TURN_CAP)
+
+
+def test_brief_says_add_at_most_two_and_evidence_is_optional():
+    text = player_brief(BUTTONS, FPS)
+    assert "at most 2 new entries per turn" in text
+    assert '"evidence": "..." (optional)} adds an entry.' in text
 
 
 def test_brief_final_line_mentions_expect():

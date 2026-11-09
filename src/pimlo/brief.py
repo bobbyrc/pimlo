@@ -15,7 +15,7 @@ Send up to 12 presses per turn in "presses"; they run in order. {"routine": "nam
 
 NOTEBOOK
 Your notebook is your only memory between turns. Keep it short and truthful. Change it with a list of operations in "notebook":
-{"op": "add", "kind": "belief" | "lesson" | "place", "text": "...", "evidence": "..."} adds an entry. Beliefs are how you think the game works, lessons are what worked or failed, places are where things are. Write a belief only after you have tested it. New entries start with 2 votes. Adding something you already know counts as a vote for it instead. Votes stop at 20, so a belief that keeps failing can always be voted out.
+{"op": "add", "kind": "belief" | "lesson" | "place", "text": "...", "evidence": "..." (optional)} adds an entry. Beliefs are how you think the game works, lessons are what worked or failed, places are where things are. Write a belief only after you have tested it. New entries start with 2 votes. Adding something you already know counts as a vote for it instead. Votes stop at 20, so a belief that keeps failing can always be voted out. Add at most 2 new entries per turn; the 5 newest are kept while you test them, and after that the lowest-voted, least recently confirmed entries are dropped when the notebook is full.
 {"op": "vote", "id": "b3", "delta": 1} when an entry holds again, or "delta": -1 when it fails. An entry at 0 votes is deleted.
 {"op": "forget", "id": "b3"} deletes an entry.
 {"op": "edit", "id": "l3", "text": "...", "evidence": "..."} rewrites an entry you got partly wrong; it keeps its votes.
