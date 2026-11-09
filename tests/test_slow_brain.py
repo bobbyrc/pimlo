@@ -288,7 +288,8 @@ def test_junk_reply_dropped_on_operator_turn(tmp_path, reply):
 
 
 @pytest.mark.parametrize("text, junk", [('"None"', True), ("'null'", True), (" {} ", True), ("[]", True),
-                                        ("", True), ("on it", False)])
+                                        ("", True), ("None.", True), ("null!", True), ("ok.", False),
+                                        ("on it", False)])
 def test_is_no_reply(text, junk):
     assert _is_no_reply(text) is junk
 

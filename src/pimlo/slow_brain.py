@@ -121,7 +121,7 @@ def _turn_line(t: Turn, texts: dict[str, str]) -> str:
 
 
 def _is_no_reply(text: str) -> bool:
-    return text.strip().strip("\"'").strip().lower() in {"", "none", "null", "{}", "[]"}
+    return text.strip().strip("\"'").strip().rstrip(".!").lower() in {"", "none", "null", "{}", "[]"}
 
 
 def _press_counts(turns: list[Turn]) -> str:

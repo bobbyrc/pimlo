@@ -35,6 +35,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -183,12 +184,26 @@ def read_events(path: Path) -> list[dict]:
     return parse_events(path.read_text()) if path.exists() else []
 
 
+def reset_trial_dir(path: Path) -> None:
+    """Clear a dir left by a killed attempt so the new trial starts clean.
+
+    A finished trial (result.json present) is never overwritten.
+    """
+    if not path.exists():
+        return
+    if (path / "result.json").exists():
+        raise SystemExit(f"trial already finished: {path}")
+    shutil.rmtree(path)
+    path.mkdir(parents=True)
+
+
 def trial(a) -> None:
     out = Path(a.out).resolve()
     snap = Path(a.snapshot).expanduser().resolve()
     nb = Path(a.notebook).expanduser().resolve()
     if not SNAPSHOT_RE.fullmatch(snap.name):
         raise SystemExit(f"snapshot must be named snapshot-<digits>.state: {snap.name}")
+    reset_trial_dir(out)
     run_dir = out / "run"
     run_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(snap, run_dir / snap.name)  # no operator.jsonl is ever copied
@@ -509,6 +524,23 @@ def selftest() -> None:
 
     # --expect-start parsing
     assert parse_expect("0,16,3") == [0, 16, 3]
+
+    # stale trial dir: removed when unfinished, refused when finished
+    with tempfile.TemporaryDirectory() as tmp:
+        stale = Path(tmp) / "trial"
+        (stale / "run").mkdir(parents=True)
+        (stale / "run" / "snapshot-1.state").write_bytes(b"old")
+        (stale / "events.jsonl").write_text("old\n")
+        reset_trial_dir(stale)
+        assert stale.is_dir() and list(stale.iterdir()) == [], list(stale.iterdir())
+        (stale / "result.json").write_text("{}")
+        try:
+            reset_trial_dir(stale)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("reset_trial_dir accepted a finished trial")
+        assert (stale / "result.json").exists()
     try:
         parse_expect("0,16")
     except argparse.ArgumentTypeError:
