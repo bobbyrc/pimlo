@@ -235,6 +235,11 @@ slow brain, teal = fast brain.
 - The bot saves in-game regularly (as a rule it is told, not a routine it is given).
 - Admin web UI with live video, restart stream, configure models, reset emulator.
 - v1 success = 24 h untouched + visible learning; Brock is a milestone.
+- **Slow brain defaults to Bonsai 2 9B; Bonsai 2 27B is called only when the bot is particularly
+  stuck** (owner's decision, 2026-11-09, after 27B looks took minutes). *My call for the trigger:*
+  escalate when the stuck flag trips twice in a row without the 9B's fresh look producing progress
+  (a named value changing or a new screen); the 27B reads and writes the same notebook. Both run
+  with thinking **off** (LM Studio accepts only on/off; "medium" was silently ignored).
 - After the research report (`reports/LLM agents playing Pokémon.md`): a code-raised stuck flag that
   only forces a fresh slow-brain look; bot-written text routines replayed by name (no bot-written
   code); a grid overlay on slow-brain screenshots and a screen-changed signal.
