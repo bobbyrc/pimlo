@@ -1,0 +1,278 @@
+"""Bot orchestrator: game thread + slow looks on a worker thread + fast presses between them.
+
+Time-based settings (look_every_s, snapshot_every_s, duration) are measured in game time
+(frames / FPS) so a fast-mode run behaves like a real-time one; backoff is wall time.
+Knows nothing about any game.
+"""
+
+import argparse
+import copy
+import json
+import os
+import sys
+import threading
+import time
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
+
+from pimlo.runtime import FPS, GameLoop, GameLoopError
+from pimlo.notebook import Notebook
+from pimlo.slow_brain import LookInput, serve_reads
+from pimlo.stuck import StuckFlag
+
+KEEP_SNAPSHOTS = 3
+BACKOFF_START_S, BACKOFF_MAX_S = 5.0, 60.0
+
+
+def _fmt(press, source: str) -> str:
+    return f"{'+'.join(sorted(press.buttons))} hold {press.hold} wait {press.wait} ({source})"
+
+
+class Bot:
+    def __init__(self, emu, slow_brain, fast_loop, run_dir: Path, realtime: bool = True,
+                 look_every_s: float = 30.0, snapshot_every_s: float = 300.0,
+                 stuck: StuckFlag | None = None):
+        self.slow_brain, self.fast_loop = slow_brain, fast_loop
+        self.run_dir = Path(run_dir)
+        self.look_every_s, self.snapshot_every_s = look_every_s, snapshot_every_s
+        self.loop = GameLoop(emu, realtime=realtime)
+        self.notebook = Notebook()
+        self.stuck = stuck or StuckFlag()
+        self._stop = threading.Event()
+        self._started = False
+        # look state
+        self._pool = ThreadPoolExecutor(max_workers=1)
+        self._look: Future | None = None
+        self._look_escalated = False
+        self._last_look_t = -1e18
+        self._prev_look_memory: dict[int, int] | None = None
+        self._last_look_sig: str | None = None
+        self._recent: deque = deque(maxlen=20)
+        self._feedback: list[str] = []
+        self._reads: list[tuple[int, int]] = []
+        self._stuck_pending = False
+        self._handed_back = False
+        self._fails = 0
+        self._retry_at = 0.0
+        # progress tracking
+        self._seen_sigs: set[str] = set()
+        self._fresh = False
+        self._prev_named: dict[str, int | None] | None = None
+        self._last_press_frame = -1
+        self._last_frame_no = -1
+        self._last_sig: str | None = None
+        self._actions: deque[str] = deque(maxlen=10)
+
+    # -- public ---------------------------------------------------------------------------
+    def stop(self) -> None:
+        self._stop.set()
+
+    def run(self, duration_s: float | None) -> None:
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            self._started = True
+            self.loop.start()
+            self._resume()
+            last_snapshot_t = self._now()
+            while not self._stop.is_set():
+                obs = self.loop.latest()
+                t = obs.frame_no / FPS
+                if duration_s is not None and t >= duration_s:
+                    break
+                self._tick(obs, t)
+                if t - last_snapshot_t >= self.snapshot_every_s:
+                    last_snapshot_t = t
+                    self._snapshot()
+                time.sleep(0.002)
+        except GameLoopError as e:
+            self._event("fatal", error=str(e))
+            raise
+        finally:
+            self._stop.set()
+            self._pool.shutdown(wait=False, cancel_futures=True)  # a hung look must not block exit
+            self.notebook.save(self.run_dir / "notebook.json")
+            if self._started:
+                self.loop.stop()
+
+    # -- internals ------------------------------------------------------------------------
+    def _now(self) -> float:
+        return self.loop.latest().frame_no / FPS
+
+    def _event(self, kind: str, **fields) -> None:
+        with open(self.run_dir / "events.jsonl", "a") as f:
+            f.write(json.dumps({"t": time.time(), "kind": kind, **fields}, default=str) + "\n")
+
+    def _snapshots(self) -> list[Path]:
+        return sorted(self.run_dir.glob("snapshot-*.state"), key=lambda p: int(p.stem.split("-")[1]))
+
+    def _resume(self) -> None:
+        snaps = self._snapshots()
+        if not snaps:
+            return
+        self.loop.request_restore(snaps[-1].read_bytes()).result(timeout=30)
+        nb = self.run_dir / "notebook.json"
+        if nb.exists():
+            self.notebook = Notebook.load(nb)
+        self._event("resume", snapshot=snaps[-1].name)
+
+    def _snapshot(self) -> None:
+        blob = self.loop.request_snapshot().result(timeout=30)
+        path = self.run_dir / f"snapshot-{int(time.time())}.state"
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes(blob)
+        os.replace(tmp, path)
+        for old in self._snapshots()[:-KEEP_SNAPSHOTS]:
+            old.unlink(missing_ok=True)
+        self.notebook.save(self.run_dir / "notebook.json")
+        self._event("snapshot", file=path.name, bytes=len(blob))
+
+    def _tick(self, obs, t: float) -> None:
+        if obs.frame_no != self._last_frame_no:
+            self._last_frame_no = obs.frame_no
+            self._track_progress(obs)
+        if self.stuck.tripped():
+            self._stuck_pending = True
+            self._event("stuck")
+        if self._look is not None and self._look.done():
+            self._finish_look(obs)
+        if self._look is None and self._want_look(obs, t):
+            self._start_look(obs, t)
+            return
+        if self.fast_loop and self.notebook.fast and not self._handed_back and obs.queued_frames == 0:
+            self._fast_step(obs)
+
+    def _track_progress(self, obs) -> None:
+        sig = self.stuck.signature(obs.frame)
+        self._last_sig = sig
+        screen_new = sig not in self._seen_sigs
+        if screen_new:
+            if len(self._seen_sigs) > 5000:
+                self._seen_sigs.clear()
+            self._seen_sigs.add(sig)
+        named = {n: obs.memory.get(a) for n, a in self.notebook.named.items()}
+        named_new = self._prev_named is not None and named != self._prev_named
+        self._prev_named = named
+        self._fresh = self._fresh or screen_new or named_new
+        new = [e for e in self.loop.pressed_log() if e[0] > self._last_press_frame]
+        for frame_no, source, press in new:
+            self._last_press_frame = frame_no
+            self._actions.append(_fmt(press, source))
+            self.stuck.on_press(press, self._fresh, self._fresh)
+            if self._fresh:
+                self.stuck.on_progress()
+            self._fresh = False
+        if self._fresh and not new:
+            self.stuck.on_progress()
+
+    def _want_look(self, obs, t: float) -> bool:
+        if time.monotonic() < self._retry_at:
+            return False
+        fast_active = self.fast_loop is not None and self.notebook.fast is not None
+        return (
+            (obs.queued_frames == 0 and not fast_active)
+            or self._stuck_pending
+            or t - self._last_look_t >= self.look_every_s
+            or self._handed_back
+        )
+
+    def _start_look(self, obs, t: float) -> None:
+        escalate = self._stuck_pending and self.stuck.escalate()
+        stuck = self._stuck_pending
+        self._stuck_pending = self._handed_back = False
+        self._last_look_t = t
+        self._look_escalated = escalate
+        if escalate:
+            self._event("escalate")
+        memory = dict(obs.memory)
+        inp = LookInput(
+            obs=obs,
+            previous_memory=self._prev_look_memory,
+            recent_memory=list(self._recent),
+            notebook=copy.deepcopy(self.notebook),  # the fast loop may edit ours while the look runs
+            actions=list(self._actions),
+            screen_changed=self._last_sig != self._last_look_sig,
+            stuck=stuck,
+            read_results=serve_reads(memory, self._reads),
+            feedback=self._feedback,
+        )
+        self._last_look_sig, self._prev_look_memory = self._last_sig, memory
+        self._reads, self._feedback = [], []
+        self._look = self._pool.submit(self.slow_brain.look, inp, escalate)
+
+    def _finish_look(self, obs) -> None:
+        fut, self._look = self._look, None
+        try:
+            d = fut.result()
+        except Exception as e:
+            self._fail(f"{type(e).__name__}: {e}")
+            return
+        if any(p.startswith("planner call failed") for p in d.problems):
+            self._fail("; ".join(d.problems))
+            return
+        self._fails = 0
+        self._retry_at = 0.0
+        errors = self.notebook.apply(d.ops, time.time())
+        dropped = self.notebook.enforce_cap()
+        if dropped:
+            self._event("notebook_drop", ids=dropped)
+        self._feedback = d.problems + errors
+        self._reads = d.reads
+        if d.presses:
+            self.loop.clear_queue()  # the answer replaces whatever was queued from an older screen
+            self.loop.submit(d.presses, "slow")
+        self._handed_back = False
+        self._event("look", thought=d.thought, presses=len(d.presses), ops=len(d.ops), model=d.model,
+                    latency_s=d.latency_s, problems=self._feedback, escalated=self._look_escalated)
+
+    def _fail(self, error: str) -> None:
+        self._fails += 1
+        delay = min(BACKOFF_START_S * 2 ** (self._fails - 1), BACKOFF_MAX_S)
+        self._retry_at = time.monotonic() + delay
+        self._event("look_failed", error=error, retry_in_s=delay)
+
+    def _fast_step(self, obs) -> None:
+        out = self.fast_loop.step(self.notebook, obs.memory)
+        if out.press is not None:
+            self.loop.submit([out.press], "fast")
+            self._event("fast", buttons=sorted(out.press.buttons), probs=out.probs, latency_ms=out.latency_ms)
+        else:
+            self._handed_back = True
+            self._event("handback", reason=out.handback)
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(prog="pimlo.bot")
+    ap.add_argument("--minutes", type=float, default=None, help="game minutes to play (default: forever)")
+    ap.add_argument("--fast", action="store_true", help="run faster than real time")
+    ap.add_argument("--no-laya", action="store_true", help="no fast loop; slow brain only")
+    ap.add_argument("--run-dir", type=Path, default=None)
+    ap.add_argument("--integration-dir", type=Path, default=None)
+    args = ap.parse_args(argv)
+
+    from pimlo.config import load_settings
+    from pimlo.emulator import RetroEmulator
+    from pimlo.planner_client import PlannerClient
+    from pimlo.slow_brain import SlowBrain
+
+    s = load_settings()
+    integration = args.integration_dir or Path(__file__).parent / "games" / "pokemon_red" / "integration" / s.game
+    emu = RetroEmulator(s.game, integration, s.rom_path, s.data_dir / "work")
+    client = PlannerClient(s.planner_url, s.slow_model, s.bonsai_server_api_key, s.planner_timeout_s)
+    fast_loop = None
+    if not args.no_laya:
+        from pimlo.fast_loop import FastLoop
+        from pimlo.laya_client import Decider
+        fast_loop = FastLoop(Decider(s.laya_bundle))
+    bot = Bot(emu, SlowBrain(client, s), fast_loop, args.run_dir or s.data_dir / "run", realtime=not args.fast)
+    try:
+        bot.run(args.minutes * 60 if args.minutes else None)
+    except GameLoopError as e:
+        print(f"fatal: {e}", file=sys.stderr)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
