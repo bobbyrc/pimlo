@@ -95,3 +95,15 @@ def test_notebook_brief_states_the_bounds():
     text = player_brief(BUTTONS, FPS)
     assert "You can keep up to 8 routines; saving a 9th replaces the oldest." in text
     assert "You can name up to 24 bytes; naming a 25th replaces the oldest." in text
+
+
+FAST_EXAMPLE = ('Example (made up): you find that pressing RIGHT makes the byte at C0F3 go up and LEFT makes it go down, '
+                'so you name it with {"op": "name", "name": "x", "address": "C0F3"}. Then {"op": "fast", "question": '
+                '"Which button moves x toward 40?", "options": {"RIGHT": "x is {x}, which is below 40", "LEFT": "x is {x}, '
+                'which is above 40"}} lets the helper steer x to 40 for you. Each option says what the game state looks '
+                'like when that button is the right one.')
+
+
+def test_notebook_brief_has_worked_fast_example():
+    assert FAST_EXAMPLE in player_brief(BUTTONS, FPS).split("\n")
+    assert "Which button moves x toward 40?" in FAST_EXAMPLE

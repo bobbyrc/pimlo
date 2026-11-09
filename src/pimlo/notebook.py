@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from pimlo.buttons import Press
-from pimlo.fast_brain import FastQuestion, TemplateError, fill
+from pimlo.fast_brain import _SLOT, FastQuestion, TemplateError, fill
 from pimlo.memory import REGIONS
 
 BUTTONS = ("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT")
@@ -138,12 +138,20 @@ class Notebook:
             q, options = _str(op, "question"), op.get("options")
             if not isinstance(options, dict) or not options:
                 raise ValueError("options must be a non-empty object")
+            if len(options) < 2:
+                raise ValueError("a fast question needs at least 2 options to choose between")
             zeros = dict.fromkeys(self.named, 0)
             for b, t in options.items():
                 if b not in BUTTONS or not isinstance(t, str):
                     raise ValueError(f"bad option {b!r}: {t!r}")
+                if not t.strip():
+                    raise ValueError("each option must describe the game state in which that button is right; "
+                                     "empty options give the fast helper nothing to choose between")
                 fill(t, zeros)
             fill(q, zeros)
+            if not any(m.group(1) in self.named for t in (q, *options.values()) for m in _SLOT.finditer(t)):
+                raise ValueError("a fast question must read at least one named byte, like {x}; "
+                                 "name a byte first with a name op, then use {its_name} in the options")
             self.fast = FastQuestion(q, dict(options))
         elif kind == "clear_fast":
             self.fast = None

@@ -4,6 +4,10 @@ from pimlo.buttons import Press
 from pimlo.fast_brain import FastQuestion
 from pimlo.notebook import Notebook, _press
 
+EMPTY = "each option must describe the game state in which that button is right; empty options give the fast helper nothing to choose between"
+TWO = "a fast question needs at least 2 options to choose between"
+NO_SLOT = "a fast question must read at least one named byte, like {x}; name a byte first with a name op, then use {its_name} in the options"
+
 
 def test_press_defaults_hold_and_wait():
     assert _press({"buttons": ["A"]}) == Press(frozenset({"A"}), 8, 0)
@@ -43,12 +47,12 @@ def test_good_ops():
     errs = n.apply([
         {"op": "name", "name": "hp", "address": "0xC000"},
         {"op": "routine", "name": "r", "presses": [{"buttons": ["A"], "hold": 2, "wait": 3}]},
-        {"op": "fast", "question": "hp {hp}?", "options": {"UP": "{hp+1}"}},
+        {"op": "fast", "question": "hp {hp}?", "options": {"UP": "{hp+1}", "DOWN": "{hp-1}"}},
         {"op": "goal", "text": "explore"},
     ], 1.0)
     assert errs == [] and n.named == {"hp": 0xC000} and n.goal == "explore"
     assert n.routines["r"] == [Press(frozenset({"A"}), 2, 3)]
-    assert n.fast == FastQuestion("hp {hp}?", {"UP": "{hp+1}"})
+    assert n.fast == FastQuestion("hp {hp}?", {"UP": "{hp+1}", "DOWN": "{hp-1}"})
     assert n.apply([{"op": "clear_fast"}], 2.0) == [] and n.fast is None
 
 
@@ -72,7 +76,7 @@ def test_round_trip(tmp_path):
     n.apply([{"op": "add", "kind": "place", "text": "t", "evidence": "e"},
              {"op": "name", "name": "hp", "address": "0xC000"},
              {"op": "routine", "name": "r", "presses": [{"buttons": ["A", "B"], "hold": 2, "wait": 3}]},
-             {"op": "fast", "question": "q {hp}", "options": {"UP": "{hp}"}}, {"op": "goal", "text": "g"}], 1.0)
+             {"op": "fast", "question": "q {hp}", "options": {"UP": "{hp}", "DOWN": "x"}}, {"op": "goal", "text": "g"}], 1.0)
     p = tmp_path / "nb.json"; n.save(p); m = Notebook.load(p)
     assert (m.entries, m.routines, m.named, m.fast, m.goal) == (n.entries, n.routines, n.named, n.fast, n.goal)
     m.apply([{"op": "add", "kind": "place", "text": "t2", "evidence": "e"}], 2.0)
@@ -160,3 +164,32 @@ def test_enforce_cap_never_deletes_entries_for_non_entry_overflow():
     empty = Notebook(cap_chars=10)
     empty.apply([{"op": "goal", "text": "x" * 50}], 1.0)
     assert empty.enforce_cap() == []  # no entries and still over the cap: stops at once
+
+
+def test_rejects_unusable_fast_questions_and_keeps_the_old_one():
+    n = Notebook()
+    n.apply([{"op": "name", "name": "x", "address": "0xC000"},
+             {"op": "fast", "question": "Which moves x?", "options": {"UP": "x is {x}", "DOWN": "x is {x}-1"}}], 1.0)
+    before = n.fast
+    assert before is not None
+    cases = [
+        ({"UP": "", "DOWN": ""}, "What does the text box mean now?", EMPTY),
+        ({"UP": "   ", "DOWN": "x is {x}"}, "Which moves x?", EMPTY),
+        ({"UP": "x is {x}"}, "Which moves x?", TWO),
+        ({"UP": "text box", "DOWN": "menu"}, "What does the text box mean now?", NO_SLOT),
+    ]
+    for options, question, msg in cases:
+        errs = n.apply([{"op": "fast", "question": question, "options": options}], 2.0)
+        assert errs == [f"fast: {msg}"], (options, errs)
+        assert n.fast is before
+
+
+def test_accepts_fast_question_with_a_named_byte():
+    n = Notebook()
+    errs = n.apply([{"op": "name", "name": "x", "address": "0xC000"},
+                    {"op": "fast", "question": "Which button moves x toward 40?",
+                     "options": {"RIGHT": "x is {x}, which is below 40", "LEFT": "x is {x}, which is above 40"}}], 1.0)
+    assert errs == []
+    assert n.fast == FastQuestion("Which button moves x toward 40?",
+                                  {"RIGHT": "x is {x}, which is below 40", "LEFT": "x is {x}, which is above 40"})
+    assert n.apply([{"op": "fast", "question": "x is {x+1}. Which?", "options": {"UP": "up", "DOWN": "down"}}], 2.0) == []
