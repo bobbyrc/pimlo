@@ -92,18 +92,21 @@ class Bot:
                 time.sleep(0.002)
         except GameLoopError as e:
             died = True
-            self._event("fatal", error=str(e))
+            self._event_quiet("fatal", error=str(e))
             raise
         except Exception as e:
             died = True
-            self._event("fatal", error=repr(e), traceback=traceback.format_exc())
+            self._event_quiet("fatal", error=repr(e), traceback=traceback.format_exc())
             raise
         finally:
             self._stop.set()
             if self._started and not died and self.loop.alive():
                 self._snapshot()
             self._pool.shutdown(wait=False, cancel_futures=True)  # a hung look must not block exit
-            self.notebook.save(self.run_dir / "notebook.json")
+            try:
+                self.notebook.save(self.run_dir / "notebook.json")
+            except OSError:
+                pass  # must not replace the exception that is propagating
             if self._started:
                 self.loop.stop()
 
@@ -117,6 +120,12 @@ class Bot:
             os.replace(path, path.with_name("events.jsonl.1"))
         with open(path, "a") as f:
             f.write(json.dumps({"t": time.time(), "kind": kind, **fields}, default=str) + "\n")
+
+    def _event_quiet(self, kind: str, **fields) -> None:
+        try:
+            self._event(kind, **fields)
+        except OSError:
+            pass  # e.g. disk full: never mask the error being logged
 
     def _snapshots(self) -> list[Path]:
         return sorted(self.run_dir.glob("snapshot-*.state"), key=lambda p: int(p.stem.split("-")[1]))
@@ -303,7 +312,7 @@ def main(argv: list[str] | None = None) -> None:
         from pimlo.laya_client import Decider
         fast_loop = FastLoop(Decider(s.laya_bundle))
     bot = Bot(emu, SlowBrain(client, s), fast_loop, args.run_dir or s.data_dir / "run", realtime=not args.fast)
-    signal.signal(signal.SIGTERM, lambda *_: bot.stop())
+    signal.signal(signal.SIGTERM, signal.default_int_handler)  # like Ctrl-C: run's finally cleans up
     try:
         bot.run(args.minutes * 60 if args.minutes else None)
     except GameLoopError as e:

@@ -276,6 +276,20 @@ def test_events_log_rotates(tmp_path, monkeypatch):
     assert (tmp_path / "events.jsonl").stat().st_size < 400
 
 
+def test_fatal_logging_failure_does_not_mask_error(tmp_path, monkeypatch):
+    bot = Bot(FakeEmu(die_after=50), FakeBrain(), None, tmp_path, realtime=False)
+    orig = bot._event
+
+    def event(kind, **kw):
+        if kind == "fatal":
+            raise OSError("disk full")
+        orig(kind, **kw)
+
+    monkeypatch.setattr(bot, "_event", event)
+    with pytest.raises(GameLoopError):
+        bot.run(duration_s=None)
+
+
 @pytest.mark.rom
 def test_bot_smoke_fast_mode(emu, tmp_path):
     brain = FakeBrain([Press(frozenset({"START"}), 5, 20), Press(frozenset({"A"}), 5, 20)])
