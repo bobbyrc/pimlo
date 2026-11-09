@@ -80,6 +80,7 @@ class LookInput:
     recent_turns: list[Turn] = field(default_factory=list)
     operator_new: list[str] = field(default_factory=list)  # operator messages not yet answered, oldest first
     operator_history: list[tuple[str, str]] = field(default_factory=list)  # (who, text), oldest first
+    operator_latest: str = ""  # the newest operator message, shown on looks with no new message
 
 
 @dataclass
@@ -109,14 +110,23 @@ def _turn_line(t: Turn) -> str:
 
 def build_prompt(inp: LookInput) -> tuple[str, bytes]:
     parts = []
+    latest = bool(inp.operator_latest) and not inp.operator_new  # shown above; its history entry is dropped
+    if latest:
+        parts.append("Your operator's latest instruction (keep following it until they say otherwise):\n"
+                     + inp.operator_latest)
     if inp.operator_new:
         lines = "\n".join(" ".join(m.split()) for m in inp.operator_new)
         parts.append('New message from your operator (the person running this stream). Read it, follow it, '
                      f'and answer it in "reply":\n{lines}')
-    if inp.operator_history:
+    history = list(inp.operator_history)
+    if latest:
+        same = [i for i, h in enumerate(history) if h == ("operator", inp.operator_latest)]
+        if same:
+            del history[same[-1]]
+    if history:
         who = {"operator": "operator", "pimlo": "you"}
         hist = "\n".join(f"- {who.get(w, w)}: {' '.join(t.split())[:MAX_HISTORY_CHARS]}"
-                         for w, t in inp.operator_history[-MAX_OPERATOR_HISTORY:])
+                         for w, t in history[-MAX_OPERATOR_HISTORY:])
         parts.append("Earlier conversation with your operator (oldest first):\n" + hist)
     if rendered := inp.notebook.render():
         parts.append(f"Your notebook:\n{rendered}")
@@ -215,8 +225,11 @@ class SlowBrain:
         client = copy.copy(self.client)  # per-call model without mutating the shared client
         client.model = model
         text, png = build_prompt(inp)
+        schema = SCHEMA
+        if inp.operator_new:  # an operator message must get a "reply"; copied so SCHEMA stays unchanged
+            schema = {**SCHEMA, "required": [*SCHEMA["required"], "reply"]}
         try:
-            res = client.complete_json(self.system, text, png, SCHEMA, reasoning="off")
+            res = client.complete_json(self.system, text, png, schema, reasoning="off")
         except PlannerError as e:
             return SlowDecision("", [], [], [], [f"planner call failed: {e}"], model, 0.0, None, None)
         d = parse(res.data, inp.notebook, BUTTONS)

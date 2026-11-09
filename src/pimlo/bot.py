@@ -397,13 +397,16 @@ class Bot:
         )
 
     def _start_look(self, obs, t: float) -> None:
-        escalate = self._stuck_pending and self.stuck.escalate()
+        stuck_escalate = self._stuck_pending and self.stuck.escalate()
         stuck = self._stuck_pending
         self._stuck_pending = self._handed_back = self._look_now = False
         self._last_look_t = t
+        new, self._operator_pending = self._operator_pending[:MAX_PER_LOOK], self._operator_pending[MAX_PER_LOOK:]
+        self._operator_inflight = new
+        escalate = stuck_escalate or bool(new)  # operator turns get the stronger model too
         self._look_escalated = escalate
         if escalate:
-            self._event("escalate")
+            self._event("escalate", **({"reason": "operator"} if new else {}))
         s = getattr(self.slow_brain, "settings", None)
         model = getattr(s, "escalation_model" if escalate else "slow_model", None)
         self._event("look_start", model=model, escalated=escalate)
@@ -415,10 +418,9 @@ class Bot:
         except Exception as e:  # the debug image must not stop the look
             self._event_quiet("look_png_failed", error=repr(e))
         memory = dict(obs.memory)
-        new, self._operator_pending = self._operator_pending[:MAX_PER_LOOK], self._operator_pending[MAX_PER_LOOK:]
-        self._operator_inflight = new
         new_ids = {id(e) for e in new}
         history = [e for e in self._chat if id(e) not in new_ids][-MAX_OPERATOR_HISTORY:]
+        latest = "" if new else next((e["text"] for e in reversed(self._chat) if e["from"] == "operator"), "")
         screen_changed = self._last_sig != self._last_look_sig
         if self._turns and self._turns[-1].screen_changed is None:  # the screen since that look is now known
             self._turns[-1] = dataclasses.replace(self._turns[-1], screen_changed=screen_changed)
@@ -435,6 +437,7 @@ class Bot:
             recent_turns=list(self._turns),
             operator_new=[e["text"] for e in new],
             operator_history=[(e["from"], e["text"]) for e in history],
+            operator_latest=latest,
         )
         self._last_look_sig, self._prev_look_memory = self._last_sig, memory
         self._recent.append(memory)

@@ -701,6 +701,41 @@ def test_undelivered_say_survives_restart_then_is_history(tmp_path):
     assert all(who in ("operator", "pimlo") for who, _ in brain3.inputs[0].operator_history)
 
 
+class EscalationRecordingBrain(ChatBrain):
+    def __init__(self):
+        super().__init__()
+        self.escalated = []
+
+    def look(self, inp, escalate):
+        self.escalated.append(escalate)
+        return super().look(inp, escalate)
+
+
+def test_operator_turn_uses_escalation_model_and_logs_why(tmp_path):
+    brain = EscalationRecordingBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    bot.command("say", text="hello")
+    wait_until(lambda: any(i.operator_new for i in brain.inputs) and len(chat_lines(tmp_path)) == 2)
+    stop_join(bot, t)
+    idx = next(i for i, x in enumerate(brain.inputs) if x.operator_new)
+    assert brain.escalated[idx] is True
+    escalates = [e for e in events(tmp_path) if e["kind"] == "escalate"]
+    assert escalates and all(e["reason"] == "operator" for e in escalates)
+
+
+def test_latest_operator_message_is_passed_until_a_new_one_arrives(tmp_path):
+    brain = ChatBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    bot.command("say", text="stay in the gym")
+    wait_until(lambda: any(i.operator_latest == "stay in the gym" and ("pimlo", "ok") in i.operator_history
+                           for i in brain.inputs))
+    stop_join(bot, t)
+    assert all(i.operator_latest == "" for i in brain.inputs if i.operator_new)
+    assert all(i.operator_latest in ("", "stay in the gym") for i in brain.inputs)
+
+
 def test_one_look_carries_at_most_five_operator_messages(tmp_path):
     brain = ChatBrain()
     bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
