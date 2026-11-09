@@ -1,4 +1,5 @@
 import io
+import itertools
 import json
 import os
 
@@ -179,3 +180,55 @@ def test_compose_with_empty_frame_draws_waiting_box():
     assert out.shape == (1080, 1920, 3)
     x, y, w, h = GAME_BOX
     assert tuple(out[y + 5, x + 5]) == (0x9B, 0xBC, 0x0F)
+
+
+_RUN_WRITES = itertools.count(1)
+
+
+def _run_json(run_dir, obj):
+    path = run_dir / "run.json"
+    path.write_text(obj if isinstance(obj, str) else json.dumps(obj))
+    stamp = next(_RUN_WRITES) * 10**9  # a distinct mtime on every write, even same-length ones
+    os.utime(path, ns=(stamp, stamp))
+
+
+def test_run_name_read_from_run_json(tmp_path):
+    assert EventFollower(tmp_path).poll(now=0.0).run_name is None
+    _run_json(tmp_path, {"id": "r1", "name": "Red attempt 2", "game": "g", "created": 1.0})
+    assert EventFollower(tmp_path).poll(now=0.0).run_name == "Red attempt 2"
+
+
+def test_run_name_reloads_when_mtime_changes(tmp_path):
+    f = EventFollower(tmp_path)
+    _run_json(tmp_path, {"name": "one"})
+    assert f.poll(now=0.0).run_name == "one"
+    _run_json(tmp_path, {"name": "two"})
+    assert f.poll(now=0.0).run_name == "two"
+
+
+def test_run_json_missing_or_malformed_does_not_raise(tmp_path):
+    f = EventFollower(tmp_path)
+    _run_json(tmp_path, "{not json")
+    assert f.poll(now=0.0).run_name is None
+    _run_json(tmp_path, ["a", "list"])
+    assert f.poll(now=0.0).run_name is None
+    _run_json(tmp_path, {"name": "kept"})
+    assert f.poll(now=0.0).run_name == "kept"
+    _run_json(tmp_path, "{truncated")
+    assert f.poll(now=0.0).run_name == "kept"  # malformed: keep the last good copy
+    (tmp_path / "run.json").unlink()
+    assert f.poll(now=0.0).run_name is None
+
+
+def test_run_row_is_first_in_run_panel_and_keeps_others():
+    base = OverlayState(uptime_s=5.0, decisions=2, notebook_entries=1)
+    named = render_panels(OverlayState(**{**base.__dict__, "run_name": "Red"}), 0.0, None)
+    plain = render_panels(base, 0.0, None)
+    x0, y0, x1, y1 = 1520, 764, 1896, 1056
+    assert not np.array_equal(named[y0:y1, x0:x1], plain[y0:y1, x0:x1])
+    assert np.array_equal(named[:764, :], plain[:764, :])  # other panels unchanged
+
+
+def test_long_run_name_and_status_render_without_error():
+    s = OverlayState(run_name="x" * 500, status="paused", uptime_s=1.0)
+    assert render_panels(s, 0.0, None).shape == (H, W, 3)

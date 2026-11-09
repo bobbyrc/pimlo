@@ -19,6 +19,11 @@ class FakeController:
         self.models = list(models)
         self.commands: list[tuple[str, dict]] = []
         self.restarts = 0
+        self.calls: list[tuple] = []
+        self.fail: Exception | None = None  # raised by the run methods when set
+        self.runs = [{"id": "r1", "name": "First", "game": "PokemonRed-GameBoy",
+                      "created": 1.0, "current": True}]
+        self.games = [{"id": "PokemonRed-GameBoy", "playable": True, "supported": True}]
 
     def command(self, name, **args):
         self.commands.append((name, args))
@@ -34,6 +39,30 @@ class FakeController:
 
     def list_models(self):
         return self.models
+
+    def _record(self, *call):
+        self.calls.append(call)
+        if self.fail is not None:
+            raise self.fail
+
+    def list_runs(self):
+        return self.runs
+
+    def list_games(self):
+        return self.games
+
+    def create_run(self, game, name):
+        self._record("create_run", game, name)
+        return {"id": "r2", "name": name, "game": game, "created": 2.0, "current": False}
+
+    def switch_run(self, run_id):
+        self._record("switch_run", run_id)
+
+    def rename_run(self, run_id, name):
+        self._record("rename_run", run_id, name)
+
+    def archive_run(self, run_id):
+        self._record("archive_run", run_id)
 
 
 @pytest.fixture
@@ -174,11 +203,11 @@ def test_unknown_path_is_404(make_server, run_dir):
     assert request(base + "/nope")[0] == 404
 
 
-def raw_post_status(base, headers: str) -> int:
+def raw_post_status(base, headers: str, path: str = "/command") -> int:
     """Send only the request head (no body) and return the status code."""
     host, port = base.removeprefix("http://").split(":")
     with socket.create_connection((host, int(port)), timeout=5) as sock:
-        sock.sendall(f"POST /command HTTP/1.1\r\nHost: x\r\n{headers}\r\n".encode())
+        sock.sendall(f"POST {path} HTTP/1.1\r\nHost: x\r\n{headers}\r\n".encode())
         status_line = sock.makefile("rb").readline()
     return int(status_line.split()[1])
 
@@ -222,3 +251,88 @@ def test_events_tail_of_large_file(make_server, run_dir):
     assert len(text) > 256 * 1024  # the tail path is actually taken
     status, _, body = request(base + "/events?n=3")
     assert status == 200 and json.loads(body) == lines[-3:]
+
+
+def post_json(base, path, obj):
+    return request(base + path, data=json.dumps(obj).encode())
+
+
+def test_runs_and_games_get(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    status, ctype, body = request(base + "/runs")
+    assert status == 200 and ctype == "application/json"
+    assert json.loads(body)[0]["id"] == "r1"
+    assert json.loads(request(base + "/games")[2])[0]["playable"] is True
+
+
+def test_create_run_switches_only_when_asked(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    status, _, body = post_json(base, "/runs", {"game": "G", "name": "N", "switch": False})
+    assert status == 200 and json.loads(body)["run"]["id"] == "r2"
+    assert ctl.calls == [("create_run", "G", "N")]
+    status, _, _ = post_json(base, "/runs", {"game": "G", "name": "N", "switch": True})
+    assert status == 200
+    assert ctl.calls[-2:] == [("create_run", "G", "N"), ("switch_run", "r2")]
+
+
+def test_run_actions_forward_arguments(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    assert post_json(base, "/runs/switch", {"id": "r1"})[0] == 200
+    assert post_json(base, "/runs/rename", {"id": "r1", "name": "New"})[0] == 200
+    assert post_json(base, "/runs/archive", {"id": "r1"})[0] == 200
+    assert ctl.calls == [
+        ("switch_run", "r1"), ("rename_run", "r1", "New"), ("archive_run", "r1"),
+    ]
+
+
+def test_run_errors_map_keyerror_404_and_valueerror_400(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    ctl.fail = KeyError("nope")
+    status, _, body = post_json(base, "/runs/switch", {"id": "nope"})
+    assert status == 404 and json.loads(body) == {"error": str(KeyError("nope"))}
+    ctl.fail = ValueError("current run cannot be archived")
+    status, _, body = post_json(base, "/runs/archive", {"id": "r1"})
+    assert status == 400 and json.loads(body) == {"error": "current run cannot be archived"}
+    ctl.fail = ValueError("bad name")
+    assert post_json(base, "/runs", {"game": "G", "name": "", "switch": False})[0] == 400
+
+
+def test_run_bodies_are_validated(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    bad = [
+        ("/runs", {"game": "G"}),                          # no name
+        ("/runs", {"game": 3, "name": "N"}),
+        ("/runs", {"game": "G", "name": "N", "switch": "yes"}),
+        ("/runs/switch", {}),
+        ("/runs/rename", {"id": "r1"}),
+        ("/runs/archive", ["r1"]),
+    ]
+    for path, obj in bad:
+        status, _, _ = post_json(base, path, obj)
+        assert status == 400, (path, obj)
+    assert request(base + "/runs/switch", data=b"{not json")[0] == 400
+    assert request(base + "/runs/switch", data=b"null")[0] == 400
+    assert ctl.calls == []
+
+
+def test_run_bodies_share_the_size_limits(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    assert raw_post_status(base, "Content-Length: -1\r\n", "/runs") == 400
+    assert raw_post_status(base, "Content-Length: 100000000\r\n", "/runs/rename") == 413
+
+
+def test_unknown_run_path_is_404(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    assert post_json(base, "/runs/explode", {})[0] == 404
+
+
+def test_page_has_runs_panel(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    body = request(base + "/")[2]
+    for needle in (b"<h2>Runs</h2>", b"New run", b"/runs/switch", b"/runs/rename",
+                   b"/runs/archive", b"/games"):
+        assert needle in body, needle
