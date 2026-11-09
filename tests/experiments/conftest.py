@@ -17,3 +17,12 @@ def emu_at_start(tmp_path):
     emu.restore(gzip.decompress((INTEGRATION_DIR / "start.state").read_bytes()))  # test-only save state
     yield emu
     emu.close()
+
+
+@pytest.fixture
+def tiny_recording():
+    from pimlo.buttons import Press
+    from pimlo.experiments.record import RecordedStep, Recording
+
+    step = RecordedStep(Press(frozenset({"RIGHT"}), 16, 16), {0xC000: 0}, {0xC000: 1}, b"")
+    return Recording(idle=[{0xC000: 0}, {0xC000: 0}], steps=[step])
