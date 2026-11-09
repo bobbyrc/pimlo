@@ -14,6 +14,7 @@ import pytest
 from PIL import Image
 
 from pimlo import streamer
+from pimlo.audiobus import AudioBus
 from pimlo.config import Settings
 from pimlo.framebus import FrameBus
 from pimlo.streamer import ffmpeg_args, main
@@ -39,6 +40,16 @@ def test_ffmpeg_args_libx264_adds_preset_after_encoder():
     assert args[-1] == "out.flv"
 
 
+def test_ffmpeg_args_game_audio_is_exact():
+    assert ffmpeg_args("rtmp://x/y", 30, "h264_videotoolbox", ("pipe:5", 32768)) == [
+        "ffmpeg", "-hide_banner", "-loglevel", "warning", "-f", "rawvideo", "-pix_fmt", "rgb24",
+        "-s", "1920x1080", "-r", "30", "-i", "-",
+        "-f", "s16le", "-ar", "32768", "-ac", "2", "-i", "pipe:5", "-c:v", "h264_videotoolbox",
+        "-b:v", "4500k", "-maxrate", "4500k", "-bufsize", "9000k", "-g", "60", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-shortest", "-f", "flv", "rtmp://x/y",
+    ]
+
+
 def test_twitch_without_key_exits_2(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(streamer, "load_settings", lambda: Settings(twitch_stream_key=None))
     with pytest.raises(SystemExit) as exc:
@@ -58,6 +69,25 @@ def _start_feed(run_dir):
             i += 1
             bus.write(np.full((144, 160, 3), i % 256, dtype=np.uint8))
             time.sleep(1 / 30)
+
+    feeder = threading.Thread(target=loop, daemon=True)
+    feeder.start()
+    return bus, stop, feeder
+
+
+def _start_tone(run_dir, rate=32768, hz=440.0, chunk=549):
+    """Write a 440 Hz stereo tone to run_dir/audio.bin in real time, on a background thread."""
+    bus = AudioBus(run_dir / "audio.bin", create=True, rate=rate)
+    stop = threading.Event()
+
+    def loop():
+        t = 0
+        while not stop.is_set():
+            idx = np.arange(t, t + chunk)  # sample index keeps the phase continuous across chunks
+            tone = (8000 * np.sin(2 * np.pi * hz * idx / rate)).astype(np.int16)
+            bus.write(np.column_stack([tone, tone]))
+            t += chunk
+            time.sleep(1 / 59.7275)
 
     feeder = threading.Thread(target=loop, daemon=True)
     feeder.start()
@@ -114,6 +144,99 @@ def test_three_second_file_run_is_playable(tmp_path):
 
     avg_ms = float(_wait_log(run / "streamer.log", r"avg_frame_ms=([\d.]+)")[-1])
     print(f"\nmeasured avg frame-loop time at 30 fps: {avg_ms:.2f} ms")
+
+
+def test_audio_pipe_survives_a_dead_ffmpeg(monkeypatch):
+    # ffmpeg died: the read end is gone, so writes and the final flush both fail with EPIPE
+    errors = []
+    monkeypatch.setattr(threading, "excepthook", lambda args: errors.append(args))
+    r, w = os.pipe()
+    os.close(r)
+    pipe = streamer._AudioPipe(w)
+    pipe.put(b"\x00" * 4096)
+    pipe.close()
+    pipe._thread.join(timeout=5)
+    assert not pipe._thread.is_alive()
+    assert errors == []
+
+
+@needs_ffmpeg
+def test_game_audio_run_is_audible_and_locked_to_video(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    out = tmp_path / "tmp" / "out.flv"
+    out.parent.mkdir()
+    (run / "events.jsonl").write_text(json.dumps({"t": time.time(), "kind": "start"}) + "\n")
+    bus, stop, feeder = _start_feed(run)
+    tone, tone_stop, tone_feeder = _start_tone(run)
+    try:
+        proc = subprocess.run(_cli(run, out, 3), capture_output=True, text=True, timeout=60, check=False)
+    finally:
+        stop.set()
+        feeder.join()
+        bus.close()
+        tone_stop.set()
+        tone_feeder.join()
+        tone.close()
+    assert proc.returncode == 0, proc.stderr
+    assert "audio game rate=32768" in (run / "streamer.log").read_text()
+
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,sample_rate",
+         "-of", "json", str(out)],
+        capture_output=True, text=True, check=True,
+    )
+    streams = json.loads(probe.stdout)["streams"]
+    audio = [s for s in streams if s["codec_type"] == "audio"]
+    assert audio and audio[0]["sample_rate"] == "44100"
+
+    pcm = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(out), "-f", "s16le", "-ac", "1", "-ar", "44100", "-"],
+        capture_output=True, check=True,
+    ).stdout
+    samples = np.frombuffer(pcm, dtype="<i2").astype(np.float64)
+    rms = float(np.sqrt(np.mean(samples[44100:88200] ** 2)))  # 1.0 s to 2.0 s
+    print(f"\nmeasured game-audio RMS 1.0-2.0 s: {rms:.0f} (silence is ~0)")
+    assert rms > 2000
+
+    audio_s = len(samples) / 44100
+    frames = subprocess.run(
+        ["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0",
+         "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(out)],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    video_s = int(frames) / 30
+    print(f"measured audio {audio_s:.3f} s vs video {video_s:.3f} s (diff {abs(audio_s - video_s):.3f} s)")
+    assert abs(audio_s - video_s) < 0.25
+
+
+@needs_ffmpeg
+def test_slow_frames_do_not_slow_the_stream(tmp_path, monkeypatch):
+    # ffmpeg stamps frames by count, so a 3 s run must deliver ~90 frames or viewers see slow motion
+    run = tmp_path / "run"
+    run.mkdir()
+    out = tmp_path / "out.flv"
+    (run / "events.jsonl").write_text(json.dumps({"t": time.time(), "kind": "start"}) + "\n")
+    real_compose = streamer.compose
+    calls = 0
+
+    def slow_compose(panels, frame):
+        nonlocal calls
+        calls += 1
+        if calls % 5 == 0:
+            time.sleep(0.045)  # one frame in five overruns its 33 ms slot
+        return real_compose(panels, frame)
+
+    monkeypatch.setattr(streamer, "compose", slow_compose)
+    bus, stop, feeder = _start_feed(run)
+    try:
+        main(["--run-dir", str(run), "--fps", "30", "--out", str(out), "--encoder", "libx264", "--seconds", "3"])
+    finally:
+        stop.set()
+        feeder.join()
+        bus.close()
+    frames = int(re.findall(r"stopped frames=(\d+)", (run / "streamer.log").read_text())[-1])
+    assert frames >= 85, f"delivered {frames} frames in 3 s; 30 fps needs ~90"
 
 
 PARENT_CODE = (

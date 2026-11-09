@@ -3,11 +3,12 @@
 Other threads submit presses and requests, and read the latest published observation.
 """
 
+import logging
 import threading
 import time
 from collections import deque
 from concurrent.futures import Future
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -32,10 +33,12 @@ class Observation:
 
 
 class GameLoop:
-    def __init__(self, emu, realtime: bool = True, publish_memory_every: int = 1):
+    def __init__(self, emu, realtime: bool = True, publish_memory_every: int = 1,
+                 audio_sink: Callable[[np.ndarray], None] | None = None):
         self.emu = emu
         self.realtime = realtime
         self.publish_memory_every = publish_memory_every
+        self.audio_sink = audio_sink
         self.thread_ident: int | None = None
         self._lock = threading.Lock()
         # (buttons, (source, press) on a press's first frame else None)
@@ -157,6 +160,12 @@ class GameLoop:
                 if first:
                     self._log.append((frame_no, *first))
             self.emu.step(buttons)
+            if self.audio_sink is not None:
+                try:
+                    self.audio_sink(self.emu.audio())
+                except Exception:
+                    self.audio_sink = None  # stream audio must never stop the game
+                    logging.getLogger(__name__).exception("audio_sink_failed")
             frame_no += 1
             self._publish(frame_no)
             if self.realtime:

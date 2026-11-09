@@ -5,10 +5,13 @@ for tests. If ffmpeg dies, this process logs its exit code and starts a new one 
 """
 
 import argparse
+import contextlib
 import os
+import queue
 import signal
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import replace
 from datetime import datetime
@@ -18,6 +21,7 @@ from subprocess import DEVNULL, PIPE
 import numpy as np
 from PIL import Image
 
+from pimlo.audiobus import AudioBus
 from pimlo.config import load_settings
 from pimlo.framebus import FrameBus
 from pimlo.overlay import EventFollower, compose, render_panels
@@ -25,13 +29,22 @@ from pimlo.overlay import EventFollower, compose, render_panels
 TWITCH_LOG_TARGET = "rtmp://live.twitch.tv/app/<redacted>"  # the real URL holds the stream key
 BACKOFF_START, BACKOFF_MAX, HEALTHY_S = 2.0, 60.0, 300.0
 POLL_EVERY_S, JPG_EVERY_S, STOP_WAIT_S, BUS_WAIT_S, PARENT_EVERY_S = 0.5, 2.0, 5.0, 30.0, 1.0
+CATCHUP_MAX_S, STATS_EVERY_S = 2.0, 600.0
 
 
-def ffmpeg_args(out: str, fps: int, encoder: str) -> list[str]:
+def ffmpeg_args(out: str, fps: int, encoder: str, audio: tuple[str, int] | None = None) -> list[str]:
+    """audio=(url, rate) reads game sound as raw s16le stereo; None means a silent track."""
+    if audio is None:
+        audio_in = ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
+        audio_out = []
+    else:
+        url, rate = audio
+        audio_in = ["-f", "s16le", "-ar", str(rate), "-ac", "2", "-i", url]
+        audio_out = ["-ar", "44100"]  # Twitch-friendly output rate
     args = [
         "ffmpeg", "-hide_banner", "-loglevel", "warning",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "1920x1080", "-r", str(fps), "-i", "-",
-        "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+        *audio_in,
         "-c:v", encoder,
     ]
     if encoder == "libx264":
@@ -39,7 +52,7 @@ def ffmpeg_args(out: str, fps: int, encoder: str) -> list[str]:
     args += [
         "-b:v", "4500k", "-maxrate", "4500k", "-bufsize", "9000k",
         "-g", str(fps * 2), "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "128k", "-shortest", "-f", "flv", out,
+        "-c:a", "aac", "-b:a", "128k", *audio_out, "-shortest", "-f", "flv", out,
     ]
     return args
 
@@ -52,6 +65,44 @@ class _Log:
 
     def __call__(self, msg: str) -> None:
         self.f.write(f"{datetime.now().astimezone().isoformat(timespec='seconds')} {msg}\n")
+
+
+class _AudioPipe:
+    """Writes game audio to ffmpeg on its own thread: one thread writing both ffmpeg inputs can deadlock."""
+
+    def __init__(self, fd: int) -> None:
+        self._fd = fd
+        self._q: queue.Queue = queue.Queue(maxsize=90)  # 3 s of chunks
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        f = open(self._fd, "wb")  # noqa: SIM115 - closed in finally
+        try:
+            while (chunk := self._q.get()) is not None:
+                f.write(chunk)
+                f.flush()
+        except OSError:
+            pass  # ffmpeg closed its end; the stall handling restarts it
+        finally:
+            # EOF tells ffmpeg the audio has ended; after a broken pipe, the flush on close fails again
+            with contextlib.suppress(OSError):
+                f.close()
+
+    def put(self, data: bytes) -> None:
+        try:
+            self._q.put_nowait(data)
+        except queue.Full:
+            pass  # ffmpeg has not read audio for 3 s, so it is broken and the restart path handles it
+
+    def close(self) -> None:
+        try:
+            self._q.put_nowait(None)
+        except queue.Full:
+            with contextlib.suppress(queue.Empty):  # the writer may have just drained it
+                self._q.get_nowait()
+            self._q.put_nowait(None)
+        self._thread.join(timeout=STOP_WAIT_S)
 
 
 def _reap(proc: subprocess.Popen) -> int:
@@ -88,29 +139,60 @@ def _open_bus(run_dir: Path, log: _Log) -> FrameBus:
             time.sleep(0.2)
 
 
+def _open_audio(run_dir: Path) -> AudioBus | None:
+    path = run_dir / "audio.bin"
+    if not path.exists():
+        return None
+    bus = AudioBus(path, create=False)
+    if bus.rate == 0:  # the game has not started writing yet
+        bus.close()
+        return None
+    return bus
+
+
 class _Streamer:
     def __init__(self, args: argparse.Namespace, out: str, run_dir: Path, log: _Log) -> None:
         self.args, self.out, self.run_dir, self.log = args, out, run_dir, log
-        self.argv = ffmpeg_args(out, args.fps, args.encoder)
+        self.abus: AudioBus | None = None
         self.proc: subprocess.Popen | None = None
+        self._audio: _AudioPipe | None = None
+        self._sent = 0  # video frames written to the current ffmpeg
         self.started_at = 0.0
         self.retry_at = 0.0
         self.backoff = BACKOFF_START
 
     def _start(self, now: float) -> None:
         self.started_at = now
+        r = w = None
+        audio = None
+        if self.abus is not None:
+            r, w = os.pipe()
+            audio = (f"pipe:{r}", self.abus.rate)
+        argv = ffmpeg_args(self.out, self.args.fps, self.args.encoder, audio)
         try:
             self.proc = subprocess.Popen(
-                self.argv,
+                argv,
                 stdin=PIPE,
                 stdout=DEVNULL,
                 stderr=DEVNULL if self.args.twitch else self.log.f,  # ffmpeg may echo the URL
+                pass_fds=() if r is None else (r,),
             )
         except OSError as e:
             self.log(f"ffmpeg start failed: {e}")
+            for fd in (r, w):
+                if fd is not None:
+                    os.close(fd)
             self._schedule_restart(now)
             return
+        if r is not None:
+            os.close(r)  # ffmpeg holds its own copy now
+            self._audio, self._sent = _AudioPipe(w), 0
         self.log(f"ffmpeg started pid={self.proc.pid}")
+
+    def _close_audio(self) -> None:
+        if self._audio is not None:
+            self._audio.close()
+            self._audio = None
 
     def _schedule_restart(self, now: float) -> None:
         self.proc = None
@@ -120,12 +202,15 @@ class _Streamer:
         self.backoff = min(self.backoff * 2, BACKOFF_MAX)
 
     def _ffmpeg_died(self, now: float) -> None:
+        self._close_audio()
         code = _reap(self.proc)
         self.log(f"ffmpeg exited {code}")
         self._schedule_restart(now)
 
     def run(self, seconds: float | None) -> None:
         bus = _open_bus(self.run_dir, self.log)
+        self.abus = _open_audio(self.run_dir)
+        self.log(f"audio game rate={self.abus.rate}" if self.abus else "audio silent")
         follower = EventFollower(self.run_dir)
         target = TWITCH_LOG_TARGET if self.args.twitch else self.out
         self.log(f"start fps={self.args.fps} encoder={self.args.encoder} target={target}")
@@ -137,6 +222,8 @@ class _Streamer:
         look_key = look_png = None
         last_render = last_poll = last_jpg = last_parent = float("-inf")
         frames, work_s = 0, 0.0
+        run_t0 = last_stats = time.monotonic()
+        stats_frames = 0
         next_tick = time.monotonic()
         try:
             while time.monotonic() < t_end:
@@ -174,6 +261,13 @@ class _Streamer:
                             self.proc.stdin.write(composed.tobytes())
                         except OSError:  # BrokenPipeError is an OSError
                             self._ffmpeg_died(now)
+                        else:
+                            if self._audio is not None:
+                                # ffmpeg stamps audio by count, so each video frame gets exactly its share
+                                rate, fps = self.abus.rate, self.args.fps
+                                n = (self._sent + 1) * rate // fps - self._sent * rate // fps
+                                self._audio.put(self.abus.read(n).tobytes())
+                                self._sent += 1
 
                 if now - last_jpg >= JPG_EVERY_S:
                     last_jpg = now
@@ -187,15 +281,26 @@ class _Streamer:
                 delay = next_tick - time.monotonic()
                 if delay > 0:
                     time.sleep(delay)
-                else:
-                    next_tick = time.monotonic()  # behind schedule: skip ahead, do not burst
+                elif delay < -CATCHUP_MAX_S:
+                    # ffmpeg stamps frames by count: a skipped tick makes the stream run slow and viewers rebuffer.
+                    self.log(f"fell behind {-delay:.1f} s; skipping ahead")
+                    next_tick = time.monotonic()
+                # small overrun: no sleep, so later frames catch up to the schedule
+                if now - last_stats >= STATS_EVERY_S:
+                    self.log(f"stats frames={frames} fps={(frames - stats_frames) / (now - last_stats):.2f}")
+                    last_stats, stats_frames = now, frames
         finally:
             if self.proc is not None:
+                self._close_audio()
                 code = _reap(self.proc)
                 self.log(f"ffmpeg exited {code}")
             avg_ms = work_s / frames * 1000 if frames else 0.0
-            self.log(f"stopped frames={frames} avg_frame_ms={avg_ms:.2f}")
+            elapsed = time.monotonic() - run_t0
+            fps = frames / elapsed if elapsed > 0 else 0.0
+            self.log(f"stopped frames={frames} avg_frame_ms={avg_ms:.2f} fps={fps:.2f}")
             bus.close()
+            if self.abus is not None:
+                self.abus.close()
 
 
 def main(argv: list[str] | None = None) -> None:

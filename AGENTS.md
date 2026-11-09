@@ -110,6 +110,9 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     A…" and "Press B…" are different facts).
 - **Frame bus:** never truncate `frame.bin` while a reader has it mapped (SIGBUS). The writer only
   grows the file and zeroes the header.
+- **Stream audio:** the game loop writes samples to `runs/<id>/audio.bin`; the streamer is the
+  clock and writes exactly rate/fps samples per video frame through a writer thread (one thread
+  writing both ffmpeg pipes can deadlock).
 - **Child processes:** the streamer exits when its parent changes (otherwise an orphan keeps the
   Twitch connection and the next ffmpeg exits 251 — Twitch allows one connection per key). The
   service waits 12 s before SIGKILL so the streamer can reap ffmpeg first.

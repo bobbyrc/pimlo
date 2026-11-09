@@ -232,8 +232,10 @@ The living tracker is `tasks/todo.md`. Highlights:
 - **No console reset:** stable-retro exposes none that keeps the battery save. Options:
   power-cycle with save carry-over, or add `retro_reset` to the binding.
 - **Empty-frame streamer crash:** guarded at three layers; root cause never reproduced.
-- Polish: collapse repeated fast entries in the overlay's action log, game audio (stream is
-  silent), admin page and overlay had no design-review round.
+- Game audio: the stream carries the game's sound from `runs/<id>/audio.bin`; if that file is
+  absent the stream falls back to silence.
+- Polish: collapse repeated fast entries in the overlay's action log, admin page and overlay had
+  no design-review round.
 
 ## Repository map
 
