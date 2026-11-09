@@ -277,6 +277,10 @@ slow brain, teal = fast brain.
   brain abstains. Laya's real usefulness gets reported after measuring; it is not a v1 gate.
 - **Switching models:** the admin UI changes which endpoint/model the bot calls. Making another
   model available on aspen (download, serve) is a deployment step, not an admin-UI feature.
+- **Hot-swapping models (owner, 2026-11-09):** the admin UI hot-swaps the model for each role
+  (slow brain, escalation, fast vision when used) from the vision-capable models aspen's LM Studio
+  lists, with no bot restart: the next call uses the new model. Bonsai is the default, not a
+  requirement; other local models on aspen are fair game and get measured the same way.
 - **Stream audio:** game audio on. Nintendo's game content guidelines allow streaming gameplay
   with its audio.
 - **Plan 1 code:** the planner client built in Plan 1 is the slow-brain client; the Laya client is
