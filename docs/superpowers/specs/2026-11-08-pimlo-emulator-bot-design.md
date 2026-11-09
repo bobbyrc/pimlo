@@ -55,7 +55,7 @@ specific to Pokémon.
 | Its own notebook | Yes — it is the only place game knowledge lives |
 | Owner's rules: it is playing a video game on a console with these buttons; its name is "pimlo" whenever a game asks; save your progress regularly; mistakes stand, there are no do-overs | Yes — these are rules, not hints |
 | Generic aids that know nothing about any game: a faint grid overlay on screenshots sent to the slow brain, and a "screen changed / didn't change" signal | Yes (owner's decision, after research) |
-| A stuck flag: generic counters (same buttons repeated, screen unchanged, named values unchanged) that only force a fresh slow-brain look — the code never picks moves | Yes (owner's decision) |
+| A stuck flag: generic counters (same buttons repeated, screen unchanged, named values unchanged) that only force a fresh slow-brain turn — the code never picks moves | Yes (owner's decision) |
 | Button routines the slow brain wrote into its notebook as text, replayed by name | Yes, text only — no code written by the bot (owner's decision) |
 | The game's title, any walkthrough, labelled memory, goal lists, our routines, game-aware helpers | No |
 
@@ -128,7 +128,7 @@ Turns raw memory into something a model can read, with no knowledge of any game:
   filtered out by a generic rule (change rate), because they would drown everything else. *My call.*
 - **Named values:** reads the addresses the notebook has given names to, for the fast brain.
 - **Raw reads on request:** returns the raw bytes of any address ranges the slow brain asks for
-  (owner's decision: Bonsai may look at memory directly whenever it wants), capped at 2 KB per look
+  (owner's decision: Bonsai may look at memory directly whenever it wants), capped at 2 KB per turn
   to keep its prompt manageable. *Cap is my call.*
 
 ### 3. Notebook (generic; written only by the bot)
@@ -143,9 +143,9 @@ connect, lessons (what worked, what didn't), the current goal and plan, and **fa
 
 Called on a timer (cadence set from measured latency), when the fast brain has no question to ask
 or keeps abstaining, and after a run of fast steps. It receives the notebook, a screenshot, the
-memory diff since its last look, the raw bytes it asked for last time, and the recent action log.
+memory diff since its last turn, the raw bytes it asked for last time, and the recent action log.
 It returns (JSON schema): notebook edits, a short reasoning text for the overlay, the next few
-**button presses** to make now, any **memory ranges** it wants to see raw on its next look, and
+**button presses** to make now, any **memory ranges** it wants to see raw on its next turn, and
 optionally a fast-brain question to put in charge. Calls are asynchronous with a hard deadline;
 invalid responses are discarded and logged. While it thinks, the game keeps running.
 
@@ -163,7 +163,7 @@ progress toward food.") and Laya picks from those. Here, **Bonsai writes the con
 question, a state line and a description per option, with **live slots** filled from named memory
 values every step (e.g. `RIGHT: x {x}→{x+1}, target x {tx}`), plus a generic per-option fact the bot
 tracks itself: what happened the last time that button was pressed here (named values changed or
-not). Bonsai rewrites this context whenever it looks, and especially when Laya abstains or nothing
+not). Bonsai rewrites this context on every turn, and especially when Laya abstains or nothing
 changes for a while. The slot filling is plain substitution of values Bonsai named; it knows nothing
 about any game. *My call.*
 
@@ -213,7 +213,7 @@ slow brain, teal = fast brain.
 
 - **Left — Slow brain (Bonsai 2 27B · aspen):** current goal and reasoning (its own words);
   thumbnail of the screenshot it was shown; thinking time; tokens/s; prompt size; LAN round-trip;
-  countdown to its next look.
+  countdown to its next turn.
 - **Right — Fast brain (Laya · Neural Engine):** the question the slow brain wrote, option
   probabilities as bars, prompt fill (n/96), confidence, latency, calls/min, sparkline.
 - **Bottom — "What pimlo has figured out":** its memory-map guesses (address → its meaning), shown
@@ -252,12 +252,12 @@ slow brain, teal = fast brain.
   ~2 s per step); under "stream the struggle" the design keeps screen-first anyway and accepts it.
   Plan 2b feeds the slow brain the screenshot first, plus memory diffs and its notebook.
 - **Slow brain defaults to Bonsai 2 9B; Bonsai 2 27B is called only when the bot is particularly
-  stuck** (owner's decision, 2026-11-09, after 27B looks took minutes). *My call for the trigger:*
-  escalate when the stuck flag trips twice in a row without the 9B's fresh look producing progress
+  stuck** (owner's decision, 2026-11-09, after 27B turns took minutes). *My call for the trigger:*
+  escalate when the stuck flag trips twice in a row without the 9B's fresh turn producing progress
   (a named value changing or a new screen); the 27B reads and writes the same notebook. Both run
   with thinking **off** (LM Studio accepts only on/off; "medium" was silently ignored).
 - After the research report (`reports/LLM agents playing Pokémon.md`): a code-raised stuck flag that
-  only forces a fresh slow-brain look; bot-written text routines replayed by name (no bot-written
+  only forces a fresh slow-brain turn; bot-written text routines replayed by name (no bot-written
   code); a grid overlay on slow-brain screenshots and a screen-changed signal.
 
 ## My calls (owner to check)
@@ -307,5 +307,5 @@ slow brain, teal = fast brain.
    bot-style questions (direction choices from named values) before relying on it.
 3. **Memory noise:** Game Boy RAM changes constantly; the diff filter decides whether the slow
    brain can see cause and effect at all.
-4. **Bonsai latency:** sets how often the slow brain looks and how fast the bot moves early on.
+4. **Bonsai latency:** sets how often the slow brain takes a turn and how fast the bot moves early on.
 5. **Memory on apple:** 16 GB with ~63% already in use.

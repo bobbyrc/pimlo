@@ -40,9 +40,10 @@ import threading
 import time
 from pathlib import Path
 
-TURN_EVENT = (
-    "look"  # events.jsonl kind of one bot turn; rename here if the bot renames it
-)
+TURN_EVENT = "turn"  # events.jsonl kind of one bot turn
+# Kinds written before the look -> turn rename; parse_events maps them, writers never do.
+OLD_KINDS = {"look_start": "turn_start", "look": "turn", "look_failed": "turn_failed",
+             "look_discarded": "turn_discarded", "look_png_failed": "turn_png_failed"}
 RUN_ID = "first-run-20261109-070832"  # live run on apple, read by the latency guard
 APPLE_EVENTS = f".local/share/pimlo/runs/{RUN_ID}/events.jsonl"
 GUARD_FACTOR = 2.0  # fail when recent latency > GUARD_FACTOR * baseline
@@ -92,6 +93,8 @@ def parse_events(text: str) -> list[dict]:
         except ValueError:
             continue
         if isinstance(e, dict):
+            if isinstance(e.get("kind"), str):
+                e["kind"] = OLD_KINDS.get(e["kind"], e["kind"])
             out.append(e)
     return out
 
@@ -464,10 +467,10 @@ def selftest() -> None:
 
     # turn counting
     events = [
-        {"t": 1, "kind": "look", "escalated": True},
+        {"t": 1, "kind": "turn", "escalated": True},
         {"t": 2, "kind": "stuck"},
-        {"t": 3, "kind": "look", "escalated": False},
-        {"t": 5, "kind": "look", "escalated": True},
+        {"t": 3, "kind": "turn", "escalated": False},
+        {"t": 5, "kind": "turn", "escalated": True},
     ]
     s = turn_stats(events, 2.5, 5)
     assert s == {
@@ -483,8 +486,8 @@ def selftest() -> None:
 
     # latency parsing and guard
     text = (
-        '{"t": 100, "kind": "look", "latency_s": 2.0}\nnot json\n[1]\n'
-        '{"t": 200, "kind": "look", "latency_s": true}\n{"t": 300, "kind": "look", "latency_s": 4}\n'
+        '{"t": 100, "kind": "turn", "latency_s": 2.0}\nnot json\n[1]\n'
+        '{"t": 200, "kind": "turn", "latency_s": true}\n{"t": 300, "kind": "turn", "latency_s": 4}\n'
     )
     assert parse_latencies(text) == [(100.0, 2.0), (300.0, 4.0)], parse_latencies(text)
     assert latency_guard(10, 19) is True
@@ -521,6 +524,16 @@ def selftest() -> None:
     assert not has_resume('{"t": 1, "kind": "start"}\nnot json\n')
     assert not has_resume('{"t": 2, "kind": "resu')  # torn last line
     assert not has_resume("")
+
+    # a run written before the rename: old kind names read the same as new ones
+    new = [{"t": 1, "kind": "turn", "escalated": True}, {"t": 2, "kind": "turn_failed"},
+           {"t": 3, "kind": "turn_start"}, {"t": 4, "kind": "turn", "escalated": False}]
+    old = [{"t": 1, "kind": "look", "escalated": True}, {"t": 2, "kind": "look_failed"},
+           {"t": 3, "kind": "look_start"}, {"t": 4, "kind": "turn", "escalated": False}]
+    old_text = "\n".join(json.dumps(e) for e in old)
+    assert parse_events(old_text) == new, parse_events(old_text)
+    assert turn_stats(parse_events(old_text), 2.5, 4) == turn_stats(new, 2.5, 4)
+    assert turn_stats(parse_events(old_text), 2.5, 4)["turns_total"] == 2
 
     # --expect-start parsing
     assert parse_expect("0,16,3") == [0, 16, 3]

@@ -1,6 +1,6 @@
-"""Bot orchestrator: game thread + slow looks on a worker thread + fast presses between them.
+"""Bot orchestrator: game thread + slow turns on a worker thread + fast presses between them.
 
-Time-based settings (look_every_s, snapshot_every_s, duration) are measured in game time
+Time-based settings (turn_every_s, snapshot_every_s, duration) are measured in game time
 (frames / FPS) so a fast-mode run behaves like a real-time one; backoff is wall time.
 Knows nothing about any game.
 """
@@ -28,7 +28,7 @@ from pimlo.screen import grid_png
 from pimlo.runtime import FPS, GameLoop, GameLoopError
 from pimlo.notebook import Notebook, describe_op
 from pimlo.progress import ProgressCollector, load_probe
-from pimlo.slow_brain import PRESS_HISTORY_TURNS, LookInput, Turn, serve_reads
+from pimlo.slow_brain import PRESS_HISTORY_TURNS, TurnInput, Turn, serve_reads
 from pimlo.stuck import StuckFlag
 
 KEEP_SNAPSHOTS = 3
@@ -36,7 +36,7 @@ EVENTS_MAX_BYTES = 50_000_000
 BACKOFF_START_S, BACKOFF_MAX_S = 5.0, 60.0
 OPERATOR_FILE, OPERATOR_LOAD = "operator.jsonl", 50  # the operator chat log, and how much of it is loaded
 CHAT_MAX_CHARS = 1000
-MAX_PENDING, MAX_PER_LOOK, MAX_CARRIES = 20, 5, 3  # operator queue: total, per look, failed looks before history
+MAX_PENDING, MAX_PER_TURN, MAX_CARRIES = 20, 5, 3  # operator queue: total, per turn, failed turns before history
 
 
 def _fmt(press, source: str) -> str:
@@ -45,7 +45,7 @@ def _fmt(press, source: str) -> str:
 
 def _submit_daemon(fn, *args) -> Future:
     """Run fn(*args) on a daemon thread. A daemon thread does not hold the process open at exit,
-    so a look still running when the service stops cannot delay the exit."""
+    so a turn still running when the service stops cannot delay the exit."""
     fut: Future = Future()
 
     def run() -> None:
@@ -54,13 +54,13 @@ def _submit_daemon(fn, *args) -> Future:
         except BaseException as e:  # never leave the future unresolved
             fut.set_exception(e)
 
-    threading.Thread(target=run, name="pimlo-look", daemon=True).start()
+    threading.Thread(target=run, name="pimlo-turn", daemon=True).start()
     return fut
 
 
 class Bot:
     def __init__(self, emu, slow_brain, fast_loop, run_dir: Path, realtime: bool = True,
-                 look_every_s: float = 30.0, snapshot_every_s: float = 300.0,
+                 turn_every_s: float = 30.0, snapshot_every_s: float = 300.0,
                  stuck: StuckFlag | None = None,
                  frame_sink: Callable[[np.ndarray], None] | None = None,
                  audio_sink: Callable[[np.ndarray], None] | None = None,
@@ -70,24 +70,24 @@ class Bot:
         self.progress = ProgressCollector(
             self.run_dir, progress_probe,
             on_error=lambda msg: self._event_quiet("progress_failed", error=msg))
-        self.look_every_s, self.snapshot_every_s = look_every_s, snapshot_every_s
+        self.turn_every_s, self.snapshot_every_s = turn_every_s, snapshot_every_s
         self.loop = GameLoop(emu, realtime=realtime, audio_sink=audio_sink)
         self.notebook = Notebook()
         self.stuck = stuck or StuckFlag()
         self.frame_sink = frame_sink
         self._cmds: queue.SimpleQueue = queue.SimpleQueue()
         self._paused = False
-        self._look_now = False
+        self._turn_now = False
         self._started_t = time.time()
         self._stop = threading.Event()
         self._started = False
-        # look state
-        self._look: Future | None = None
-        self._look_escalated = False
-        self._discard_look = False  # a look that was in flight at pause is dropped when it finishes
-        self._last_look_t = -1e18
-        self._prev_look_memory: dict[int, int] | None = None
-        self._last_look_sig: str | None = None
+        # turn state
+        self._turn_future: Future | None = None
+        self._turn_escalated = False
+        self._discard_turn = False  # a turn that was in flight at pause is dropped when it finishes
+        self._last_turn_t = -1e18
+        self._prev_turn_memory: dict[int, int] | None = None
+        self._last_turn_sig: str | None = None
         self._recent: deque = deque(maxlen=20)
         self._turns: deque[Turn] = deque(maxlen=PRESS_HISTORY_TURNS)
         self._feedback: list[str] = []
@@ -107,7 +107,7 @@ class Bot:
         self._screens_seen_total = 0  # never reset, unlike _seen_sigs
         # operator chat: _chat holds dicts {"t", "from", "text"}; pending/inflight hold the same dicts
         self._chat, self._operator_pending = self._load_chat()
-        self._operator_inflight: list[dict] = []  # handed to the look now running
+        self._operator_inflight: list[dict] = []  # handed to the turn now running
 
     # -- public ---------------------------------------------------------------------------
     def stop(self) -> None:
@@ -120,7 +120,7 @@ class Bot:
     def status(self) -> dict:
         s = getattr(self.slow_brain, "settings", None)
         return {
-            "frame_no": self._last_frame_no, "paused": self._paused, "look_in_flight": self._look is not None,
+            "frame_no": self._last_frame_no, "paused": self._paused, "turn_in_flight": self._turn_future is not None,
             "fails": self._fails, "slow_model": getattr(s, "slow_model", None),
             "escalation_model": getattr(s, "escalation_model", None),
             "fast_enabled": self.fast_loop is not None, "started_t": self._started_t,
@@ -242,10 +242,10 @@ class Bot:
         if self.stuck.tripped():
             self._stuck_pending = True
             self._event("stuck")
-        if self._look is not None and self._look.done():
-            self._finish_look(obs)
-        if self._look is None and self._want_look(obs, t):
-            self._start_look(obs, t)
+        if self._turn_future is not None and self._turn_future.done():
+            self._finish_turn(obs)
+        if self._turn_future is None and self._want_turn(obs, t):
+            self._start_turn(obs, t)
             return
         if self.fast_loop and self.notebook.fast and not self._handed_back and self.loop.pending() == 0:
             self._fast_step(obs)
@@ -272,7 +272,7 @@ class Bot:
                   and isinstance(e.get("t"), (int, float))):
                 entries.append(e)
         pending = [e for e in entries if e["from"] == "operator" and e["t"] > upto][-MAX_PENDING:]
-        chat.extend(entries)  # the same dicts as pending, so a look's history can skip them by identity
+        chat.extend(entries)  # the same dicts as pending, so a turn's history can skip them by identity
         return chat, pending
 
     def _append_chat_line(self, entry: dict) -> None:
@@ -297,8 +297,8 @@ class Bot:
             self._event_quiet("operator_dropped", text=old["text"])
 
     def _requeue(self, inflight: list[dict], failed: bool) -> None:
-        """Put back at the front the messages a look did not deliver. After MAX_CARRIES failed looks
-        a message leaves the queue, so one bad message cannot block every look."""
+        """Put back at the front the messages a turn did not deliver. After MAX_CARRIES failed turns
+        a message leaves the queue, so one bad message cannot block every turn."""
         keep = []
         for e in inflight:
             if failed:
@@ -335,14 +335,14 @@ class Bot:
     def _apply_command(self, name: str, args: dict) -> None:
         if name == "pause":
             self._paused = True
-            self._discard_look = self._look is not None
+            self._discard_turn = self._turn_future is not None
             self.loop.clear_queue()
             self._event("paused")
         elif name == "resume":
             self._paused = False
             self._event("resumed_play")
-        elif name == "look_now":
-            self._look_now = True
+        elif name == "turn_now":
+            self._turn_now = True
         elif name == "reset":
             self._event("command_failed", name=name, error="console reset not supported by this emulator yet")
         elif name == "set_models":
@@ -355,7 +355,7 @@ class Bot:
             self._operator_pending.append(self._record("operator", text))
             self._trim_pending()
             self._event("operator", text=text)
-            self._look_now = True  # react on the very next turn
+            self._turn_now = True  # react on the very next turn
         else:
             self._event("command_failed", name=name, error="unknown command")
 
@@ -392,54 +392,54 @@ class Bot:
         if self._fresh and not new:
             self.stuck.on_progress()
 
-    def _want_look(self, obs, t: float) -> bool:
-        if time.monotonic() < self._retry_at:  # backoff after a failed look holds even for look_now
+    def _want_turn(self, obs, t: float) -> bool:
+        if time.monotonic() < self._retry_at:  # backoff after a failed turn holds even for turn_now
             return False
-        if self._look_now:
+        if self._turn_now:
             return True
         fast_active = self.fast_loop is not None and self.notebook.fast is not None
         return (
             (self.loop.pending() == 0 and not fast_active)
             or self._stuck_pending
-            or t - self._last_look_t >= self.look_every_s
+            or t - self._last_turn_t >= self.turn_every_s
             or self._handed_back
         )
 
-    def _start_look(self, obs, t: float) -> None:
+    def _start_turn(self, obs, t: float) -> None:
         stuck_escalate = self._stuck_pending and self.stuck.escalate()
         if stuck_escalate:
             self.notebook.halve_votes()  # a long stuck stretch wears down the entries that led there
         stuck = self._stuck_pending
-        self._stuck_pending = self._handed_back = self._look_now = False
-        self._last_look_t = t
-        new, self._operator_pending = self._operator_pending[:MAX_PER_LOOK], self._operator_pending[MAX_PER_LOOK:]
+        self._stuck_pending = self._handed_back = self._turn_now = False
+        self._last_turn_t = t
+        new, self._operator_pending = self._operator_pending[:MAX_PER_TURN], self._operator_pending[MAX_PER_TURN:]
         self._operator_inflight = new
         escalate = stuck_escalate or bool(new)  # operator turns get the stronger model too
-        self._look_escalated = escalate
+        self._turn_escalated = escalate
         if escalate:
             self._event("escalate", **({"reason": "operator"} if new else {}))
         s = getattr(self.slow_brain, "settings", None)
         model = getattr(s, "escalation_model" if escalate else "slow_model", None)
-        screen_changed = self._last_sig != self._last_look_sig
-        self._event("look_start", model=model, escalated=escalate, screen_changed=screen_changed)
+        screen_changed = self._last_sig != self._last_turn_sig
+        self._event("turn_start", model=model, escalated=escalate, screen_changed=screen_changed)
         try:
-            png = self.run_dir / "look.png"
-            tmp = png.with_name("look.tmp.png")
+            png = self.run_dir / "turn.png"
+            tmp = png.with_name("turn.tmp.png")
             tmp.write_bytes(grid_png(obs.frame))
             os.replace(tmp, png)
-        except Exception as e:  # the debug image must not stop the look
-            self._event_quiet("look_png_failed", error=repr(e))
+        except Exception as e:  # the debug image must not stop the turn
+            self._event_quiet("turn_png_failed", error=repr(e))
         memory = dict(obs.memory)
         new_ids = {id(e) for e in new}
         history = [e for e in self._chat if id(e) not in new_ids]
         latest = "" if new else next((e["text"] for e in reversed(self._chat) if e["from"] == "operator"), "")
-        if self._turns and self._turns[-1].screen_changed is None:  # the screen since that look is now known
+        if self._turns and self._turns[-1].screen_changed is None:  # the screen since that turn is now known
             self._turns[-1] = dataclasses.replace(self._turns[-1], screen_changed=screen_changed)
-        inp = LookInput(
+        inp = TurnInput(
             obs=obs,
-            previous_memory=self._prev_look_memory,
+            previous_memory=self._prev_turn_memory,
             recent_memory=list(self._recent),
-            notebook=copy.deepcopy(self.notebook),  # the fast loop may edit ours while the look runs
+            notebook=copy.deepcopy(self.notebook),  # the fast loop may edit ours while the turn runs
             actions=list(self._actions),
             screen_changed=screen_changed,
             stuck=stuck,
@@ -451,18 +451,18 @@ class Bot:
             operator_latest=latest,
             run_dir=self.run_dir,
         )
-        self._last_look_sig, self._prev_look_memory = self._last_sig, memory
+        self._last_turn_sig, self._prev_turn_memory = self._last_sig, memory
         self._recent.append(memory)
         self._reads, self._feedback = [], []
-        self._look = _submit_daemon(self.slow_brain.look, inp, escalate)
+        self._turn_future = _submit_daemon(self.slow_brain.take_turn, inp, escalate)
 
-    def _finish_look(self, obs) -> None:
-        fut, self._look = self._look, None
+    def _finish_turn(self, obs) -> None:
+        fut, self._turn_future = self._turn_future, None
         inflight, self._operator_inflight = self._operator_inflight, []
-        if self._discard_look:  # paused while this look ran: its presses describe an old screen
-            self._discard_look = False
+        if self._discard_turn:  # paused while this turn ran: its presses describe an old screen
+            self._discard_turn = False
             self._requeue(inflight, failed=False)
-            self._event("look_discarded", reason="paused")
+            self._event("turn_discarded", reason="paused")
             return
         try:
             d = fut.result()
@@ -500,16 +500,16 @@ class Bot:
         if reply:
             self._record("pimlo", reply)
             self._event("reply", text=reply)
-        self._event("look", thought=d.thought, presses=len(d.presses),
+        self._event("turn", thought=d.thought, presses=len(d.presses),
                     buttons=buttons, expect=d.expect, notebook_ops=notebook_ops, ops=len(d.ops), model=d.model,
                     latency_s=d.latency_s, prompt_tokens=d.prompt_tokens, completion_tokens=d.completion_tokens,
-                    problems=self._feedback, escalated=self._look_escalated, goal=self.notebook.goal or None)
+                    problems=self._feedback, escalated=self._turn_escalated, goal=self.notebook.goal or None)
 
     def _fail(self, error: str) -> None:
         self._fails += 1
         delay = min(BACKOFF_START_S * 2 ** (self._fails - 1), BACKOFF_MAX_S)
         self._retry_at = time.monotonic() + delay
-        self._event("look_failed", error=error, retry_in_s=delay)
+        self._event("turn_failed", error=error, retry_in_s=delay)
 
     def _fast_step(self, obs) -> None:
         out = self.fast_loop.step(self.notebook, obs.memory)

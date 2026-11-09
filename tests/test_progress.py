@@ -1,18 +1,23 @@
 import json
 import os
+import shutil
 import sys
+from pathlib import Path
 
 import pytest
 
-from pimlo.progress import (PROBE_EVERY_FRAMES, WRITE_EVERY_S, Counts, Probe,
-                            ProgressCollector, count_events, load_probe, read_events)
+from pimlo.progress import (PROBE_EVERY_FRAMES, V1_NAMES, WRITE_EVERY_S, Counts, Probe,
+                            ProgressCollector, count_events, event_kind, load_probe,
+                            read_events, upgrade_progress, upgrade_sample)
 from pimlo.runtime import FPS
+
+DATA = Path(__file__).parent / "data"
 
 CAT = [{"id": "first_badge", "label": "First badge", "kind": "badge"},
        {"id": "rival", "label": "Rival", "kind": "story"}]
 DOC_KEYS = {"version", "updated", "game_probe", "probe_error", "totals", "phases", "state",
             "display", "milestones", "areas"}
-TOTAL_KEYS = {"wall_s", "emulated_s", "emulated_estimated", "frames", "looks", "look_failures",
+TOTAL_KEYS = {"wall_s", "emulated_s", "emulated_estimated", "frames", "turns", "turn_failures",
               "escalations", "presses", "fast_presses", "stuck", "sessions", "steps"}
 
 
@@ -43,23 +48,23 @@ def write_events(path, events):
 def test_count_events_over_two_sessions():
     events = [
         {"t": 0, "kind": "start"},
-        {"t": 1, "kind": "look", "presses": 3},
+        {"t": 1, "kind": "turn", "presses": 3},
         {"t": 2, "kind": "fast"},
-        {"t": 3, "kind": "look_failed"},
+        {"t": 3, "kind": "turn_failed"},
         {"t": 4, "kind": "escalate"},
         {"t": 5, "kind": "stuck"},
-        {"t": 10, "kind": "look", "presses": "x"},  # a bad presses value adds no presses
+        {"t": 10, "kind": "turn", "presses": "x"},  # a bad presses value adds no presses
         {"t": 20, "kind": "start"},
-        {"t": 25, "kind": "look", "presses": 1},
+        {"t": 25, "kind": "turn", "presses": 1},
     ]
     c = count_events(events)
-    assert c == Counts(looks=3, look_failures=1, escalations=1, presses=5, fast_presses=1,
+    assert c == Counts(turns=3, turn_failures=1, escalations=1, presses=5, fast_presses=1,
                        stuck=1, sessions=2, wall_s=15.0)
 
 
 def test_events_before_first_start_add_no_wall_time():
-    c = count_events([{"t": 5, "kind": "look", "presses": 1}])
-    assert c.looks == 1 and c.wall_s == 0.0 and c.sessions == 0
+    c = count_events([{"t": 5, "kind": "turn", "presses": 1}])
+    assert c.turns == 1 and c.wall_s == 0.0 and c.sessions == 0
 
 
 def test_read_events_orders_rotated_file_first_and_skips_bad_lines(tmp_path):
@@ -99,7 +104,7 @@ def test_first_observe_writes_all_keys(tmp_path):
     doc = read_doc(tmp_path)
     assert set(doc) == DOC_KEYS
     assert set(doc["totals"]) == TOTAL_KEYS
-    assert doc["version"] == 1 and doc["game_probe"] is True and doc["probe_error"] is None
+    assert doc["version"] == 2 and doc["game_probe"] is True and doc["probe_error"] is None
 
 
 def test_no_rewrite_before_write_interval_unless_milestone(tmp_path):
@@ -123,8 +128,8 @@ def test_milestone_record_has_totals_at_that_moment(tmp_path):
     clock, box = Clock(), {"r": {}}
     c = ProgressCollector(tmp_path, probe_of(box), clock=clock)
     c.on_event("start", {})
-    c.on_event("look", {"presses": 2})
-    c.on_event("look", {"presses": 0})
+    c.on_event("turn", {"presses": 2})
+    c.on_event("turn", {"presses": 0})
     c.on_event("fast", {})
     clock.advance(7)
     box["r"] = {"reached": ["first_badge"]}
@@ -133,7 +138,7 @@ def test_milestone_record_has_totals_at_that_moment(tmp_path):
     m = doc["milestones"]
     assert [x["id"] for x in m] == ["first_badge", "rival"]
     assert m[0]["label"] == "First badge" and m[0]["kind"] == "badge"
-    assert m[0]["reached"]["looks"] == 2 and m[0]["reached"]["presses"] == 3
+    assert m[0]["reached"]["turns"] == 2 and m[0]["reached"]["presses"] == 3
     assert m[0]["reached"]["wall_s"] == pytest.approx(7.0)
     assert m[1]["reached"] is None
 
@@ -186,7 +191,7 @@ def test_probe_error_is_reported_once_and_play_totals_continue(tmp_path):
 
     c = ProgressCollector(tmp_path, Probe(fn=boom, catalog=CAT), on_error=errors.append,
                           clock=Clock())
-    c.on_event("look", {"presses": 1})
+    c.on_event("turn", {"presses": 1})
     c.observe(PROBE_EVERY_FRAMES, {})
     c.observe(3 * PROBE_EVERY_FRAMES, {})
     c.flush()
@@ -194,7 +199,7 @@ def test_probe_error_is_reported_once_and_play_totals_continue(tmp_path):
     doc = read_doc(tmp_path)
     assert doc["probe_error"] == "ValueError: boom"
     assert doc["game_probe"] is False
-    assert doc["totals"]["looks"] == 1
+    assert doc["totals"]["turns"] == 1
 
 
 def test_restore_keeps_milestones_areas_steps_and_adds_new_counts(tmp_path):
@@ -202,7 +207,7 @@ def test_restore_keeps_milestones_areas_steps_and_adds_new_counts(tmp_path):
     c1 = ProgressCollector(tmp_path, probe_of(box), clock=clock)
     c1.on_event("start", {})
     clock.advance(100)
-    c1.on_event("look", {"presses": 4})
+    c1.on_event("turn", {"presses": 4})
     box["r"] = {"reached": ["first_badge"], "area": {"id": "7", "label": "Home"},
                 "position": [0, 0, 0]}
     c1.observe(800, {})
@@ -220,9 +225,9 @@ def test_restore_keeps_milestones_areas_steps_and_adds_new_counts(tmp_path):
     t = doc["totals"]
     assert t["wall_s"] == pytest.approx(150.0)
     assert t["frames"] == 808 + 16 and t["emulated_estimated"] is False
-    assert t["looks"] == 1 and t["presses"] == 4 and t["sessions"] == 2
+    assert t["turns"] == 1 and t["presses"] == 4 and t["sessions"] == 2
     assert t["steps"] == 1
-    assert doc["milestones"][0]["reached"]["looks"] == 1
+    assert doc["milestones"][0]["reached"]["turns"] == 1
     assert [a["id"] for a in doc["areas"]] == ["7"]
 
 
@@ -240,24 +245,24 @@ def test_restore_without_probe_keeps_reached_milestones(tmp_path):
 def test_bootstrap_from_events_when_no_progress_file(tmp_path):
     write_events(tmp_path / "events.jsonl", [
         {"t": 1000.0, "kind": "start"},
-        {"t": 1050.0, "kind": "look", "presses": 2},
-        {"t": 1100.0, "kind": "look", "presses": 1},
+        {"t": 1050.0, "kind": "turn", "presses": 2},
+        {"t": 1100.0, "kind": "turn", "presses": 1},
     ])
     c = ProgressCollector(tmp_path, None, clock=Clock(1100.0))
     c.flush()
     t = read_doc(tmp_path)["totals"]
-    assert t["looks"] == 2 and t["presses"] == 3
+    assert t["turns"] == 2 and t["presses"] == 3
     assert t["emulated_estimated"] is True
     assert t["frames"] == round(100.0 * FPS)
 
 
 def test_corrupt_progress_file_is_treated_as_missing(tmp_path):
     write_events(tmp_path / "events.jsonl", [{"t": 1.0, "kind": "start"},
-                                             {"t": 2.0, "kind": "look", "presses": 0}])
+                                             {"t": 2.0, "kind": "turn", "presses": 0}])
     (tmp_path / "progress.json").write_text("{not json")
     c = ProgressCollector(tmp_path, None, clock=Clock(2.0))
     c.flush()
-    assert read_doc(tmp_path)["totals"]["looks"] == 1
+    assert read_doc(tmp_path)["totals"]["turns"] == 1
 
 
 def test_history_lines_are_appended_and_parse(tmp_path):
@@ -270,7 +275,7 @@ def test_history_lines_are_appended_and_parse(tmp_path):
     assert json.loads(lines[0]) == {"t": 0, "earlier": True}
     for line in lines[1:]:
         rec = json.loads(line)
-        assert {"t", "wall_s", "emulated_s", "looks", "presses", "steps", "milestones", "areas",
+        assert {"t", "wall_s", "emulated_s", "turns", "presses", "steps", "milestones", "areas",
                 "state"} <= set(rec)
 
 
@@ -291,13 +296,13 @@ def test_write_failure_never_raises_and_reports_once(tmp_path, monkeypatch):
 
 def test_on_event_tolerates_odd_fields(tmp_path):
     c = ProgressCollector(tmp_path, None, clock=Clock())
-    c.on_event("look", {"presses": None})
-    c.on_event("look", {"presses": "3"})
-    c.on_event("look", {"presses": True})
+    c.on_event("turn", {"presses": None})
+    c.on_event("turn", {"presses": "3"})
+    c.on_event("turn", {"presses": True})
     c.on_event("stuck", {})
     c.flush()
     t = read_doc(tmp_path)["totals"]
-    assert t["looks"] == 3 and t["presses"] == 0 and t["stuck"] == 1
+    assert t["turns"] == 3 and t["presses"] == 0 and t["stuck"] == 1
 
 
 def _assert_broken_declaration_keeps_totals(tmp_path):
@@ -305,13 +310,13 @@ def _assert_broken_declaration_keeps_totals(tmp_path):
     assert p is not None and p.catalog == []  # a failing probe, not a crash
     errors = []
     c = ProgressCollector(tmp_path, p, on_error=errors.append, clock=Clock())
-    c.on_event("look", {"presses": 1})
+    c.on_event("turn", {"presses": 1})
     c.observe(PROBE_EVERY_FRAMES, {})
     doc = read_doc(tmp_path)
     assert "failed to load" in doc["probe_error"]
     assert doc["game_probe"] is False
     assert len(errors) == 1 and "failed to load" in errors[0]
-    assert doc["totals"]["looks"] == 1  # generic totals still written
+    assert doc["totals"]["turns"] == 1  # generic totals still written
 
 
 def test_load_probe_bad_json_gives_failing_probe(tmp_path):
@@ -370,3 +375,122 @@ def test_catalog_kept_after_probe_is_disabled(tmp_path):
     assert doc["game_probe"] is False
     assert [(m["id"], m["label"]) for m in doc["milestones"]] == [
         ("first_badge", "First badge"), ("rival", "Rival")]
+
+
+def test_event_kind_maps_old_names():
+    assert event_kind("look") == "turn"
+    assert event_kind("look_start") == "turn_start"
+    assert event_kind("look_failed") == "turn_failed"
+    assert event_kind("look_discarded") == "turn_discarded"
+    assert event_kind("look_png_failed") == "turn_png_failed"
+    for kind in ("turn", "fast", None, 3):
+        assert event_kind(kind) == kind
+
+
+def test_count_events_mixed_fixture(tmp_path):
+    shutil.copy(DATA / "events_mixed.jsonl", tmp_path / "events.jsonl")
+    c = count_events(read_events(tmp_path))
+    assert c.turns == 3 and c.turn_failures == 2 and c.stuck == 2 and c.sessions == 2
+    assert c.presses == 4
+    assert c.wall_s == pytest.approx(6.0 + 7.0)
+
+
+def test_collector_bootstraps_from_mixed_events(tmp_path):
+    shutil.copy(DATA / "events_mixed.jsonl", tmp_path / "events.jsonl")
+    ProgressCollector(tmp_path, None, clock=Clock(2007.0)).flush()
+    doc = read_doc(tmp_path)
+    assert doc["version"] == 2
+    assert doc["totals"]["turns"] == 3 and doc["totals"]["turn_failures"] == 2
+
+    def keys(x):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                yield k
+                yield from keys(v)
+        elif isinstance(x, list):
+            for v in x:
+                yield from keys(v)
+
+    assert not [k for k in keys(doc) if "look" in k]
+
+
+def test_upgrade_progress_shapes(tmp_path):
+    v2 = {"version": 2, "totals": {"turns": 1}}
+    assert upgrade_progress(v2) is v2
+    for bad in ({"version": 3}, {"version": "1"}, {"version": True}, [1], None, {}):
+        assert upgrade_progress(bad) is None
+    malformed = {"version": 1, "totals": "x", "milestones": 5,
+                 "areas": [{"id": "a", "reached": None}, 7]}
+    out = upgrade_progress(malformed)
+    assert out["version"] == 2 and out["totals"] == "x" and out["milestones"] == 5
+    assert out["areas"] == [{"id": "a", "reached": None}, 7]
+
+
+def test_upgrade_progress_drops_old_key_when_new_present():
+    out = upgrade_progress({"version": 1, "totals": {"looks": 1, "turns": 5}})
+    assert out["totals"] == {"turns": 5}
+
+
+def test_upgrade_sample():
+    assert upgrade_sample({"looks": 5, "t": 1}) == {"turns": 5, "t": 1}
+    assert upgrade_sample({"turns": 5, "t": 1}) == {"turns": 5, "t": 1}
+    assert upgrade_sample([1, 2]) == [1, 2]
+
+
+def test_collector_upgrades_live_v1_file(tmp_path):
+    src = DATA / "progress_v1_live.json"
+    before = src.read_bytes()
+    shutil.copy(src, tmp_path / "progress.json")
+    old = json.loads(before)
+    catalog = [{"id": m["id"], "label": m["label"], "kind": m["kind"]} for m in old["milestones"]]
+    probe = Probe(fn=lambda memory: {}, catalog=catalog)
+    c = ProgressCollector(tmp_path, probe, clock=lambda: old["updated"] + 5)
+    c.flush()
+    new = read_doc(tmp_path)
+
+    assert new["version"] == 2
+    assert "looks" not in new["totals"] and "look_failures" not in new["totals"]
+    for k, v in old["totals"].items():
+        if k == "wall_s":
+            assert v <= new["totals"]["wall_s"] <= v + 10
+        elif k == "emulated_s":
+            assert new["totals"][k] == pytest.approx(v)
+        else:
+            assert new["totals"][V1_NAMES.get(k, k)] == v
+
+    assert [m["id"] for m in new["milestones"]] == [m["id"] for m in old["milestones"]]
+    for nm, om in zip(new["milestones"], old["milestones"]):
+        assert nm["label"] == om["label"] and nm["kind"] == om["kind"]
+        if om["reached"] is None:
+            assert nm["reached"] is None
+        else:
+            assert nm["reached"] == {V1_NAMES.get(k, k): v for k, v in om["reached"].items()}
+    assert new["milestones"][0]["reached"]["turns"] == 7897
+
+    assert len(new["areas"]) == len(old["areas"])
+    for na, oa in zip(new["areas"], old["areas"]):
+        assert na["id"] == oa["id"] and na["label"] == oa["label"]
+        assert na["reached"] == {V1_NAMES.get(k, k): v for k, v in oa["reached"].items()}
+    for key in ("phases", "state", "display"):
+        assert new[key] == old[key]
+
+    c.on_event("turn", {"presses": 2})
+    c.on_event("look", {"presses": 1})
+    c.on_event("turn_failed", {})
+    c.flush()
+    t = read_doc(tmp_path)["totals"]
+    assert t["turns"] == old["totals"]["looks"] + 2
+    assert t["turn_failures"] == old["totals"]["look_failures"] + 1
+    assert t["presses"] == old["totals"]["presses"] + 3
+    last = json.loads((tmp_path / "progress.jsonl").read_text().splitlines()[-1])
+    assert "turns" in last and "looks" not in last
+    assert src.read_bytes() == before
+
+
+def test_collector_ignores_unknown_version(tmp_path):
+    write_events(tmp_path / "events.jsonl", [{"t": 1.0, "kind": "start"},
+                                             {"t": 2.0, "kind": "turn", "presses": 0}])
+    (tmp_path / "progress.json").write_text(json.dumps({"version": 3}))
+    c = ProgressCollector(tmp_path, None, clock=Clock(2.0))
+    c.flush()
+    assert read_doc(tmp_path)["totals"]["turns"] == 1

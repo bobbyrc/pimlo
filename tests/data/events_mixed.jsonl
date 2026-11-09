@@ -1,0 +1,15 @@
+{"t": 1000.0, "kind": "start"}
+{"t": 1001.0, "kind": "look_start", "model": "m-old", "escalated": false, "screen_changed": true}
+{"t": 1002.0, "kind": "look", "thought": "old thought", "buttons": ["A"], "presses": 1, "expect": "a", "notebook_ops": [], "goal": null, "model": "m-old", "latency_s": 1.0, "problems": [], "escalated": false}
+{"t": 1003.0, "kind": "look_start", "model": "m-old", "escalated": false, "screen_changed": false}
+{"t": 1004.0, "kind": "look_failed", "error": "old failure", "retry_in_s": 5}
+{"t": 1005.0, "kind": "stuck"}
+{"t": 1006.0, "kind": "look_discarded", "reason": "paused"}
+{"t": 2000.0, "kind": "start"}
+{"t": 2001.0, "kind": "turn_start", "model": "m-new", "escalated": false, "screen_changed": true}
+{"t": 2002.0, "kind": "turn", "thought": "new thought", "buttons": ["B", "UP"], "presses": 2, "expect": "b", "notebook_ops": [], "goal": null, "model": "m-new", "latency_s": 2.0, "problems": [], "escalated": false}
+{"t": 2003.0, "kind": "turn_start", "model": "m-new", "escalated": false, "screen_changed": false}
+{"t": 2004.0, "kind": "turn_failed", "error": "new failure", "retry_in_s": 5}
+{"t": 2005.0, "kind": "stuck"}
+{"t": 2006.0, "kind": "turn_start", "model": "m-new", "escalated": false, "screen_changed": true}
+{"t": 2007.0, "kind": "turn", "thought": "latest thought", "buttons": ["LEFT"], "presses": 1, "expect": "c", "notebook_ops": [], "goal": "go left", "model": "m-new", "latency_s": 3.0, "problems": [], "escalated": false}

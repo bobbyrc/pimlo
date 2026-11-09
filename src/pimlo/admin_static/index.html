@@ -35,7 +35,7 @@
   <button class="runchip" title="Runs"><span class="name" id="run-name">—</span><span class="game only-desk" id="run-game"></span></button>
   <div class="status-pills">
     <span class="pill off keep" id="pill-state">Connecting…</span>
-    <span class="pill think" id="pill-look" hidden><svg width="12" height="12" class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg>Taking a turn</span>
+    <span class="pill think" id="pill-turn" hidden><svg width="12" height="12" class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg>Taking a turn</span>
     <span class="pill warn" id="pill-fails" hidden></span>
     <span class="pill" id="pill-stream">—</span>
     <span class="pill off" id="pill-uptime">—</span>
@@ -43,12 +43,12 @@
   <div class="spacer"></div>
   <div class="actions">
     <button class="btn" id="btn-pause"><svg><use href="#i-pause"/></svg><span class="lbl">Pause</span></button>
-    <button class="btn only-desk" id="btn-look"><svg><use href="#i-eye"/></svg>Take a turn now</button>
+    <button class="btn only-desk" id="btn-turn"><svg><use href="#i-eye"/></svg>Take a turn now</button>
     <span class="sep only-desk"></span>
     <span class="menu-anchor">
       <button class="icon-btn" id="btn-menu" aria-label="Stream and emulator actions" title="Restart stream · Reset emulator" aria-haspopup="menu" aria-expanded="false" aria-controls="menu"><svg><use href="#i-more"/></svg></button>
       <div class="menu" id="menu" role="menu" hidden>
-        <button id="menu-look" class="only-phone" role="menuitem">Take a turn now<small>Asks pimlo to take a turn now</small></button>
+        <button id="menu-turn" class="only-phone" role="menuitem">Take a turn now<small>Asks pimlo to take a turn now</small></button>
         <button id="menu-restart" role="menuitem">Restart stream<small>Reconnects Twitch · ~10 s off air</small></button>
         <hr>
         <button id="menu-reset" class="danger" role="menuitem">Reset emulator…<small>Restarts the console; asks to confirm</small></button>
@@ -102,16 +102,16 @@
   </section>
 
   <!-- ============ LATEST TURN ============ -->
-  <section class="card" id="look" aria-label="Latest turn">
+  <section class="card" id="turn" aria-label="Latest turn">
     <div class="card-h">
       <h2>Latest turn</h2>
-      <span class="meta" id="look-age"></span>
+      <span class="meta" id="turn-age"></span>
       <div class="spacer"></div>
-      <span class="pill think" id="look-flight" hidden><svg width="11" height="11" class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg>Taking a turn…</span>
-      <span class="badge" id="look-model"></span>
-      <span class="badge" id="look-latency"></span>
+      <span class="pill think" id="turn-flight" hidden><svg width="11" height="11" class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg>Taking a turn…</span>
+      <span class="badge" id="turn-model"></span>
+      <span class="badge" id="turn-latency"></span>
     </div>
-    <div class="card-b" id="look-body">
+    <div class="card-b" id="turn-body">
       <div class="empty"><svg><use href="#i-eye"/></svg><b>No turn yet</b></div>
     </div>
   </section>
@@ -171,7 +171,7 @@
     <!-- events -->
     <div class="pane" id="p-events">
       <div class="evtools" role="group" aria-label="Event filter">
-        <button class="chip on" data-filter="all">All</button><button class="chip" data-filter="looks">Turns</button><button class="chip" data-filter="operator">Operator</button><button class="chip" data-filter="stuck">Stuck &amp; notebook</button><button class="chip" data-filter="problems">Problems</button><button class="chip" data-filter="lifecycle">Lifecycle</button>
+        <button class="chip on" data-filter="all">All</button><button class="chip" data-filter="turns">Turns</button><button class="chip" data-filter="operator">Operator</button><button class="chip" data-filter="stuck">Stuck &amp; notebook</button><button class="chip" data-filter="problems">Problems</button><button class="chip" data-filter="lifecycle">Lifecycle</button>
         <div class="spacer"></div><span class="muted">Newest first · live</span>
       </div>
       <div class="evlist" id="ev-list"></div>

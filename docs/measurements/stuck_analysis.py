@@ -53,12 +53,14 @@ KEYWORDS = (
     "north",
     "grass",
 )
-TIMELINE_HEADER = {"look": "turn", "esc_look": "esc_turn"}  # display only
+# Kinds written before the look -> turn rename; readers map them, writers never do.
+OLD_KINDS = {"look_start": "turn_start", "look": "turn", "look_failed": "turn_failed",
+             "look_discarded": "turn_discarded", "look_png_failed": "turn_png_failed"}
 TIMELINE_COLS = [
-    "look",
+    "turn",
     "stuck",
     "escalate",
-    "esc_look",
+    "esc_turn",
     "sc_True",
     "sc_False",
     "presses",
@@ -80,7 +82,11 @@ def _local(t, fmt):
 
 
 def load_events(path):
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    events = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    for e in events:
+        if isinstance(e.get("kind"), str):
+            e["kind"] = OLD_KINDS.get(e["kind"], e["kind"])
+    return events
 
 
 def _is_diagonal(press):
@@ -94,9 +100,9 @@ def hourly(events):
     for e in events:
         c = buckets[_local(e["t"], "%H")]
         c[e["kind"]] += 1
-        if e["kind"] == "look_start" and "screen_changed" in e:
+        if e["kind"] == "turn_start" and "screen_changed" in e:
             c["sc_" + str(e["screen_changed"])] += 1
-        if e["kind"] == "look":
+        if e["kind"] == "turn":
             buttons = e.get("buttons", [])
             c["presses"] += len(buttons)
             c["diag"] += sum(1 for b in buttons if _is_diagonal(b))
@@ -105,21 +111,21 @@ def hourly(events):
                 if w in text:
                     c["w_" + w] += 1
             if e.get("escalated"):
-                c["esc_look"] += 1
+                c["esc_turn"] += 1
     return buckets
 
 
 def loop_stats(events, since, until=float("inf")):
     """Statistics over the turns and related events with since <= t <= until."""
     win = [e for e in events if since <= e["t"] <= until]
-    looks = [e for e in win if e["kind"] == "look"]
+    turns = [e for e in win if e["kind"] == "turn"]
     s = {
-        "looks": len(looks),
+        "turns": len(turns),
         "kinds": collections.Counter(e["kind"] for e in win),
         "buttons": collections.Counter(),
         "directions": collections.Counter(),
         "sequences": collections.Counter(),
-        "empty_looks": 0,
+        "empty_turns": 0,
         "thoughts": collections.Counter(),
         "goals": collections.Counter(),
         "ops": collections.Counter(),
@@ -128,13 +134,13 @@ def loop_stats(events, since, until=float("inf")):
         "problems": collections.Counter(),
         "escalate_reasons": collections.Counter(),
         "screen_changed": (0, 0),
-        "escalated": [e for e in looks if e.get("escalated")],
+        "escalated": [e for e in turns if e.get("escalated")],
     }
-    for e in looks:
+    for e in turns:
         buttons = e.get("buttons", [])
         s["buttons"].update(buttons)
         s["sequences"][tuple(buttons)] += 1
-        s["empty_looks"] += not buttons
+        s["empty_turns"] += not buttons
         for b in buttons:
             s["directions"].update(p for p in b.split("+") if p in DIRECTIONS)
         s["thoughts"][e.get("thought", "")] += 1
@@ -154,7 +160,7 @@ def loop_stats(events, since, until=float("inf")):
     seen = [
         e["screen_changed"]
         for e in win
-        if e["kind"] == "look_start" and "screen_changed" in e
+        if e["kind"] == "turn_start" and "screen_changed" in e
     ]
     s["screen_changed"] = (sum(1 for v in seen if v), len(seen))
     return s
@@ -192,24 +198,24 @@ def cmd_timeline(args):
             )
             print(_local(e["t"], "%H:%M"), e["kind"], detail)
     buckets = hourly(events)
-    print("hr " + " ".join(f"{TIMELINE_HEADER.get(c, c)[:8]:>8}" for c in TIMELINE_COLS))
+    print("hr " + " ".join(f"{c[:8]:>8}" for c in TIMELINE_COLS))
     for h in sorted(buckets):
         print(h + " " + " ".join(f"{buckets[h][c]:>8}" for c in TIMELINE_COLS))
 
 
 def cmd_loop(args):
     s = loop_stats(load_events(args.events), args.since, args.until)
-    print("turns", s["looks"])
+    print("turns", s["turns"])
     print("event kinds", s["kinds"].most_common())
     print("top buttons", s["buttons"].most_common(15))
     print("directions", s["directions"].most_common())
     print("top whole-turn sequences")
     for seq, n in s["sequences"].most_common(12):
         print(" ", n, seq)
-    print("empty-press turns", s["empty_looks"])
+    print("empty-press turns", s["empty_turns"])
     repeated = sum(n for n in s["thoughts"].values() if n > 1)
     print(
-        f"distinct thoughts {len(s['thoughts'])} of {s['looks']}; repeated verbatim: {repeated}"
+        f"distinct thoughts {len(s['thoughts'])} of {s['turns']}; repeated verbatim: {repeated}"
     )
     for text, n in s["thoughts"].most_common(5):
         print("  ", n, text[:150])
@@ -220,7 +226,7 @@ def cmd_loop(args):
     print("problems", s["problems"].most_common(10))
     print("escalate reasons", dict(s["escalate_reasons"]))
     yes, total = s["screen_changed"]
-    print(f"screen_changed yes {yes} / {total} turns with the field (look_start events)")
+    print(f"screen_changed yes {yes} / {total} turns with the field (turn_start events)")
     print("escalated turns", len(s["escalated"]))
     for e in s["escalated"][:40]:
         print(
@@ -382,7 +388,7 @@ def selftest():
     ev = [
         {
             "t": base,
-            "kind": "look",
+            "kind": "turn",
             "buttons": ["RIGHT+UP", "DOWN"],
             "thought": "robot here",
             "goal": "exit",
@@ -391,7 +397,7 @@ def selftest():
         },
         {
             "t": base + 60,
-            "kind": "look",
+            "kind": "turn",
             "buttons": ["LEFT"],
             "thought": "robot here",
             "goal": None,
@@ -400,21 +406,21 @@ def selftest():
         },
         {"t": base + 120, "kind": "escalate", "reason": "operator"},
         {"t": base + 130, "kind": "escalate"},
-        {"t": base + 140, "kind": "look_start", "screen_changed": True},
-        {"t": base + 150, "kind": "look_start", "screen_changed": False},
-        {"t": base + 160, "kind": "look_start"},
-        {"t": base + 3605, "kind": "look", "buttons": ["A"], "thought": "x"},
+        {"t": base + 140, "kind": "turn_start", "screen_changed": True},
+        {"t": base + 150, "kind": "turn_start", "screen_changed": False},
+        {"t": base + 160, "kind": "turn_start"},
+        {"t": base + 3605, "kind": "turn", "buttons": ["A"], "thought": "x"},
     ]
 
     b = hourly(ev)
-    assert b["10"]["look"] == 2 and b["11"]["look"] == 1, b
+    assert b["10"]["turn"] == 2 and b["11"]["turn"] == 1, b
     assert b["10"]["presses"] == 3 and b["10"]["diag"] == 1, b["10"]
     assert b["10"]["w_robot"] == 2 and b["10"]["w_exit"] == 1, b["10"]
-    assert b["10"]["esc_look"] == 1 and b["10"]["escalate"] == 2, b["10"]
+    assert b["10"]["esc_turn"] == 1 and b["10"]["escalate"] == 2, b["10"]
     assert b["10"]["sc_True"] == 1 and b["10"]["sc_False"] == 1, b["10"]
 
     s = loop_stats(ev, base, base + 200)
-    assert s["looks"] == 2, s["looks"]
+    assert s["turns"] == 2, s["turns"]
     assert s["buttons"] == {"RIGHT+UP": 1, "DOWN": 1, "LEFT": 1}, s["buttons"]
     assert s["directions"] == {"RIGHT": 1, "UP": 1, "DOWN": 1, "LEFT": 1}, s[
         "directions"
@@ -423,12 +429,26 @@ def selftest():
     assert s["screen_changed"] == (1, 2), s["screen_changed"]
     assert s["vote_plus"] == {"n1": 1} and s["vote_minus"] == {"n1": 1}, s
     assert s["problems"] == {"add: N bad": 1}, s["problems"]
-    assert s["empty_looks"] == 0 and len(s["escalated"]) == 1, s
+    assert s["empty_turns"] == 0 and len(s["escalated"]) == 1, s
 
     later = loop_stats(ev, base + 3000)
     assert (
-        later["looks"] == 1 and later["buttons"] == {"A": 1} and not later["directions"]
+        later["turns"] == 1 and later["buttons"] == {"A": 1} and not later["directions"]
     ), later
+    # A run written before the rename: the first half of the file uses the old kind names.
+    reverse = {new: old for old, new in OLD_KINDS.items()}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "events.jsonl"
+        lines = [
+            json.dumps(dict(e, kind=reverse.get(e["kind"], e["kind"])) if i < len(ev) // 2 else e)
+            for i, e in enumerate(ev)
+        ]
+        path.write_text("\n".join(lines) + "\n")
+        mixed = load_events(path)
+    assert mixed == ev, mixed
+    assert hourly(mixed) == hourly(ev)
+    assert loop_stats(mixed, base, base + 200) == loop_stats(ev, base, base + 200)
+
 
 
 def build_parser():

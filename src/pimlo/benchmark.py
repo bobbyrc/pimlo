@@ -22,8 +22,8 @@ from pimlo.memory import REGIONS, snapshot_memory
 from pimlo.runtime import FPS
 
 CHECKPOINTS = (10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000)
-TOTAL_KEYS = ("wall_s", "emulated_s", "emulated_estimated", "frames", progress.F_LOOKS,
-              progress.F_LOOK_FAILURES, "escalations", "presses", "fast_presses", "stuck",
+TOTAL_KEYS = ("wall_s", "emulated_s", "emulated_estimated", "frames", progress.F_TURNS,
+              progress.F_TURN_FAILURES, "escalations", "presses", "fast_presses", "stuck",
               "sessions", "steps")
 PREDATES_NOTE = ("predates the progress collector: emulated time estimated from wall time; "
                  "milestones from saved snapshots only")
@@ -76,8 +76,8 @@ def analyze(run_dir: Path, games: dict[str, runs.Game],
     game_id = run["game"] if isinstance(run.get("game"), str) else None
     name = run["name"] if isinstance(run.get("name"), str) and run["name"] else run_dir.name
     base = {"id": run_dir.name, "name": name, "game": game_id}
-    doc = _read_json(run_dir / progress.PROGRESS_FILE)
-    if isinstance(doc, dict) and doc.get("version") == progress.VERSION:
+    doc = progress.upgrade_progress(_read_json(run_dir / progress.PROGRESS_FILE))
+    if doc is not None:
         return {**base, **_from_collector(run_dir, doc)}
     return {**base, **_from_snapshots(run_dir, game_id, games, emu_factory)}
 
@@ -89,7 +89,7 @@ def _from_collector(run_dir: Path, doc: dict) -> dict:
         r = m.get("reached")
         milestones.append({
             "id": m["id"], "label": m.get("label", m["id"]), "kind": m.get("kind", "other"),
-            "reached": None if r is None else {"looks": r[progress.F_LOOKS], "wall_s": r["wall_s"],
+            "reached": None if r is None else {"turns": r[progress.F_TURNS], "wall_s": r["wall_s"],
                                                "approx": False},
         })
     try:
@@ -101,13 +101,13 @@ def _from_collector(run_dir: Path, doc: dict) -> dict:
     curve = []
     for line in lines:
         try:  # a partial last line (the collector is still writing) is skipped
-            p = json.loads(line)
-            curve.append({"looks": int(p[progress.F_LOOKS]), "wall_s": float(p["wall_s"]),
+            p = progress.upgrade_sample(json.loads(line))
+            curve.append({"turns": int(p[progress.F_TURNS]), "wall_s": float(p["wall_s"]),
                           "milestones": int(p["milestones"]),
                           "areas": None if p.get("areas") is None else int(p["areas"])})
         except (ValueError, KeyError, TypeError):
             continue
-    curve.sort(key=lambda p: p["looks"])
+    curve.sort(key=lambda p: p["turns"])
     return {"source": "collector", "totals": {k: doc["totals"].get(k) for k in TOTAL_KEYS},
             "display": list(doc.get("display", [])), "milestones": milestones,
             "areas": len(doc.get("areas", [])), "curve": curve, "notes": notes}
@@ -148,7 +148,7 @@ def _from_snapshots(run_dir: Path, game_id: str | None, games: dict[str, runs.Ga
 
     oldest = _counts_upto(events, _snap_time(snapshots[0]))
     out["notes"].append(
-        f"{len(snapshots)} snapshots, the oldest at {oldest.looks} turns; "
+        f"{len(snapshots)} snapshots, the oldest at {oldest.turns} turns; "
         "a milestone shown with ≤ was first seen in that snapshot")
 
     factory = emu_factory or _open_emulator
@@ -175,8 +175,8 @@ def _from_snapshots(run_dir: Path, game_id: str | None, games: dict[str, runs.Ga
                     break
                 at = _counts_upto(events, _snap_time(snap))
                 for rid in result.get("reached", []):
-                    reached.setdefault(rid, {"looks": at.looks, "wall_s": at.wall_s, "approx": True})
-                curve.append({"looks": at.looks, "wall_s": at.wall_s, "milestones": len(reached),
+                    reached.setdefault(rid, {"turns": at.turns, "wall_s": at.wall_s, "approx": True})
+                curve.append({"turns": at.turns, "wall_s": at.wall_s, "milestones": len(reached),
                               "areas": None})
                 display = list(result.get("display", []))
         finally:
@@ -216,11 +216,11 @@ def _summary(reports: list[dict]) -> str:
         ["Wall time"] + [fmt_dur(r["totals"].get("wall_s")) for r in reports],
         ["Emulated time"] + [emulated(r) for r in reports],
         ["Sessions"] + tot("sessions"),
-        ["Turns"] + tot("looks"),
+        ["Turns"] + tot("turns"),
         ["Presses"] + tot("presses"),
         ["Fast presses"] + tot("fast_presses"),
         ["Escalations"] + tot("escalations"),
-        ["Turn failures"] + tot("look_failures"),
+        ["Turn failures"] + tot("turn_failures"),
         ["Stuck"] + tot("stuck"),
         ["Steps"] + tot("steps"),
     ]
@@ -258,7 +258,7 @@ def _milestone_table(reports: list[dict]) -> str:
             m = next((x for x in r["milestones"] if x["id"] == mid), None)
             rec = m["reached"] if m else None
             cells.append("—" if rec is None else
-                         f"{'≤ ' if rec['approx'] else ''}{rec['looks']} turns · "
+                         f"{'≤ ' if rec['approx'] else ''}{rec['turns']} turns · "
                          f"{fmt_dur(rec['wall_s'])}")
         if any(c != "—" for c in cells):
             rows.append([labels[mid]] + cells)
@@ -268,17 +268,17 @@ def _milestone_table(reports: list[dict]) -> str:
 
 
 def _curve_cell(r: dict, checkpoint: int) -> str:
-    if checkpoint > (r["totals"].get("looks") or 0):
+    if checkpoint > (r["totals"].get("turns") or 0):
         return "—"
-    points = [p for p in r["curve"] if p["looks"] <= checkpoint]
+    points = [p for p in r["curve"] if p["turns"] <= checkpoint]
     if not points:
         return "?"
-    n = points[-1]["milestones"]  # the curve is sorted by looks, so the last point is the latest
+    n = points[-1]["milestones"]  # the curve is sorted by turns, so the last point is the latest
     return f"≤ {n}" if r["source"] == "snapshots" else str(n)
 
 
 def _curve_table(reports: list[dict]) -> str:
-    top = max((r["totals"].get("looks") or 0 for r in reports), default=0)
+    top = max((r["totals"].get("turns") or 0 for r in reports), default=0)
     checkpoints = []
     for cp in CHECKPOINTS:
         checkpoints.append(cp)

@@ -1,6 +1,7 @@
 import http.client
 import io
 import json
+import shutil
 import socket
 import struct
 import time
@@ -16,6 +17,8 @@ from pimlo import admin
 from pimlo.admin import serve
 from pimlo.audiobus import AudioBus
 from pimlo.framebus import FrameBus as RealFrameBus
+
+DATA = Path(__file__).parent / "data"
 
 
 class FakeController:
@@ -160,15 +163,23 @@ def test_frame_png_encodes_latest_frame(make_server, run_dir):
     assert img.convert("RGB").getpixel((0, 0)) == (255, 0, 0)
 
 
-def test_stream_and_look_images(make_server, run_dir):
+def test_stream_and_turn_images(make_server, run_dir):
     base = make_server(FakeController(run_dir))
     assert request(base + "/stream.jpg")[0] == 404
-    assert request(base + "/look.png")[0] == 404
+    assert request(base + "/turn.png")[0] == 404
 
     (run_dir / "stream.jpg").write_bytes(b"\xff\xd8jpeg")
-    (run_dir / "look.png").write_bytes(b"\x89PNGdata")
+    (run_dir / "turn.png").write_bytes(b"\x89PNGdata")
     assert request(base + "/stream.jpg") == (200, "image/jpeg", b"\xff\xd8jpeg")
-    assert request(base + "/look.png") == (200, "image/png", b"\x89PNGdata")
+    assert request(base + "/turn.png") == (200, "image/png", b"\x89PNGdata")
+
+
+def test_turn_png_falls_back_to_look_png_from_older_runs(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    (run_dir / "look.png").write_bytes(b"\x89PNGold")
+    assert request(base + "/turn.png") == (200, "image/png", b"\x89PNGold")
+    (run_dir / "turn.png").write_bytes(b"\x89PNGnew")
+    assert request(base + "/turn.png") == (200, "image/png", b"\x89PNGnew")
 
 
 def test_events_tail(make_server, run_dir):
@@ -182,6 +193,29 @@ def test_events_tail(make_server, run_dir):
     assert json.loads(body) == lines[-3:]
     assert len(json.loads(request(base + "/events")[2])) == 10
     assert request(base + "/events?n=abc")[0] == 400
+
+
+def test_events_from_older_runs_come_back_with_current_kinds(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    shutil.copy(DATA / "events_mixed.jsonl", run_dir / "events.jsonl")
+    src = [json.loads(line) for line in (DATA / "events_mixed.jsonl").read_text().splitlines()]
+    status, _, body = request(base + "/events?n=50")
+    events = json.loads(body)
+    assert status == 200 and len(events) == 15
+    assert [e["t"] for e in events] == [e["t"] for e in src]
+    kinds = {e["kind"] for e in events}
+    assert kinds == {"start", "turn_start", "turn", "turn_failed", "stuck", "turn_discarded"}
+    assert events[1]["model"] == "m-old"  # other fields survive the rename
+    assert events[2] == {**src[2], "kind": "turn"}
+
+
+def test_turn_now_and_its_old_name_both_reach_the_controller(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    assert request(base + "/command", data=json.dumps({"name": "look_now"}).encode())[0] == 200
+    assert request(base + "/command", data=json.dumps({"name": "turn_now"}).encode())[0] == 200
+    assert request(base + "/command", data=json.dumps({"name": "nope"}).encode())[0] == 400
+    assert ctl.commands == [("turn_now", {}), ("turn_now", {})]
 
 
 def test_post_command_forwards_name_and_args(make_server, run_dir):
@@ -908,10 +942,34 @@ def test_trailing_dot_in_gethostname_matches_without_adding_local(make_server, r
 def test_progress_json_is_404_then_the_exact_bytes(make_server, run_dir):
     base = make_server(FakeController(run_dir))
     assert request(base + "/progress")[0] == 404
-    raw = b'{"version": 1,  "looks": 3}\n'
+    raw = b'{"version": 3,  "turns": 3}\n'  # a version we do not know is served as it is
     (run_dir / "progress.json").write_bytes(raw)
     status, ctype, body = request(base + "/progress")
     assert status == 200 and ctype == "application/json" and body == raw
+
+
+def test_progress_v1_live_file_is_served_as_v2(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    shutil.copy(DATA / "progress_v1_live.json", run_dir / "progress.json")
+    live = json.loads((DATA / "progress_v1_live.json").read_text())
+    status, ctype, body = request(base + "/progress")
+    doc = json.loads(body)
+    assert status == 200 and ctype == "application/json"
+    assert doc["version"] == 2
+    assert doc["totals"]["turns"] == live["totals"]["looks"]
+    assert doc["totals"]["turn_failures"] == live["totals"]["look_failures"]
+    assert b'"looks"' not in body and b'"look_failures"' not in body
+    got_starter = next(m for m in doc["milestones"] if m["id"] == "got_starter")
+    assert got_starter["reached"]["turns"] == 7897
+    assert "looks" not in got_starter["reached"]
+    assert all("turns" in a["reached"] for a in doc["areas"] if a["reached"])
+
+
+def test_progress_v2_file_is_served_unchanged(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    doc = {"version": 2, "totals": {"turns": 3, "turn_failures": 1}, "milestones": []}
+    (run_dir / "progress.json").write_text(json.dumps(doc))
+    assert json.loads(request(base + "/progress")[2]) == doc
 
 
 def test_progress_history_is_empty_when_absent(make_server, run_dir):
@@ -922,7 +980,7 @@ def test_progress_history_is_empty_when_absent(make_server, run_dir):
 
 def test_progress_history_skips_bad_lines_and_keeps_five_fields(make_server, run_dir):
     base = make_server(FakeController(run_dir))
-    rows = [{"t": 1, "wall_s": 60, "looks": 2, "milestones": 1, "areas": 1, "extra": "x"},
+    rows = [{"t": 1, "wall_s": 60, "turns": 2, "milestones": 1, "areas": 1, "extra": "x"},
             {"t": 2, "wall_s": 120}]
     text = "\n".join(json.dumps(r) for r in rows) + "\n" + "not json\n" + "[1, 2]\n"
     text += '{"t": 3, "wall_s"'  # a partly written last line
@@ -930,14 +988,28 @@ def test_progress_history_skips_bad_lines_and_keeps_five_fields(make_server, run
     status, _, body = request(base + "/progress/history")
     assert status == 200
     assert json.loads(body) == [
-        {"t": 1, "wall_s": 60, "looks": 2, "milestones": 1, "areas": 1},
-        {"t": 2, "wall_s": 120, "looks": None, "milestones": None, "areas": None},
+        {"t": 1, "wall_s": 60, "turns": 2, "milestones": 1, "areas": 1},
+        {"t": 2, "wall_s": 120, "turns": None, "milestones": None, "areas": None},
     ]
+
+
+def test_progress_history_upgrades_v1_lines(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    rows = [{"t": 1, "wall_s": 1, "looks": 5, "milestones": 0, "areas": 0},
+            {"t": 2, "wall_s": 2, "looks": 9, "milestones": 0, "areas": 0},
+            {"t": 3, "wall_s": 3, "turns": 12, "milestones": 1, "areas": 1},
+            {"t": 4, "wall_s": 4, "turns": 15, "milestones": 1, "areas": 1}]
+    (run_dir / "progress.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    status, _, body = request(base + "/progress/history?n=10")
+    got = json.loads(body)
+    assert status == 200
+    assert [s["turns"] for s in got] == [5, 9, 12, 15]
+    assert all("looks" not in s for s in got)
 
 
 def test_progress_history_downsamples_keeping_first_and_last(make_server, run_dir):
     base = make_server(FakeController(run_dir))
-    rows = [{"t": i, "looks": i} for i in range(10)]
+    rows = [{"t": i, "turns": i} for i in range(10)]
     (run_dir / "progress.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     status, _, body = request(base + "/progress/history?n=4")
     got = json.loads(body)
