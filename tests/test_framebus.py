@@ -131,3 +131,16 @@ def test_empty_frame_is_not_published(tmp_path):
     assert seq == 2
     assert np.array_equal(got, frame)
     bus.close()
+
+
+def test_seq_counts_writes_and_is_zero_before_any_write(tmp_path):
+    path = tmp_path / "bus.bin"
+    writer = FrameBus(path, create=True)
+    reader = FrameBus(path, create=False)
+    assert writer.seq() == 0 and reader.seq() == 0
+    writer.write(np.full((H, W, 3), 1, dtype=np.uint8))
+    assert reader.seq() == 2
+    writer.write(np.full((H, W, 3), 2, dtype=np.uint8))
+    assert reader.seq() == 4
+    reader.close()
+    writer.close()

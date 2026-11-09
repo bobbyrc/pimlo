@@ -221,13 +221,26 @@ def test_create_run_validates_game(tmp_path, monkeypatch):
 
     def ready(svc, server):
         assert {g["id"]: (g["playable"], g["supported"]) for g in svc.list_games()} == {
-            "Foo-GameBoy": (True, True), "Bar-Snes": (False, False)}
+            "Foo-GameBoy": (True, True)}
         for bad in ("Nope", "Bar-Snes"):
             with pytest.raises(ValueError):
                 svc.create_run(bad, "x")
         r = svc.create_run("Foo-GameBoy", "Mine")
         assert r["name"] == "Mine" and not r["current"]
         assert {x["name"] for x in svc.list_runs()} == {"First run", "Mine"}
+
+    _main_runs(tmp_path, ready)
+
+
+def test_list_games_rescans_the_roms_folder_each_call(tmp_path, monkeypatch):
+    _runs_env(tmp_path, monkeypatch)
+    (tmp_path / "games" / "Baz-GameBoy").mkdir(parents=True)
+    (tmp_path / "games" / "Baz-GameBoy" / "rom.sha").write_text(hashlib.sha1(b"baz").hexdigest())
+
+    def ready(svc, server):
+        assert [g["id"] for g in svc.list_games()] == ["Foo-GameBoy"]
+        (tmp_path / "roms" / "b.gb").write_bytes(b"baz")
+        assert sorted(g["id"] for g in svc.list_games()) == ["Baz-GameBoy", "Foo-GameBoy"]
 
     _main_runs(tmp_path, ready)
 

@@ -118,8 +118,9 @@ class Service:
                 for r in self._store().list()]
 
     def list_games(self) -> list[dict]:
-        return [{"id": g.id, "playable": g.rom_path is not None, "supported": g.supported}
-                for g in _games(self.settings)]
+        # The ROMs folder is rescanned on every call, so the page's Rescan button only re-fetches.
+        return [{"id": g.id, "playable": True, "supported": g.supported} for g in _games(self.settings)
+                if g.rom_path is not None]
 
     def create_run(self, game: str, name: str) -> dict:
         store = self._store()

@@ -8,12 +8,12 @@ to be game-agnostic so fighters, racers and other consoles can follow.
 - **Live:** Twitch, from the Mac mini `apple`, with the "Cockpit" overlay showing what the models
   are thinking.
 - **Admin page (LAN):** http://apple.local.example.com:8787. It offers:
-  - operator chat to steer pimlo;
-  - runs (switch games, saves and everything learned);
-  - live game and stream preview, and status;
-  - pause/resume, look now, restart stream;
-  - model hot-swap;
-  - the notebook and recent events.
+  - live game video at the game's frame rate with its sound (muted by default; volume and mute remembered per browser), and an on-air preview;
+  - status, pause/resume, look now; restart stream and reset emulator in the ⋯ menu;
+  - operator chat to steer pimlo, with sending / queued / delivered state per message;
+  - the latest look, the notebook, and filterable recent events;
+  - model hot-swap per role, with a refresh of LM Studio's model list;
+  - runs (switch games, saves and everything learned); new runs list only games whose ROM is in the ROMs folder, with a Rescan button.
 - **Agents working here:** read [AGENTS.md](AGENTS.md) first; it has the binding owner rules.
 
 ## How it works
@@ -98,7 +98,7 @@ guards the imports.
 | `framebus.py` | memory-mapped latest-frame file (seqlock) from bot to streamer |
 | `overlay.py` | Cockpit renderer: follows events.jsonl + notebook.json, draws 1920×1080 |
 | `streamer.py` | overlay + ffmpeg (VideoToolbox) → RTMP; restarts ffmpeg; exits if its parent dies |
-| `admin.py` | LAN admin HTTP server and page (controls, models, runs, operator chat) |
+| `admin.py` | LAN admin HTTP server: page in admin_static/, JSON endpoints, live /feed (video + audio) |
 | `runs.py` | run store (`runs/<id>/`, current pointer, archive) and the game catalog found on disk |
 | `service.py` | wires it all together; starts the current run; run switching (exit 4); streamer supervision; bot-liveness exit |
 | `games/pokemon_red/` | integration files and observation-only labels (never shown to the model) |

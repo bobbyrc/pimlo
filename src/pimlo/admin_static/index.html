@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pimlo admin</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m22 9-6 6M16 9l6 6"/></symbol>
+  <symbol id="i-vol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+  <symbol id="i-check2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 13 4 4L16 7M10 15l2 2L22 7"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7 7 7-7"/></symbol>
+  <symbol id="i-cast" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><path d="M2 12a9 9 0 0 1 8 8M2 16a5 5 0 0 1 4 4M2 20h.01"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+  <symbol id="i-gamepad" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="6"/><path d="M7 10v4M5 12h4M15 11h.01M18 13h.01"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-6.4A8 8 0 1 1 21 12z"/></symbol>
+</svg>
+
+<!-- ============ TOP BAR ============ -->
+<header class="topbar">
+  <div class="brand"><div class="mark">p</div><span class="only-desk">pimlo</span></div>
+  <button class="runchip" title="Runs"><span class="name" id="run-name">—</span><span class="game only-desk" id="run-game"></span></button>
+  <div class="status-pills">
+    <span class="pill off keep" id="pill-state">Connecting…</span>
+    <span class="pill think" id="pill-look" hidden><svg width="12" height="12" class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg>Looking</span>
+    <span class="pill warn" id="pill-fails" hidden></span>
+    <span class="pill" id="pill-stream">—</span>
+    <span class="pill off" id="pill-uptime">—</span>
+  </div>
+  <div class="spacer"></div>
+  <div class="actions">
+    <button class="btn" id="btn-pause"><svg><use href="#i-pause"/></svg><span class="lbl">Pause</span></button>
+    <button class="btn only-desk" id="btn-look"><svg><use href="#i-eye"/></svg>Look now</button>
+    <span class="sep only-desk"></span>
+    <span class="menu-anchor">
+      <button class="icon-btn" id="btn-menu" aria-label="Stream and emulator actions" title="Restart stream · Reset emulator" aria-haspopup="menu" aria-expanded="false" aria-controls="menu"><svg><use href="#i-more"/></svg></button>
+      <div class="menu" id="menu" role="menu" hidden>
+        <button id="menu-look" class="only-phone" role="menuitem">Look now<small>Asks pimlo to look at the screen now</small></button>
+        <button id="menu-restart" role="menuitem">Restart stream<small>Reconnects Twitch · ~10 s off air</small></button>
+        <hr>
+        <button id="menu-reset" class="danger" role="menuitem">Reset emulator…<small>Restarts the console; asks to confirm</small></button>
+      </div>
+    </span>
+  </div>
+</header>
+
+<main id="main">
+  <!-- ============ FEED ============ -->
+  <section class="card" id="feed" aria-label="Live feed">
+    <div class="card-h">
+      <h2>Live</h2>
+      <span class="meta mono" id="feed-meta"></span>
+      <div class="spacer"></div>
+      <div class="seg" role="group" aria-label="Feed source">
+        <button id="src-game" class="on">Game</button><button id="src-air">On-air preview</button>
+      </div>
+    </div>
+    <div class="stage" id="stage">
+      <canvas id="feed-canvas" width="160" height="144"></canvas>
+      <img id="feed-air" hidden alt="On-air preview">
+      <div class="ov tl"><span class="ovpill" id="feed-live" hidden><span class="dot"></span>LIVE</span></div>
+      <div class="feed-overlay" id="feed-overlay"><svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg><span id="feed-overlay-text">Connecting to the live feed…</span></div>
+    </div>
+    <div class="feedbar">
+      <button class="icon-btn" id="btn-mute" aria-label="Unmute" title="Unmute (M)"><svg><use href="#i-mute"/></svg></button>
+      <div class="vol"><input type="range" id="vol" min="0" max="100" aria-label="Volume"><span class="muted mono vol-label" id="vol-label"></span></div>
+      <div class="spacer"></div>
+      <span class="muted hint-desk">Sound starts muted · remembered on this browser</span>
+    </div>
+  </section>
+
+  <!-- ============ CHAT ============ -->
+  <section class="card chat" id="chat" aria-label="Steer pimlo">
+    <div class="card-h">
+      <h2>Steer pimlo</h2>
+      <span class="badge amber" id="chat-queued" hidden></span>
+      <div class="spacer"></div>
+      <span class="meta">Shown on stream</span>
+    </div>
+    <div class="msgs" id="chat-msgs" role="log" aria-live="polite"></div>
+    <button class="newer" id="chat-newer" hidden><svg><use href="#i-down"/></svg>New messages</button>
+    <div class="composer">
+      <div class="box">
+        <textarea id="chat-input" maxlength="1000" rows="1" placeholder="Message pimlo…" aria-label="Message pimlo"></textarea>
+        <button class="send" id="chat-send" aria-label="Send"><svg><use href="#i-send"/></svg></button>
+      </div>
+      <div class="hint"><span><span class="kbd">Enter</span> send · <span class="kbd">Shift</span>+<span class="kbd">Enter</span> new line</span><span class="mono" id="chat-count">0 / 1000</span></div>
+    </div>
+  </section>
+
+  <!-- ============ LATEST LOOK ============ -->
+  <section class="card" id="look" aria-label="Latest look">
+    <div class="card-h">
+      <h2>Latest look</h2>
+      <span class="meta" id="look-age"></span>
+      <div class="spacer"></div>
+      <span class="pill think" id="look-flight" hidden><svg width="11" height="11" class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg>Looking…</span>
+      <span class="badge" id="look-model"></span>
+      <span class="badge" id="look-latency"></span>
+    </div>
+    <div class="card-b" id="look-body">
+      <div class="empty"><svg><use href="#i-eye"/></svg><b>No look yet</b></div>
+    </div>
+  </section>
+
+  <!-- ============ MODELS ============ -->
+  <section class="card" id="models" aria-label="Models">
+    <div class="card-h">
+      <h2>Models</h2>
+      <span class="meta" id="models-meta"></span>
+      <div class="spacer"></div>
+      <button class="icon-btn" id="models-refresh" aria-label="Refresh model list" title="Refresh model list"><svg><use href="#i-refresh"/></svg></button>
+    </div>
+    <div class="card-b">
+      <div class="err" id="models-error" hidden><svg width="15" height="15" aria-hidden="true"><use href="#i-warn"/></svg><span id="models-error-text"></span></div>
+      <div class="role">
+        <div class="rl"><span>Slow brain</span><span class="badge teal" id="model-slow-badge" hidden></span></div>
+        <select id="model-slow" aria-label="Slow brain model"></select>
+        <span class="why" id="model-slow-why">Every look.</span>
+      </div>
+      <div class="role">
+        <div class="rl"><span>Escalation</span><span class="badge amber" id="model-esc-badge" hidden></span></div>
+        <select id="model-esc" aria-label="Escalation model"></select>
+        <span class="why" id="model-esc-why">Stuck twice in a row, and every operator message.</span>
+      </div>
+      <div class="card-actions">
+        <button class="btn ghost sm" id="models-revert" disabled>Revert</button>
+        <button class="btn primary sm" id="models-apply" disabled>Apply · next call</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ WORKBENCH TABS ============ -->
+  <section class="card full" id="bench" aria-label="Workbench">
+    <div class="tabs" role="tablist">
+      <button class="tab on" data-tab="notebook" role="tab">Notebook <span class="badge" id="nb-count"></span></button>
+      <button class="tab" data-tab="events" role="tab">Events</button>
+      <button class="tab" data-tab="runs" role="tab">Runs &amp; games</button>
+      <button class="tab" data-tab="prompts" role="tab" hidden>Prompts &amp; context</button>
+    </div>
+
+    <!-- notebook -->
+    <div class="pane on" id="p-notebook">
+      <div id="nb-body"></div>
+    </div>
+
+    <!-- events -->
+    <div class="pane" id="p-events">
+      <div class="evtools" role="group" aria-label="Event filter">
+        <button class="chip on" data-filter="all">All</button><button class="chip" data-filter="looks">Looks</button><button class="chip" data-filter="operator">Operator</button><button class="chip" data-filter="stuck">Stuck &amp; notebook</button><button class="chip" data-filter="problems">Problems</button><button class="chip" data-filter="lifecycle">Lifecycle</button>
+        <div class="spacer"></div><span class="muted">Newest first · live</span>
+      </div>
+      <div class="evlist" id="ev-list"></div>
+    </div>
+
+    <!-- runs -->
+    <div class="pane" id="p-runs">
+      <div class="table-wrap">
+        <table class="runs">
+          <thead><tr><th>Name</th><th>Game</th><th class="hide-sm">Created</th><th></th></tr></thead>
+          <tbody id="runs-body"></tbody>
+        </table>
+      </div>
+      <form class="newrun" id="newrun">
+        <div class="label newrun-label">New run</div>
+        <div class="formrow">
+          <div class="field"><label for="rgame">Game <span class="muted">· ROMs found in roms/</span></label>
+            <div class="withbtn"><select id="rgame"></select>
+              <button class="btn" type="button" id="rescan"><svg><use href="#i-refresh"/></svg>Rescan</button></div></div>
+          <div class="field"><label for="rname">Name</label><input type="text" id="rname" maxlength="60" required placeholder="1–60 characters"></div>
+          <label class="toggle"><input type="checkbox" id="rswitch"><span class="switch"></span>Switch now</label>
+          <button class="btn primary" type="submit">Create run</button>
+        </div>
+        <div class="help" id="games-help"></div>
+        <div class="empty" id="games-empty" hidden><svg><use href="#i-gamepad"/></svg><b>No playable games</b><span>No ROM in <span class="mono">roms/</span> matches a known game. Add a ROM file there, then rescan.</span></div>
+      </form>
+    </div>
+
+    <!-- prompts (placeholder until the editor lands) -->
+    <div class="pane" id="p-prompts">
+      <div class="empty">Prompts &amp; context arrives in the next update.</div>
+    </div>
+  </section>
+</main>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script src="/static/app.js"></script>
+<script src="/static/feed.js"></script>
+</body>
+</html>

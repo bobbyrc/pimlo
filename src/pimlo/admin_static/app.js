@@ -1,0 +1,1347 @@
+/* pimlo admin page: main script (header, chat, latest look, models, workbench tabs).
+   Plain browser JavaScript. Server text only ever reaches the DOM through textContent. */
+(function () {
+  "use strict";
+
+  const NS = "http://www.w3.org/2000/svg";
+  const DRAFT_KEY = "pimlo.chatDraft";
+  const TAB_KEY = "pimlo.tab";
+  const CHAT_MAX = 1000;
+  const EVENT_ROWS = 200;
+  const LOOK_KINDS = ["look", "look_start", "look_discarded", "fast", "handback"];
+  const GROUPS = {
+    looks: ["look_start", "look", "look_failed", "escalate", "look_discarded", "fast", "handback"],
+    operator: ["operator", "reply", "operator_dropped", "operator_undeliverable"],
+    stuck: ["stuck", "notebook_drop"],
+    lifecycle: ["start", "resume", "snapshot", "fatal", "command", "command_failed",
+      "paused", "resumed_play", "run_switch"],
+  };
+  const ROLE_BASE = {
+    slow: "Every look.",
+    esc: "Stuck twice in a row, and every operator message.",
+  };
+
+  // ---------- helpers ----------
+  const $ = (id) => document.getElementById(id);
+  const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+  function report(err) {
+    console.error("pimlo admin:", err);
+  }
+
+  // Handlers never throw: errors are logged and the page keeps running.
+  function on(el, type, fn) {
+    el.addEventListener(type, (e) => {
+      try {
+        const r = fn(e);
+        if (r && typeof r.catch === "function") r.catch(report);
+      } catch (err) {
+        report(err);
+      }
+    });
+  }
+
+  function storeGet(key) {
+    try { return localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function storeSet(key, value) {
+    try { localStorage.setItem(key, value); } catch (e) { /* private window: ignore */ }
+  }
+  function storeDel(key) {
+    try { localStorage.removeItem(key); } catch (e) { /* private window: ignore */ }
+  }
+
+  function h(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined && text !== null) el.textContent = String(text);
+    return el;
+  }
+  function clear(el) {
+    while (el.firstChild) el.removeChild(el.firstChild);
+    return el;
+  }
+  function icon(name, size) {
+    const svg = document.createElementNS(NS, "svg");
+    if (size) {
+      svg.setAttribute("width", String(size));
+      svg.setAttribute("height", String(size));
+    }
+    const use = document.createElementNS(NS, "use");
+    use.setAttribute("href", "#i-" + name);
+    svg.appendChild(use);
+    return svg;
+  }
+  function spinner(size) {
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "spin");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "3");
+    if (size) {
+      svg.setAttribute("width", String(size));
+      svg.setAttribute("height", String(size));
+    }
+    const p = document.createElementNS(NS, "path");
+    p.setAttribute("d", "M21 12a9 9 0 1 1-9-9");
+    svg.appendChild(p);
+    return svg;
+  }
+  function button(cls, text, fn) {
+    const b = h("button", cls, text);
+    b.type = "button";
+    on(b, "click", fn);
+    return b;
+  }
+  function option(value, label) {
+    const o = document.createElement("option");
+    o.value = value;
+    o.textContent = label;
+    return o;
+  }
+  function emptyBlock(iconName, title, text) {
+    const d = h("div", "empty");
+    if (iconName) d.appendChild(icon(iconName));
+    if (title) d.appendChild(h("b", "", title));
+    d.appendChild(h("span", "", text));
+    return d;
+  }
+  // Rebuild an element only when its signature changes (keeps CSS animations alive).
+  function paint(el, sig, build) {
+    if (el.dataset.sig === sig) return;
+    el.dataset.sig = sig;
+    build(el);
+  }
+  function plural(n, one, many) {
+    return n + " " + (n === 1 ? one : many);
+  }
+  function trunc(s, n) {
+    s = String(s || "");
+    return s.length > n ? s.slice(0, n) + "…" : s;
+  }
+  function findLast(list, pred) {
+    for (let i = list.length - 1; i >= 0; i--) if (pred(list[i])) return list[i];
+    return null;
+  }
+
+  // ---------- time and model formatting ----------
+  const pad = (n) => (n < 10 ? "0" : "") + n;
+  function hhmm(t) {
+    if (typeof t !== "number") return "";
+    const d = new Date(t * 1000);
+    return pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+  function hhmmss(t) {
+    if (typeof t !== "number") return "";
+    const d = new Date(t * 1000);
+    return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+  }
+  function ago(t) {
+    if (typeof t !== "number") return "";
+    const s = Math.max(0, Math.round(Date.now() / 1000 - t));
+    if (s < 60) return s + " s ago";
+    if (s < 3600) return Math.floor(s / 60) + " min ago";
+    return Math.floor(s / 3600) + " h ago";
+  }
+  // A live "N s ago" span; tick() keeps its text fresh from data-ago.
+  function agoSpan(t) {
+    const s = h("span", "", ago(t));
+    s.dataset.ago = String(t);
+    return s;
+  }
+  function uptime(startT) {
+    const m = Math.max(0, Math.floor((Date.now() / 1000 - startT) / 60));
+    return m < 60 ? "up " + m + "m" : "up " + Math.floor(m / 60) + "h " + (m % 60) + "m";
+  }
+  function dayKey(t) {
+    const d = new Date(t * 1000);
+    return d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate();
+  }
+  function dayLabel(t) {
+    const now = new Date();
+    if (dayKey(t) === dayKey(now.getTime() / 1000)) return "Today";
+    const y = new Date(now);
+    y.setDate(y.getDate() - 1);
+    if (dayKey(t) === dayKey(y.getTime() / 1000)) return "Yesterday";
+    return new Date(t * 1000).toLocaleDateString();
+  }
+  // "ternary-bonsai-2-9b" -> "9B", "qwen/qwen3.6-35b-a3b" -> "35B", otherwise the last path segment.
+  function shortModel(id) {
+    if (!id) return "";
+    const m = /(\d+(?:\.\d+)?)b\b/i.exec(String(id));
+    if (m) return (m[1] + "b").toUpperCase();
+    return String(id).split("/").pop().slice(0, 18);
+  }
+
+  // ---------- network ----------
+  function httpError(status) {
+    const e = new Error("HTTP " + status);
+    e.status = status;
+    return e;
+  }
+  async function api(path) {
+    const r = await fetch(path, { cache: "no-store" });
+    if (!r.ok) throw httpError(r.status);
+    return r.json();
+  }
+  async function fetchText(path) {
+    const r = await fetch(path, { cache: "no-store" });
+    if (!r.ok) throw httpError(r.status);
+    return r.text();
+  }
+  // Never throws: { ok, data, error }. error is the body's "error", else "HTTP <status>",
+  // else "service unreachable".
+  async function post(path, body) {
+    let r;
+    try {
+      r = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {}),
+      });
+    } catch (e) {
+      return { ok: false, data: null, error: "service unreachable" };
+    }
+    let data = null;
+    try { data = await r.json(); } catch (e) { data = null; }
+    if (r.ok) return { ok: true, data, error: null };
+    const error = data && data.error ? String(data.error) : "HTTP " + r.status;
+    return { ok: false, data, error };
+  }
+  async function command(name, args, label) {
+    const res = await post("/command", { name, args: args || {} });
+    if (!res.ok) toast((label || name) + " failed: " + res.error, "err");
+    return res;
+  }
+
+  // ---------- toasts ----------
+  function toast(text, kind, retry) {
+    const box = $("toasts");
+    if (!box) return;
+    const err = kind === "err";
+    const el = h("div", err ? "toast err" : "toast");
+    el.appendChild(icon(err ? "warn" : "check"));
+    el.appendChild(h("span", "", text));
+    if (retry) {
+      const b = button("btn ghost sm", "Retry", () => { el.remove(); retry(); });
+      b.style.marginLeft = "auto";
+      el.appendChild(b);
+    }
+    box.appendChild(el);
+    setTimeout(() => el.remove(), err ? 7000 : 4000);
+  }
+
+  // ---------- polling plumbing ----------
+  // A poll is skipped while the previous one of its kind is still running, and while the
+  // page is hidden. A forced run ignores the hidden check and queues one re-run if busy.
+  const busy = {};
+  const again = {};
+  async function run(name, force) {
+    if (busy[name]) {
+      if (force) again[name] = true;
+      return;
+    }
+    if (document.hidden && !force) return;
+    busy[name] = true;
+    try {
+      await jobs[name]();
+    } catch (e) {
+      report(e);
+    } finally {
+      busy[name] = false;
+    }
+    if (again[name]) {
+      again[name] = false;
+      run(name, true);
+    }
+  }
+
+  // ---------- header ----------
+  let status = null;
+  let latestStart = null; // newest look_start event, for the model name in the header
+
+  async function pollStatus() {
+    let st;
+    try {
+      st = await api("/status");
+    } catch (e) {
+      paint($("pill-state"), "offline", (el) => {
+        el.className = "pill off";
+        el.textContent = "Offline";
+      });
+      return;
+    }
+    status = st;
+    renderHeader();
+    syncModelCurrent(st);
+    renderChat(false); // the typing indicator depends on the status
+  }
+
+  function renderHeader() {
+    const st = status;
+    if (!st) return;
+    const run = st.run || {};
+    $("run-name").textContent = run.name || "—";
+    $("run-game").textContent = run.game || "";
+
+    const paused = !!st.paused;
+    paint($("pill-state"), paused ? "paused" : "live", (el) => {
+      clear(el);
+      if (paused) {
+        el.className = "pill warn";
+        el.append(icon("pause", 11), document.createTextNode("Paused"));
+      } else {
+        el.className = "pill live";
+        el.append(h("span", "dot"), document.createTextNode("Playing"));
+      }
+    });
+    paint($("btn-pause"), paused ? "resume" : "pause", (el) => {
+      el.className = "btn" + (paused ? " primary" : "");
+      clear(el);
+      el.append(icon(paused ? "play" : "pause"), h("span", "lbl", paused ? "Resume" : "Pause"));
+    });
+    $("btn-look").disabled = paused;
+    $("menu-look").disabled = paused;
+
+    const look = $("pill-look");
+    look.hidden = !st.look_in_flight;
+    if (st.look_in_flight) {
+      const label = ["Looking", latestStart ? shortModel(latestStart.model) : ""]
+        .filter(Boolean).join(" · ");
+      paint(look, label, (el) => {
+        el.className = "pill think";
+        clear(el);
+        el.append(spinner(11), document.createTextNode(label));
+      });
+    }
+
+    const fails = Number(st.fails) || 0;
+    const fe = $("pill-fails");
+    fe.hidden = fails <= 0;
+    fe.className = "pill warn";
+    fe.textContent = plural(fails, "failed look", "failed looks");
+
+    const alive = !!st.stream_alive;
+    paint($("pill-stream"), alive ? "on" : "off", (el) => {
+      clear(el);
+      if (alive) {
+        el.className = "pill";
+        el.append(icon("cast", 13), document.createTextNode("On air"));
+      } else {
+        el.className = "pill off";
+        el.textContent = "Stream off";
+      }
+    });
+
+    const up = $("pill-uptime");
+    up.className = "pill off";
+    up.textContent = typeof st.started_t === "number" ? uptime(st.started_t) : "";
+  }
+
+  function setMenu(open) {
+    $("menu").hidden = !open;
+    $("btn-menu").setAttribute("aria-expanded", String(open));
+  }
+
+  async function lookNow() {
+    const res = await command("look_now", {}, "Look now");
+    if (res.ok) toast("Look requested — runs after the current one");
+  }
+
+  // ---------- chat ----------
+  let chatItems = [];
+  let chatLocals = []; // { text, state: "sending" | "failed", error }
+  let chatSig = null;
+  let chatCount = -1; // server items at the last render; -1 = not rendered yet
+
+  async function pollChat() {
+    let items;
+    try {
+      items = await api("/chat?n=100");
+    } catch (e) {
+      return;
+    }
+    chatItems = Array.isArray(items) ? items : [];
+    renderChat(false);
+  }
+
+  function isAtBottom(el) {
+    return el.scrollTop + el.clientHeight >= el.scrollHeight - 40;
+  }
+  function showNewer() {
+    $("chat-newer").hidden = false;
+  }
+  function hideNewer() {
+    $("chat-newer").hidden = true;
+  }
+
+  function stEl(cls, node, text) {
+    const s = h("span", cls);
+    if (node) s.appendChild(node);
+    s.appendChild(document.createTextNode(text));
+    return s;
+  }
+
+  function opMsg(it) {
+    const cls = "m op" + (it.state === "pending" ? " pending" : "") +
+      (it.state === "gave_up" ? " gaveup" : "");
+    const el = h("div", cls);
+    el.appendChild(h("div", "b", it.text));
+    const who = h("div", "who");
+    who.appendChild(document.createTextNode(hhmm(it.t) + " "));
+    if (it.state === "delivered") {
+      who.appendChild(stEl("st delivered", icon("check2"), "Delivered"));
+    } else if (it.state === "pending") {
+      who.appendChild(stEl("st queued", icon("clock"), "Queued · next look"));
+    } else if (it.state === "gave_up") {
+      who.appendChild(stEl("st failed", null, "Gave up after 3 failed looks"));
+    }
+    el.appendChild(who);
+    return el;
+  }
+
+  function piMsg(it) {
+    const el = h("div", "m pi");
+    const who = h("div", "who");
+    who.appendChild(h("b", "", "pimlo"));
+    who.appendChild(document.createTextNode(" " + hhmm(it.t)));
+    el.appendChild(who);
+    el.appendChild(h("div", "b", it.text));
+    return el;
+  }
+
+  function localMsg(l) {
+    if (l.state === "failed") {
+      const el = h("div", "m op failed");
+      el.appendChild(h("div", "b", l.text));
+      const who = h("div", "who");
+      who.appendChild(stEl("st failed", icon("warn"), "Not sent — " + l.error));
+      who.appendChild(button("btn ghost sm", "Retry", () => sendLocal(l)));
+      el.appendChild(who);
+      return el;
+    }
+    const el = h("div", "m op sending");
+    el.appendChild(h("div", "b", l.text));
+    const who = h("div", "who");
+    who.appendChild(stEl("st sending", spinner(12), "Sending…"));
+    el.appendChild(who);
+    return el;
+  }
+
+  function typingEl() {
+    const d = h("div", "typing");
+    const dots = h("span", "dots");
+    for (let i = 0; i < 3; i++) dots.appendChild(document.createElement("i"));
+    d.appendChild(dots);
+    d.appendChild(document.createTextNode("pimlo is reading your message…"));
+    return d;
+  }
+
+  // Re-renders only when the data changed, so the scroll position does not jump.
+  function renderChat(sendNow) {
+    const box = $("chat-msgs");
+    const st = status || {};
+    // Drop a "sent" bubble once the server list echoes it (5 s clock-skew allowance), or after 10 s.
+    const nowS = Date.now() / 1000;
+    chatLocals = chatLocals.filter((l) => l.state !== "sent" || (nowS - l.sentAt <= 10 &&
+      !chatItems.some((it) => it.from === "operator" && it.text === l.text && it.t >= l.sentAt - 5)));
+    const pending = chatItems.filter((i) => i.state === "pending").length;
+    const queued = $("chat-queued");
+    queued.hidden = pending === 0;
+    queued.textContent = pending + " queued";
+    const typing = !!st.look_in_flight && pending > (st.operator_pending || 0);
+
+    const sig = JSON.stringify([chatItems, chatLocals, typing]);
+    if (sig === chatSig) return;
+    chatSig = sig;
+
+    const atBottom = isAtBottom(box);
+    const top = box.scrollTop;
+    const first = chatCount < 0;
+    clear(box);
+
+    if (!chatItems.length && !chatLocals.length) {
+      box.appendChild(emptyBlock("chat", "No messages yet",
+        "What you write reaches pimlo on its next look, and is shown on stream."));
+    }
+    let lastDay = "";
+    for (const it of chatItems) {
+      const k = dayKey(it.t);
+      if (k !== lastDay) {
+        box.appendChild(h("div", "day", dayLabel(it.t)));
+        lastDay = k;
+      }
+      box.appendChild(it.from === "operator" ? opMsg(it) : piMsg(it));
+    }
+    if (chatLocals.length) {
+      if (lastDay !== dayKey(Date.now() / 1000)) box.appendChild(h("div", "day", "Today"));
+      for (const l of chatLocals) box.appendChild(localMsg(l));
+    }
+    if (typing) box.appendChild(typingEl());
+
+    if (sendNow || atBottom || first) {
+      box.scrollTop = box.scrollHeight;
+      hideNewer();
+    } else {
+      box.scrollTop = top;
+      if (chatItems.length > chatCount) showNewer();
+    }
+    chatCount = chatItems.length;
+  }
+
+  async function sendLocal(local) {
+    local.state = "sending";
+    local.error = "";
+    renderChat(true);
+    const res = await post("/command", { name: "say", args: { text: local.text } });
+    if (res.ok) {
+      // Keep the bubble until renderChat sees the server echo (or the 10 s cap).
+      local.state = "sent";
+      local.sentAt = Date.now() / 1000;
+      if (!$("chat-input").value) storeDel(DRAFT_KEY);
+      renderChat(false);
+      run("chat", true);
+    } else {
+      local.state = "failed";
+      local.error = res.error;
+      renderChat(false);
+    }
+  }
+
+  async function sendChat() {
+    const input = $("chat-input");
+    const text = input.value.trim();
+    if (!text) return;
+    const local = { text, state: "sending", error: "" };
+    chatLocals.push(local);
+    input.value = "";
+    sizeComposer();
+    await sendLocal(local);
+  }
+
+  function sizeComposer() {
+    const ta = $("chat-input");
+    ta.style.height = "auto";
+    ta.style.height = Math.min(ta.scrollHeight, 140) + "px";
+    const len = ta.value.length;
+    const count = $("chat-count");
+    count.textContent = len + " / " + CHAT_MAX;
+    count.style.color = len > 900 ? "var(--amber)" : "";
+    $("chat-send").disabled = !ta.value.trim();
+  }
+
+  // ---------- latest look (from /events) ----------
+  let events = [];
+  let evText = null;
+  let evFilter = "all";
+  let evSig = null;
+  let lookSig = null;
+  let flight = null; // { t, model, operator } while a look is running
+
+  async function pollEvents() {
+    let text;
+    try {
+      text = await fetchText("/events?n=200");
+    } catch (e) {
+      return;
+    }
+    if (text === evText) return;
+    let list;
+    try { list = JSON.parse(text); } catch (e) { return; }
+    if (!Array.isArray(list)) return;
+    evText = text;
+    events = list.slice().sort((a, b) => (a.t || 0) - (b.t || 0));
+    renderLook();
+    renderEvents(false);
+  }
+
+  function renderLook() {
+    const look = findLast(events, (e) => e.kind === "look");
+    const start = findLast(events, (e) => e.kind === "look_start");
+    const fail = findLast(events, (e) => e.kind === "look_failed");
+    const opEsc = findLast(events, (e) => e.kind === "escalate" && e.reason === "operator");
+    latestStart = start;
+    const settled = Math.max(look ? look.t : -Infinity, fail ? fail.t : -Infinity);
+    const inFlight = !!start && start.t > settled;
+    const operator = inFlight && !!opEsc && opEsc.t > start.t;
+    flight = inFlight ? { t: start.t, model: start.model || "", operator } : null;
+
+    const fl = $("look-flight");
+    fl.hidden = !inFlight;
+    if (inFlight) {
+      paint(fl, "on", (el) => {
+        el.className = "pill think";
+        clear(el);
+        el.append(spinner(11), h("span", "ftxt"));
+      });
+    }
+    updateFlight();
+
+    const age = $("look-age");
+    const model = $("look-model");
+    const lat = $("look-latency");
+    if (look) {
+      age.dataset.ago = String(look.t);
+      age.textContent = ago(look.t);
+      model.hidden = !look.model;
+      model.textContent = look.model || "";
+      const hasLat = typeof look.latency_s === "number";
+      lat.hidden = !hasLat;
+      lat.textContent = hasLat ? look.latency_s.toFixed(1) + " s" : "";
+    } else {
+      delete age.dataset.ago;
+      age.textContent = "";
+      model.hidden = true;
+      lat.hidden = true;
+    }
+
+    const sig = JSON.stringify([look || null, fail || null, inFlight]);
+    if (sig !== lookSig) {
+      lookSig = sig;
+      buildLookBody(look, fail, inFlight);
+    }
+    renderHeader();
+  }
+
+  function updateFlight() {
+    if (!flight) return;
+    const ftxt = $("look-flight").querySelector(".ftxt");
+    if (!ftxt) return;
+    const secs = Math.max(0, Math.round(Date.now() / 1000 - flight.t));
+    ftxt.textContent = ["Looking", shortModel(flight.model), flight.operator ? "operator" : "",
+      secs + " s"].filter(Boolean).join(" · ");
+  }
+
+  function buildLookBody(look, fail, inFlight) {
+    const body = clear($("look-body"));
+    if (!look) {
+      body.appendChild(emptyBlock("eye", "No look yet", "pimlo's first look shows up here."));
+      return;
+    }
+    if (fail && fail.t > look.t && !inFlight) {
+      const err = h("div", "err");
+      err.appendChild(icon("warn"));
+      err.appendChild(document.createTextNode("Last look failed: " + (fail.error || "")));
+      body.appendChild(err);
+    }
+    body.appendChild(h("p", "thought", "“" + (look.thought || "") + "”"));
+
+    const dl = h("dl", "kv");
+    dl.appendChild(h("dt", "", "Pressed"));
+    const pressed = h("dd", "presses");
+    const buttons = Array.isArray(look.buttons) ? look.buttons : [];
+    if (!buttons.length) pressed.appendChild(h("span", "muted", "nothing"));
+    buttons.forEach((b, i) => {
+      if (i) pressed.appendChild(h("span", "arrow", "→"));
+      pressed.appendChild(h("span", "kbd", b));
+    });
+    dl.appendChild(pressed);
+
+    dl.appendChild(h("dt", "", "Expects"));
+    dl.appendChild(h("dd", "", look.expect || ""));
+    dl.appendChild(h("dt", "", "Goal"));
+    const goal = h("dd", "");
+    if (look.goal) goal.textContent = look.goal;
+    else goal.appendChild(h("span", "muted", "(none)"));
+    dl.appendChild(goal);
+    const ops = Array.isArray(look.notebook_ops) ? look.notebook_ops : [];
+    if (ops.length) {
+      dl.appendChild(h("dt", "", "Notebook"));
+      dl.appendChild(h("dd", "mono", ops.join(" · ")));
+    }
+    body.appendChild(dl);
+
+    const problems = Array.isArray(look.problems) ? look.problems : [];
+    if (problems.length) {
+      const box = h("div", "problems");
+      for (const p of problems) {
+        const el = h("div", "problem");
+        el.appendChild(icon("warn"));
+        el.appendChild(h("span", "", p));
+        box.appendChild(el);
+      }
+      body.appendChild(box);
+    }
+  }
+
+  // ---------- events tab ----------
+  function eventClass(kind) {
+    if (LOOK_KINDS.includes(kind)) return "look";
+    if (kind === "fatal" || kind === "operator_dropped" || kind === "operator_undeliverable" ||
+        /_failed$/.test(kind)) return "fail";
+    if (kind === "operator" || kind === "escalate") return "op";
+    if (kind === "reply") return "reply";
+    if (kind === "stuck" || kind === "notebook_drop") return "stuck";
+    return "life";
+  }
+
+  function inFilter(e, f) {
+    if (f === "all") return true;
+    if (f === "problems") {
+      return /_failed$/.test(e.kind) || e.kind === "fatal" || e.kind === "operator_dropped" ||
+        e.kind === "operator_undeliverable" ||
+        (e.kind === "look" && Array.isArray(e.problems) && e.problems.length > 0);
+    }
+    return (GROUPS[f] || []).includes(e.kind);
+  }
+
+  function eventRow(e) {
+    const row = h("div", "ev");
+    row.appendChild(h("span", "tm", hhmmss(e.t)));
+    row.appendChild(h("span", "k " + eventClass(e.kind), e.kind));
+    const sum = h("span", "sum");
+    switch (e.kind) {
+      case "look": {
+        const buttons = Array.isArray(e.buttons) ? e.buttons.join(", ") : "";
+        sum.textContent = buttons + " — “" + trunc(e.thought || "", 140) + "”";
+        const latency = typeof e.latency_s === "number" ? e.latency_s.toFixed(1) + " s" : "";
+        const meta = [shortModel(e.model), latency].filter(Boolean).join(" · ");
+        if (meta) sum.appendChild(h("span", "muted", " " + meta));
+        break;
+      }
+      case "look_start":
+        sum.className = "sum muted";
+        sum.textContent = e.model || "";
+        break;
+      case "look_failed":
+        sum.textContent = (e.error || "") +
+          (e.retry_in_s ? " · retry in " + e.retry_in_s + " s" : "");
+        break;
+      case "operator":
+      case "reply":
+      case "operator_dropped":
+      case "operator_undeliverable":
+        sum.textContent = e.text || "";
+        break;
+      case "escalate":
+        sum.textContent = [e.reason ? "reason: " + e.reason : "", e.model || ""].filter(Boolean).join(" · ");
+        break;
+      case "notebook_drop":
+        sum.textContent = "dropped " + (Array.isArray(e.ids) ? e.ids.join(", ") : "");
+        break;
+      default: {
+        const rest = Object.assign({}, e);
+        delete rest.t;
+        delete rest.kind;
+        sum.className = "sum muted";
+        sum.textContent = Object.keys(rest).length ? trunc(JSON.stringify(rest), 200) : "";
+      }
+    }
+    row.appendChild(sum);
+    return row;
+  }
+
+  function renderEvents(force) {
+    const sig = evFilter + "\n" + evText;
+    if (!force && sig === evSig) return;
+    evSig = sig;
+    const list = clear($("ev-list"));
+    if (!events.length) {
+      list.appendChild(emptyBlock(null, null, "No events yet"));
+      return;
+    }
+    const rows = events.filter((e) => inFilter(e, evFilter)).reverse();
+    if (!rows.length) {
+      list.appendChild(emptyBlock(null, null, "Nothing in this group yet"));
+      return;
+    }
+    for (const e of rows.slice(0, EVENT_ROWS)) list.appendChild(eventRow(e));
+  }
+
+  // ---------- models ----------
+  const modelState = { current: { slow: "", esc: "" }, unreachable: false, loaded: false, count: 0 };
+
+  function fillModelSelect(role, ids, current, keep) {
+    const sel = clear($("model-" + role));
+    for (const id of ids) sel.appendChild(option(id, id));
+    if (current && !ids.includes(current)) {
+      sel.appendChild(option(current, current + " (not listed)"));
+    }
+    sel.value = keep || current || "";
+    if (sel.selectedIndex < 0 && sel.options.length) sel.selectedIndex = 0;
+  }
+
+  async function loadModels(mode) {
+    const btn = $("models-refresh");
+    const svg = btn.querySelector("svg");
+    if (mode === "refresh") {
+      btn.disabled = true;
+      if (svg) svg.classList.add("spin");
+    }
+    try {
+      const [mr, sr] = await Promise.allSettled([api("/models"), api("/status")]);
+      const ids = mr.status === "fulfilled" && Array.isArray(mr.value) ? mr.value.map(String) : [];
+      const old = modelState.current;
+      if (sr.status === "fulfilled") {
+        modelState.current = {
+          slow: sr.value.slow_model || "",
+          esc: sr.value.escalation_model || "",
+        };
+      }
+      for (const role of ["slow", "esc"]) {
+        // Keep the user's unsaved pick if it is still listed; otherwise show the model in use.
+        const pick = $("model-" + role).value;
+        const keep = pick && pick !== old[role] && ids.includes(pick) ? pick : null;
+        fillModelSelect(role, ids, modelState.current[role], keep);
+      }
+      modelState.unreachable = ids.length === 0;
+      modelState.loaded = true;
+      modelState.count = ids.length;
+      if (mode === "refresh") {
+        if (modelState.unreachable) {
+          toast("Couldn't list models. The current ones keep running.", "err");
+        } else {
+          toast("Found " + plural(ids.length, "model", "models"), "ok");
+        }
+      }
+      updateModels();
+    } finally {
+      if (mode === "refresh") {
+        btn.disabled = false;
+        if (svg) svg.classList.remove("spin");
+      }
+    }
+  }
+
+  function updateModels() {
+    const unreachable = modelState.unreachable;
+    let changed = false;
+    for (const role of ["slow", "esc"]) {
+      const sel = $("model-" + role);
+      const cur = modelState.current[role];
+      const same = sel.value === cur;
+      if (!same) changed = true;
+      sel.disabled = unreachable;
+      const badge = $("model-" + role + "-badge");
+      badge.hidden = !modelState.loaded;
+      badge.className = "badge " + (same ? "teal" : "amber");
+      badge.textContent = same ? "in use" : "changed";
+      $("model-" + role + "-why").textContent = ROLE_BASE[role] + (same ? "" : " Now: " + cur);
+    }
+    $("models-revert").disabled = !changed || unreachable;
+    $("models-apply").disabled = !changed || unreachable;
+    $("models-error").hidden = !unreachable;
+    if (unreachable) $("models-error-text").textContent = "Couldn't list models. The current ones keep running.";
+    const meta = $("models-meta");
+    meta.textContent = unreachable ? "Unreachable" :
+      "LM Studio · " + plural(modelState.count, "model", "models");
+    meta.style.color = unreachable ? "var(--red)" : "";
+  }
+
+  // The bot applies a Models change on its next tick, so /status can lag a successful Apply.
+  // Update the "in use" values from the poll; never touch the selects here (keeps unsaved picks).
+  function syncModelCurrent(st) {
+    let changed = false;
+    for (const [role, key] of [["slow", "slow_model"], ["esc", "escalation_model"]]) {
+      const cur = st[key];
+      if (typeof cur !== "string" || cur === modelState.current[role]) continue;
+      modelState.current[role] = cur;
+      changed = true;
+      const sel = $("model-" + role);
+      if (cur && !Array.from(sel.options).some((o) => o.value === cur)) {
+        sel.appendChild(option(cur, cur + " (not listed)"));
+      }
+    }
+    if (changed) updateModels();
+  }
+
+  // ---------- notebook ----------
+  let nbText = null;
+
+  async function pollNotebook() {
+    let text;
+    try {
+      text = await fetchText("/notebook");
+    } catch (e) {
+      if (e.status === 404 && nbText !== "404") {
+        nbText = "404";
+        showNotebookEmpty();
+      }
+      return;
+    }
+    if (text === nbText) return;
+    nbText = text;
+    let nb = null;
+    try { nb = JSON.parse(text); } catch (e) { nb = null; }
+    if (!nb || typeof nb !== "object") {
+      showNotebookEmpty();
+      return;
+    }
+    renderNotebook(nb);
+  }
+
+  function showNotebookEmpty() {
+    $("nb-count").hidden = true;
+    clear($("nb-body")).appendChild(emptyBlock(null, null,
+      "No notebook yet — pimlo writes one after its first look."));
+  }
+
+  function nbEntry(e) {
+    const d = h("div", "entry", e.text || "");
+    if (e.evidence) d.title = e.evidence;
+    const ft = h("div", "ft");
+    ft.appendChild(h("span", "votes", "▲ " + (e.votes || 0)));
+    ft.appendChild(document.createTextNode(" " + (e.id || "")));
+    if (e.confirmed === e.created) {
+      ft.appendChild(document.createTextNode(" · new"));
+    } else {
+      ft.appendChild(document.createTextNode(" · confirmed "));
+      ft.appendChild(agoSpan(e.confirmed));
+    }
+    d.appendChild(ft);
+    return d;
+  }
+
+  // count: a number or string for the badge, or null for no badge.
+  function nbColumn(title, count, body) {
+    const col = h("div", "nbcol");
+    const hd = h("h3", "", title);
+    if (count !== null) {
+      hd.appendChild(document.createTextNode(" "));
+      hd.appendChild(h("span", "badge", String(count)));
+    }
+    col.appendChild(hd);
+    col.appendChild(body);
+    return col;
+  }
+
+  function pressesCell(list) {
+    const td = h("td");
+    (Array.isArray(list) ? list : []).forEach((p, i) => {
+      if (i) td.appendChild(document.createTextNode(" "));
+      td.appendChild(h("span", "kbd", (p.buttons || []).join("+")));
+      if (p.hold > 0) td.appendChild(h("span", "muted mono", " hold " + p.hold));
+      if (p.wait > 0) td.appendChild(h("span", "muted mono", " wait " + p.wait));
+    });
+    return td;
+  }
+
+  function renderNotebook(nb) {
+    const body = clear($("nb-body"));
+    const entries = Array.isArray(nb.entries) ? nb.entries : [];
+    const count = $("nb-count");
+    count.hidden = false;
+    count.textContent = String(entries.length);
+
+    const goal = h("div", "goal");
+    goal.appendChild(h("span", "label", "Goal"));
+    const goalText = h("div", "t");
+    if (nb.goal) goalText.textContent = nb.goal;
+    else goalText.appendChild(h("span", "muted", "(none)"));
+    goal.appendChild(goalText);
+    body.appendChild(goal);
+
+    const grid = h("div", "nbgrid");
+    const byVotes = (a, b) => (b.votes || 0) - (a.votes || 0) || (b.confirmed || 0) - (a.confirmed || 0);
+    for (const [kind, title] of [["lesson", "Lessons"], ["belief", "Beliefs"], ["place", "Places"]]) {
+      const items = entries.filter((e) => e.kind === kind).sort(byVotes);
+      const colBody = h("div");
+      if (items.length) for (const e of items) colBody.appendChild(nbEntry(e));
+      else colBody.appendChild(h("div", "muted", "None yet"));
+      grid.appendChild(nbColumn(title, items.length, colBody));
+    }
+    body.appendChild(grid);
+
+    const grid2 = h("div", "nbgrid");
+    grid2.style.marginTop = "16px";
+
+    const routines = nb.routines || {};
+    const names = Object.keys(routines);
+    const rtable = h("table", "minitable");
+    const rbody = h("tbody");
+    for (const name of names) {
+      const tr = h("tr");
+      tr.appendChild(h("td", "mono", name));
+      tr.appendChild(pressesCell(routines[name]));
+      rbody.appendChild(tr);
+    }
+    rtable.appendChild(rbody);
+    grid2.appendChild(nbColumn("Routines", names.length + " / 8",
+      names.length ? rtable : h("div", "muted", "None yet")));
+
+    const named = nb.named || {};
+    const addrs = Object.keys(named);
+    const ntable = h("table", "minitable");
+    const nhead = h("tr");
+    nhead.appendChild(h("th", "", "name"));
+    nhead.appendChild(h("th", "", "addr"));
+    ntable.appendChild(nhead);
+    for (const name of addrs) {
+      const tr = h("tr");
+      tr.appendChild(h("td", "", name));
+      const hex = Number(named[name]).toString(16).toUpperCase().padStart(4, "0");
+      tr.appendChild(h("td", "mono", hex));
+      ntable.appendChild(tr);
+    }
+    grid2.appendChild(nbColumn("Named bytes", addrs.length + " / 24",
+      addrs.length ? ntable : h("div", "muted", "None yet")));
+
+    const fast = nb.fast;
+    let fastBody;
+    if (fast && typeof fast === "object") {
+      fastBody = h("div", "entry", fast.question || "");
+      const pairs = Object.entries(fast.options || {})
+        .map(([k, v]) => k + " → " + v).join(" · ");
+      fastBody.appendChild(h("div", "ft mono", pairs));
+    } else {
+      fastBody = h("div", "muted", "None");
+    }
+    grid2.appendChild(nbColumn("Fast question", null, fastBody));
+    body.appendChild(grid2);
+  }
+
+  // ---------- runs and games ----------
+  let runsText = null;
+  let gamesUsable = false;
+
+  async function pollRuns() {
+    let text;
+    try {
+      text = await fetchText("/runs");
+    } catch (e) {
+      return; // keep the last table: the service restarts during a switch
+    }
+    if (text === runsText) return;
+    let list;
+    try { list = JSON.parse(text); } catch (e) { return; }
+    if (!Array.isArray(list)) return;
+    runsText = text;
+    renderRuns(list);
+  }
+
+  function renderRuns(list) {
+    const body = clear($("runs-body"));
+    if (!list.length) {
+      const tr = h("tr");
+      const td = h("td", "muted", "No runs yet");
+      td.colSpan = 4;
+      tr.appendChild(td);
+      body.appendChild(tr);
+      return;
+    }
+    for (const r of list) {
+      const tr = h("tr", r.current ? "cur" : "");
+      const nameTd = h("td");
+      if (r.current) {
+        nameTd.appendChild(h("b", "", r.name));
+        nameTd.appendChild(document.createTextNode(" "));
+        nameTd.appendChild(h("span", "badge teal", "on air"));
+      } else {
+        nameTd.textContent = r.name || "";
+      }
+      tr.appendChild(nameTd);
+      tr.appendChild(h("td", "mono t2", r.game || ""));
+      const created = typeof r.created === "number" ? new Date(r.created * 1000).toLocaleString(undefined, {
+        month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+      }) : "";
+      tr.appendChild(h("td", "hide-sm muted", created));
+      const acts = h("td", "acts");
+      if (!r.current) acts.appendChild(button("btn sm", "Switch", () => switchRun(r)));
+      acts.appendChild(button("btn ghost sm", "Rename", () => renameRun(r)));
+      const archive = button("btn ghost sm", "Archive", () => archiveRun(r));
+      if (r.current) {
+        archive.disabled = true;
+        archive.title = "The run on air can't be archived";
+      }
+      acts.appendChild(archive);
+      tr.appendChild(acts);
+      body.appendChild(tr);
+    }
+  }
+
+  async function switchRun(r) {
+    if (!confirm("Switch to this run? pimlo goes off air for about a minute.")) return;
+    const res = await post("/runs/switch", { id: r.id });
+    if (res.ok) toast("Switching — back in about a minute", "ok");
+    else toast(res.error, "err");
+    run("runs", true);
+  }
+
+  async function renameRun(r) {
+    const name = prompt("New name (1–60 characters)", r.name);
+    if (name === null) return;
+    const res = await post("/runs/rename", { id: r.id, name });
+    if (res.ok) toast("Renamed", "ok");
+    else toast(res.error, "err");
+    run("runs", true);
+  }
+
+  async function archiveRun(r) {
+    if (!confirm("Archive '" + r.name + "'? It moves to runs/.archive; you can restore it by hand.")) return;
+    const res = await post("/runs/archive", { id: r.id });
+    if (res.ok) toast("Archived " + r.name, "ok");
+    else toast(res.error, "err");
+    run("runs", true);
+  }
+
+  function setGameFormEnabled(on) {
+    $("rgame").disabled = !on;
+    $("rname").disabled = !on;
+    $("rswitch").disabled = !on;
+    const submit = $("newrun").querySelector("button.primary");
+    if (submit) submit.disabled = !on;
+  }
+
+  function fillGames(list) {
+    const sel = clear($("rgame"));
+    const prev = sel.value;
+    const usable = [];
+    for (const g of list) {
+      if (g.supported) {
+        sel.appendChild(option(g.id, g.id));
+        usable.push(g.id);
+      } else {
+        const o = option(g.id, g.id + " — console not supported yet");
+        o.disabled = true;
+        sel.appendChild(o);
+      }
+    }
+    if (usable.includes(prev)) sel.value = prev;
+    else if (usable.length) sel.value = usable[0];
+    gamesUsable = usable.length > 0;
+    $("games-empty").hidden = gamesUsable;
+    $("games-help").hidden = !gamesUsable;
+    $("games-help").textContent = plural(usable.length, "game has", "games have") +
+      " a ROM in the ROMs folder. Add a ROM file there, then Rescan. " +
+      "Switching takes pimlo off air for about a minute.";
+    setGameFormEnabled(gamesUsable);
+  }
+
+  async function loadGames(refresh) {
+    const btn = $("rescan");
+    const svg = btn.querySelector("svg");
+    if (refresh) {
+      btn.disabled = true;
+      if (svg) svg.classList.add("spin");
+    }
+    try {
+      let list;
+      try {
+        list = await api("/games");
+      } catch (e) {
+        if (refresh) toast("Couldn't rescan ROMs", "err");
+        return;
+      }
+      if (!Array.isArray(list)) return;
+      fillGames(list);
+      if (refresh) toast("Found " + plural(list.length, "game", "games"), "ok");
+    } finally {
+      if (refresh) {
+        btn.disabled = false;
+        if (svg) svg.classList.remove("spin");
+      }
+    }
+  }
+
+  // ---------- tabs ----------
+  function tabButtons() {
+    return $$(".tab[data-tab]");
+  }
+  function visibleTabs() {
+    return tabButtons().filter((t) => !t.hasAttribute("hidden"));
+  }
+  let currentTab = "notebook";
+
+  function selectTab(name, quiet) {
+    const vis = visibleTabs();
+    if (!vis.some((t) => t.dataset.tab === name)) name = "notebook";
+    currentTab = name;
+    for (const t of tabButtons()) {
+      const on = t.dataset.tab === name;
+      t.classList.toggle("on", on);
+      t.setAttribute("aria-selected", String(on));
+      t.tabIndex = on ? 0 : -1;
+    }
+    for (const p of $$("#bench .pane")) p.classList.toggle("on", p.id === "p-" + name);
+    storeSet(TAB_KEY, name);
+    if (name === "runs" && !quiet) {
+      run("runs", true);
+      loadGames(false);
+    }
+  }
+
+  // ---------- ticker and timers ----------
+  function tick() {
+    for (const el of $$("[data-ago]")) el.textContent = ago(Number(el.dataset.ago));
+    updateFlight();
+  }
+
+  const jobs = {
+    status: pollStatus,
+    chat: pollChat,
+    events: pollEvents,
+    notebook: pollNotebook,
+    runs: pollRuns,
+  };
+
+  function startTimers() {
+    setInterval(() => run("status"), 1000);
+    setInterval(() => run("chat"), 1500);
+    setInterval(() => run("events"), 2000);
+    setInterval(() => run("notebook"), 5000);
+    setInterval(() => { if (currentTab === "runs") run("runs"); }, 5000);
+    setInterval(() => { try { tick(); } catch (e) { report(e); } }, 1000);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) return;
+      run("status", true);
+      run("chat", true);
+      run("events", true);
+      run("notebook", true);
+      if (currentTab === "runs") run("runs", true);
+    });
+  }
+
+  // ---------- wiring ----------
+  function bind() {
+    // composer
+    const input = $("chat-input");
+    on(input, "input", () => {
+      storeSet(DRAFT_KEY, input.value);
+      sizeComposer();
+    });
+    on(input, "keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        return sendChat();
+      }
+    });
+    on($("chat-send"), "click", () => sendChat());
+
+    // chat scrolling
+    const msgs = $("chat-msgs");
+    on(msgs, "scroll", () => {
+      if (isAtBottom(msgs)) hideNewer();
+    });
+    on($("chat-newer"), "click", () => {
+      msgs.scrollTo({ top: msgs.scrollHeight, behavior: "smooth" });
+      hideNewer();
+    });
+
+    // header actions
+    on($("btn-pause"), "click", async () => {
+      const btn = $("btn-pause");
+      const paused = !!(status && status.paused);
+      btn.disabled = true;
+      try {
+        await command(paused ? "resume" : "pause", {}, paused ? "Resume" : "Pause");
+      } finally {
+        btn.disabled = false;
+        run("status", true);
+      }
+    });
+    on($("btn-look"), "click", () => lookNow());
+
+    const btnMenu = $("btn-menu");
+    on(btnMenu, "click", (e) => {
+      e.stopPropagation();
+      setMenu($("menu").hidden);
+    });
+    document.addEventListener("click", (e) => {
+      const menu = $("menu");
+      if (!menu.hidden && !menu.contains(e.target) && !btnMenu.contains(e.target)) setMenu(false);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") setMenu(false);
+    });
+    on($("menu-look"), "click", () => {
+      setMenu(false);
+      return lookNow();
+    });
+    on($("menu-restart"), "click", async () => {
+      setMenu(false);
+      const res = await command("restart_stream", {}, "Restart stream");
+      if (res.ok) toast("Stream restarting", "ok");
+    });
+    on($("menu-reset"), "click", async () => {
+      setMenu(false);
+      if (!confirm("Reset the emulator? The console restarts.")) return;
+      const res = await command("reset", {}, "Reset emulator");
+      if (res.ok) toast("Emulator reset", "ok");
+    });
+
+    // models
+    on($("models-refresh"), "click", () => loadModels("refresh"));
+    for (const role of ["slow", "esc"]) on($("model-" + role), "change", () => updateModels());
+    on($("models-revert"), "click", () => {
+      for (const role of ["slow", "esc"]) $("model-" + role).value = modelState.current[role];
+      updateModels();
+    });
+    on($("models-apply"), "click", async () => {
+      const slow = $("model-slow").value;
+      const escalation = $("model-esc").value;
+      $("models-apply").disabled = true;
+      const res = await command("set_models", { slow, escalation }, "Apply models");
+      if (res.ok) toast("Models apply from the next call", "ok");
+      await loadModels("reload");
+    });
+
+    // events filter chips
+    for (const chip of $$(".chip[data-filter]")) {
+      on(chip, "click", () => {
+        evFilter = chip.dataset.filter;
+        for (const c of $$(".chip[data-filter]")) c.classList.toggle("on", c === chip);
+        renderEvents(true);
+      });
+    }
+
+    // tabs
+    for (const t of tabButtons()) {
+      on(t, "click", () => selectTab(t.dataset.tab, false));
+      on(t, "keydown", (e) => {
+        if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+        const vis = visibleTabs();
+        const i = vis.indexOf(t);
+        if (i < 0) return;
+        const next = vis[(i + (e.key === "ArrowRight" ? 1 : vis.length - 1)) % vis.length];
+        e.preventDefault();
+        next.focus();
+        selectTab(next.dataset.tab, false);
+      });
+    }
+
+    // runs and games
+    on($("rescan"), "click", () => loadGames(true));
+    on($("newrun"), "submit", async (e) => {
+      e.preventDefault();
+      const switchNow = $("rswitch").checked;
+      setGameFormEnabled(false);
+      const res = await post("/runs", {
+        game: $("rgame").value,
+        name: $("rname").value,
+        switch: switchNow,
+      });
+      setGameFormEnabled(gamesUsable);
+      if (!res.ok) {
+        toast(res.error, "err");
+        return;
+      }
+      $("rname").value = "";
+      const created = res.data && res.data.run ? res.data.run.name : "";
+      toast(switchNow ? "Switching — back in about a minute" : "Created " + created, "ok");
+      run("runs", true);
+    });
+  }
+
+  function init() {
+    const input = $("chat-input");
+    input.value = storeGet(DRAFT_KEY) || "";
+    sizeComposer();
+    bind();
+    selectTab(storeGet(TAB_KEY) || "notebook", true);
+    loadModels("load").catch(report);
+    loadGames(false);
+    run("status", true);
+    run("chat", true);
+    run("events", true);
+    run("notebook", true);
+    run("runs", true);
+    startTimers();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();
