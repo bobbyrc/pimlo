@@ -75,6 +75,7 @@ class SlowDecision:
     model: str
     latency_s: float
     prompt_tokens: int | None
+    completion_tokens: int | None
 
 
 def build_prompt(inp: LookInput) -> tuple[str, bytes]:
@@ -151,7 +152,7 @@ def parse(data: dict, notebook: Notebook, valid_buttons) -> SlowDecision:
         except (ValueError, TypeError, KeyError) as e:
             problems.append(f"bad read {item!r}: {e}")
     ops = [o for o in _items(data, "notebook", problems) if isinstance(o, dict)]
-    return SlowDecision(str(data.get("thought", "")), presses, ops, reads, problems, "", 0.0, None)
+    return SlowDecision(str(data.get("thought", "")), presses, ops, reads, problems, "", 0.0, None, None)
 
 
 def serve_reads(memory: dict[int, int], reads: list[tuple[int, int]]) -> str:
@@ -173,7 +174,8 @@ class SlowBrain:
         try:
             res = client.complete_json(self.system, text, png, SCHEMA, reasoning="off")
         except PlannerError as e:
-            return SlowDecision("", [], [], [], [f"planner call failed: {e}"], model, 0.0, None)
+            return SlowDecision("", [], [], [], [f"planner call failed: {e}"], model, 0.0, None, None)
         d = parse(res.data, inp.notebook, BUTTONS)
         d.model, d.latency_s, d.prompt_tokens = model, res.latency_s, res.prompt_tokens
+        d.completion_tokens = res.completion_tokens
         return d

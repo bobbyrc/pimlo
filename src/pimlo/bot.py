@@ -7,6 +7,9 @@ Knows nothing about any game.
 
 import argparse
 import copy
+import dataclasses
+import logging
+import queue
 import json
 import os
 import sys
@@ -16,8 +19,12 @@ import time
 import traceback
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
+from collections.abc import Callable
 from pathlib import Path
 
+import numpy as np
+
+from pimlo.screen import grid_png
 from pimlo.runtime import FPS, GameLoop, GameLoopError
 from pimlo.notebook import Notebook
 from pimlo.slow_brain import LookInput, serve_reads
@@ -35,13 +42,19 @@ def _fmt(press, source: str) -> str:
 class Bot:
     def __init__(self, emu, slow_brain, fast_loop, run_dir: Path, realtime: bool = True,
                  look_every_s: float = 30.0, snapshot_every_s: float = 300.0,
-                 stuck: StuckFlag | None = None):
+                 stuck: StuckFlag | None = None,
+                 frame_sink: Callable[[np.ndarray], None] | None = None):
         self.slow_brain, self.fast_loop = slow_brain, fast_loop
         self.run_dir = Path(run_dir)
         self.look_every_s, self.snapshot_every_s = look_every_s, snapshot_every_s
         self.loop = GameLoop(emu, realtime=realtime)
         self.notebook = Notebook()
         self.stuck = stuck or StuckFlag()
+        self.frame_sink = frame_sink
+        self._cmds: queue.SimpleQueue = queue.SimpleQueue()
+        self._paused = False
+        self._look_now = False
+        self._started_t = time.time()
         self._stop = threading.Event()
         self._started = False
         # look state
@@ -70,6 +83,19 @@ class Bot:
     # -- public ---------------------------------------------------------------------------
     def stop(self) -> None:
         self._stop.set()
+
+    def command(self, name: str, **args) -> None:
+        """Thread-safe; applied at the top of the next tick."""
+        self._cmds.put((name, args))
+
+    def status(self) -> dict:
+        s = getattr(self.slow_brain, "settings", None)
+        return {
+            "frame_no": self._last_frame_no, "paused": self._paused, "look_in_flight": self._look is not None,
+            "fails": self._fails, "slow_model": getattr(s, "slow_model", None),
+            "escalation_model": getattr(s, "escalation_model", None),
+            "fast_enabled": self.fast_loop is not None, "started_t": self._started_t,
+        }
 
     def run(self, duration_s: float | None) -> None:
         self.run_dir.mkdir(parents=True, exist_ok=True)
@@ -177,6 +203,10 @@ class Bot:
         if obs.frame_no != self._last_frame_no:
             self._last_frame_no = obs.frame_no
             self._track_progress(obs)
+            self._sink(obs.frame)
+        self._apply_commands()
+        if self._paused:
+            return
         if self.stuck.tripped():
             self._stuck_pending = True
             self._event("stuck")
@@ -187,6 +217,48 @@ class Bot:
             return
         if self.fast_loop and self.notebook.fast and not self._handed_back and self.loop.pending() == 0:
             self._fast_step(obs)
+
+    def _sink(self, frame) -> None:
+        if self.frame_sink is None:
+            return
+        try:
+            self.frame_sink(frame)
+        except Exception as e:
+            self.frame_sink = None
+            logging.getLogger(__name__).exception("frame_sink_failed")
+            self._event_quiet("frame_sink_failed", error=repr(e))
+
+    def _apply_commands(self) -> None:
+        while True:
+            try:
+                name, args = self._cmds.get_nowait()
+            except queue.Empty:
+                return
+            self._event("command", name=name, args=args)
+            if name == "pause":
+                self._paused = True
+                self.loop.clear_queue()
+                self._event("paused")
+            elif name == "resume":
+                self._paused = False
+                self._event("resumed_play")
+            elif name == "look_now":
+                self._look_now = True
+            elif name == "reset":
+                self._event("command_failed", name=name, error="console reset not supported by this emulator yet")
+            elif name == "set_models":
+                self._set_models(args)
+            else:
+                self._event("command_failed", name=name, error="unknown command")
+
+    def _set_models(self, args: dict) -> None:
+        changes = {k: args[a] for a, k in (("slow", "slow_model"), ("escalation", "escalation_model")) if args.get(a)}
+        st = dataclasses.replace(self.slow_brain.settings, **changes)
+        self.slow_brain.settings = st
+        path = self.run_dir / "models.json"
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps({"slow": st.slow_model, "escalation": st.escalation_model}))
+        os.replace(tmp, path)
 
     def _track_progress(self, obs) -> None:
         sig = self.stuck.signature(obs.frame)
@@ -212,6 +284,8 @@ class Bot:
             self.stuck.on_progress()
 
     def _want_look(self, obs, t: float) -> bool:
+        if self._look_now:
+            return True
         if time.monotonic() < self._retry_at:
             return False
         fast_active = self.fast_loop is not None and self.notebook.fast is not None
@@ -225,11 +299,21 @@ class Bot:
     def _start_look(self, obs, t: float) -> None:
         escalate = self._stuck_pending and self.stuck.escalate()
         stuck = self._stuck_pending
-        self._stuck_pending = self._handed_back = False
+        self._stuck_pending = self._handed_back = self._look_now = False
         self._last_look_t = t
         self._look_escalated = escalate
         if escalate:
             self._event("escalate")
+        s = getattr(self.slow_brain, "settings", None)
+        model = getattr(s, "escalation_model" if escalate else "slow_model", None)
+        self._event("look_start", model=model, escalated=escalate)
+        try:
+            png = self.run_dir / "look.png"
+            tmp = png.with_name("look.tmp.png")
+            tmp.write_bytes(grid_png(obs.frame))
+            os.replace(tmp, png)
+        except OSError:
+            pass  # the debug image must not stop the look
         memory = dict(obs.memory)
         inp = LookInput(
             obs=obs,
@@ -269,8 +353,10 @@ class Bot:
             self.loop.clear_queue()  # the answer replaces whatever was queued from an older screen
             self.loop.submit(d.presses, "slow")
         self._handed_back = False
-        self._event("look", thought=d.thought, presses=len(d.presses), ops=len(d.ops), model=d.model,
-                    latency_s=d.latency_s, problems=self._feedback, escalated=self._look_escalated)
+        self._event("look", thought=d.thought, presses=len(d.presses),
+                    buttons=["+".join(sorted(p.buttons)) for p in d.presses], ops=len(d.ops), model=d.model,
+                    latency_s=d.latency_s, prompt_tokens=d.prompt_tokens, completion_tokens=d.completion_tokens,
+                    problems=self._feedback, escalated=self._look_escalated, goal=self.notebook.goal or None)
 
     def _fail(self, error: str) -> None:
         self._fails += 1
