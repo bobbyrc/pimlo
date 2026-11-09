@@ -10,7 +10,7 @@ Each turn you get the current screen (with a faint grid every 16 pixels so you c
 
 CONTROLS
 Buttons: {buttons}.
-A press is {"buttons": ["A"], "hold": 8, "wait": 4}. Buttons listed together are pressed at the same time. The game runs at {fps} frames per second: hold is how many frames the buttons stay down (1-60; about 8 is a tap, longer keeps something going), and wait is how many frames to pause before the next press (0-120).
+A press is {"buttons": ["A"], "hold": 8, "wait": 4}. Buttons listed together are pressed at the same time. The game runs at {fps} frames per second: hold is how many frames the buttons stay down (1-60; about 8 is a tap, longer keeps something going), and wait is how many frames to pause before the next press (0-120). Both are optional: hold defaults to 8 and wait to 0.
 Send up to 12 presses per turn in "presses"; they run in order. {"routine": "name"} in place of a press runs a routine you saved.
 
 NOTEBOOK

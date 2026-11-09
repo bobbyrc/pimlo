@@ -66,6 +66,11 @@ def test_parse_caps_presses_at_max():
     assert any("too many presses" in p for p in d.problems)
 
 
+def test_parse_accepts_press_without_wait():
+    d = parse({"presses": [{"buttons": ["RIGHT"], "hold": 8}]}, Notebook(), BUTTONS)
+    assert d.problems == [] and d.presses[0].wait == 0
+
+
 def test_routine_expands():
     nb = Notebook()
     assert nb.apply([{"op": "routine", "name": "go", "presses": [

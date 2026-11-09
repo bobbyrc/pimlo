@@ -2,7 +2,15 @@ import pytest
 
 from pimlo.buttons import Press
 from pimlo.fast_brain import FastQuestion
-from pimlo.notebook import Notebook
+from pimlo.notebook import Notebook, _press
+
+
+def test_press_defaults_hold_and_wait():
+    assert _press({"buttons": ["A"]}) == Press(frozenset({"A"}), 8, 0)
+    assert _press({"buttons": ["A"], "hold": 8}).wait == 0
+    assert _press({"buttons": ["A"], "wait": 4}).hold == 8
+    with pytest.raises(ValueError):
+        _press({"buttons": ["A"], "wait": "x"})
 
 
 def test_add_vote_delete():

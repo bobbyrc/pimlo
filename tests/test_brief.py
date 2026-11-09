@@ -23,6 +23,7 @@ def test_player_brief_contents():
         assert s in text
     assert "Game Boy" not in text and "{console}" not in text and "{buttons}" not in text and "{fps}" not in text
     assert "on an emulator" in text
+    assert "Both are optional: hold defaults to 8 and wait to 0." in text
 
 
 def test_limits_match_code():

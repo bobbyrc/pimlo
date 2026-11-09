@@ -54,7 +54,7 @@ def _str(op: dict, key: str) -> str:
 def _press(d) -> Press:
     if not isinstance(d, dict) or not isinstance(d.get("buttons"), list):
         raise ValueError(f"bad press {d!r}")
-    hold, wait = d.get("hold"), d.get("wait")
+    hold, wait = d.get("hold", 8), d.get("wait", 0)
     if not all(isinstance(b, str) for b in d["buttons"]) or not all(
         isinstance(x, int) and not isinstance(x, bool) for x in (hold, wait)
     ):
