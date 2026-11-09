@@ -1,0 +1,294 @@
+"""LAN admin web page: live game view, status, bot controls, notebook and events.
+
+No login: the deployment binds this to a LAN address. Everything is served from one process
+with the stdlib HTTP server, each request on its own daemon thread.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import threading
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Protocol
+from urllib.parse import parse_qs, urlsplit
+
+import numpy as np
+from PIL import Image
+
+
+class Controller(Protocol):
+    def command(self, name: str, **args) -> None: ...
+    def status(self) -> dict: ...
+    def latest_frame(self) -> np.ndarray | None: ...
+    def restart_stream(self) -> None: ...
+    def list_models(self) -> list[str]: ...
+    run_dir: Path
+
+
+# Command name -> the only args it accepts. "restart_stream" is handled separately.
+COMMAND_ARGS: dict[str, frozenset[str]] = {
+    "pause": frozenset(),
+    "resume": frozenset(),
+    "look_now": frozenset(),
+    "reset": frozenset(),
+    "set_models": frozenset({"slow", "escalation"}),
+    "restart_stream": frozenset(),
+}
+
+PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pimlo admin</title>
+<style>
+  :root { --bg:#0e0f14; --panel:#171923; --border:#2a2d3a; --text:#d8dbe6;
+          --dim:#8a90a6; --accent:#c9a2ff; --teal:#5fd4c4; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--text);
+         font:14px/1.4 ui-monospace, Menlo, monospace; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--accent);
+       margin:0 0 8px; }
+  .wrap { display:flex; flex-wrap:wrap; gap:16px; align-items:flex-start; }
+  .col { flex:1 1 480px; min-width:0; display:flex; flex-direction:column; gap:16px; }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:6px;
+           padding:12px; min-width:0; }
+  img.game, img.stream { width:480px; max-width:100%; display:block; background:#000; }
+  img.game { image-rendering:pixelated; }
+  pre { margin:0; white-space:pre-wrap; word-break:break-word; color:var(--text);
+        max-height:320px; overflow:auto; }
+  .status { color:var(--teal); max-height:260px; }
+  .dim { color:var(--dim); }
+  button, select { font:inherit; color:var(--text); background:#1f2230;
+                   border:1px solid var(--border); border-radius:4px; padding:6px 10px; }
+  button { cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { color:var(--accent); border-color:var(--accent); }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px; }
+  .row label { color:var(--dim); min-width:80px; }
+  select { min-width:220px; }
+  #msg { color:var(--dim); min-height:1.4em; margin-top:8px; }
+</style></head>
+<body>
+<div class="wrap">
+  <div class="col">
+    <div class="panel">
+      <h2>Live game</h2>
+      <img class="game" id="game" alt="game frame" src="/frame.png">
+    </div>
+    <div class="panel">
+      <h2>Stream preview</h2>
+      <img class="stream" id="stream" alt="stream preview" src="/stream.jpg">
+    </div>
+  </div>
+  <div class="col">
+    <div class="panel">
+      <h2>Status</h2>
+      <pre class="status" id="status">loading...</pre>
+    </div>
+    <div class="panel">
+      <h2>Controls</h2>
+      <div class="row">
+        <button class="primary" onclick="cmd('pause')">Pause</button>
+        <button class="primary" onclick="cmd('resume')">Resume</button>
+        <button onclick="cmd('look_now')">Look now</button>
+        <button onclick="cmd('restart_stream')">Restart stream</button>
+        <button onclick="resetEmu()">Reset emulator</button>
+      </div>
+      <div id="msg"></div>
+    </div>
+    <div class="panel">
+      <h2>Models</h2>
+      <div class="row"><label for="slow">Slow</label><select id="slow"></select></div>
+      <div class="row"><label for="esc">Escalation</label><select id="esc"></select></div>
+      <div class="row"><button class="primary" onclick="applyModels()">Apply</button></div>
+    </div>
+    <div class="panel">
+      <h2>Notebook</h2>
+      <pre id="notebook" class="dim">loading...</pre>
+    </div>
+    <div class="panel">
+      <h2>Recent events</h2>
+      <pre id="events" class="dim">loading...</pre>
+    </div>
+  </div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const msg = (text) => { $("msg").textContent = text; };
+
+async function post(name, args) {
+  const r = await fetch("/command", {method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({name: name, args: args || {}})});
+  if (!r.ok) { msg(name + " failed: HTTP " + r.status); return false; }
+  msg(name + " sent");
+  return true;
+}
+function cmd(name) { post(name); }
+function resetEmu() { if (confirm("Reset the emulator? The console restarts.")) cmd("reset"); }
+function applyModels() {
+  post("set_models", {slow: $("slow").value, escalation: $("esc").value});
+}
+
+function fill(sel, models, current) {
+  sel.textContent = "";
+  for (const m of models) {
+    const o = document.createElement("option");
+    o.value = m; o.textContent = m;
+    if (m === current) o.selected = true;
+    sel.appendChild(o);
+  }
+}
+async function loadModels() {
+  try {
+    const [models, status] = await Promise.all([
+      fetch("/models").then((r) => r.json()),
+      fetch("/status").then((r) => r.json())]);
+    fill($("slow"), models, status.slow_model);
+    fill($("esc"), models, status.escalation_model);
+  } catch (e) { msg("could not load models"); }
+}
+
+function bump(id, src) { $(id).src = src + "?t=" + Date.now(); }
+setInterval(() => bump("game", "/frame.png"), 200);
+setInterval(() => bump("stream", "/stream.jpg"), 2000);
+
+async function pollStatus() {
+  try {
+    const r = await fetch("/status");
+    $("status").textContent = JSON.stringify(await r.json(), null, 2);
+  } catch (e) { $("status").textContent = "status unavailable"; }
+}
+async function pollNotebook() {
+  try { $("notebook").textContent = await (await fetch("/notebook")).text(); }
+  catch (e) { $("notebook").textContent = "notebook unavailable"; }
+}
+async function pollEvents() {
+  try {
+    const lines = await (await fetch("/events?n=50")).json();
+    $("events").textContent = lines.map((l) => JSON.stringify(l)).join("\\n");
+  } catch (e) { $("events").textContent = "events unavailable"; }
+}
+
+loadModels();
+pollStatus(); pollNotebook(); pollEvents();
+setInterval(pollStatus, 1000);
+setInterval(pollNotebook, 5000);
+setInterval(pollEvents, 2000);
+</script>
+</body></html>
+"""
+
+
+def _last_events(path: Path, n: int) -> list[Any]:
+    if not path.exists():
+        return []
+    with path.open(encoding="utf-8") as f:
+        tail = deque((line for line in f if line.strip()), maxlen=n)
+    events = []
+    for line in tail:
+        try:
+            events.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue  # a partly written last line while the bot appends
+    return events
+
+
+class _Handler(BaseHTTPRequestHandler):
+    server: _AdminServer
+
+    def log_message(self, format: str, *args) -> None:
+        pass
+
+    def _send(self, code: int, body: bytes, content_type: str) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, code: int, obj: Any) -> None:
+        self._send(code, json.dumps(obj).encode("utf-8"), "application/json")
+
+    def _file(self, path: Path, content_type: str) -> None:
+        if not path.is_file():
+            self._send(404, b"not found", "text/plain; charset=utf-8")
+            return
+        self._send(200, path.read_bytes(), content_type)
+
+    def do_GET(self) -> None:
+        ctl = self.server.controller
+        url = urlsplit(self.path)
+        run_dir = ctl.run_dir
+        if url.path == "/":
+            self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
+        elif url.path == "/frame.png":
+            frame = ctl.latest_frame()
+            if frame is None:
+                self._send(503, b"no frame yet", "text/plain; charset=utf-8")
+                return
+            buf = io.BytesIO()
+            Image.fromarray(frame).save(buf, format="PNG")
+            self._send(200, buf.getvalue(), "image/png")
+        elif url.path == "/stream.jpg":
+            self._file(run_dir / "stream.jpg", "image/jpeg")
+        elif url.path == "/look.png":
+            self._file(run_dir / "look.png", "image/png")
+        elif url.path == "/status":
+            self._json(200, ctl.status())
+        elif url.path == "/notebook":
+            self._file(run_dir / "notebook.json", "application/json")
+        elif url.path == "/events":
+            try:
+                n = int(parse_qs(url.query).get("n", ["50"])[0])
+            except ValueError:
+                self._json(400, {"error": "n must be an integer"})
+                return
+            n = min(max(n, 1), 500)
+            self._json(200, _last_events(run_dir / "events.jsonl", n))
+        elif url.path == "/models":
+            self._json(200, ctl.list_models())
+        else:
+            self._send(404, b"not found", "text/plain; charset=utf-8")
+
+    def do_POST(self) -> None:
+        if urlsplit(self.path).path != "/command":
+            self._send(404, b"not found", "text/plain; charset=utf-8")
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length) or b"null")
+        except (ValueError, json.JSONDecodeError):
+            self._json(400, {"error": "body must be JSON"})
+            return
+        name = body.get("name") if isinstance(body, dict) else None
+        args = body.get("args", {}) if isinstance(body, dict) else None
+        if not isinstance(name, str) or name not in COMMAND_ARGS:
+            self._json(400, {"error": f"unknown command: {name!r}"})
+            return
+        if not isinstance(args, dict) or not set(args) <= COMMAND_ARGS[name]:
+            self._json(400, {"error": f"bad args for {name}"})
+            return
+        if any(not isinstance(v, str) for v in args.values()):
+            self._json(400, {"error": "args must be strings"})
+            return
+        ctl = self.server.controller
+        if name == "restart_stream":
+            ctl.restart_stream()
+        else:
+            ctl.command(name, **args)
+        self._json(200, {"ok": True})
+
+
+class _AdminServer(ThreadingHTTPServer):
+    daemon_threads = True
+    controller: Controller
+
+
+def serve(controller: Controller, host: str, port: int) -> ThreadingHTTPServer:
+    server = _AdminServer((host, port), _Handler)
+    server.controller = controller
+    threading.Thread(target=server.serve_forever, daemon=True, name="admin-http").start()
+    return server
