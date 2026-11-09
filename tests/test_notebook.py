@@ -482,3 +482,39 @@ def test_vote_accepts_any_nonzero_int_and_applies_its_sign():
         errs = n.apply([{"op": "vote", "id": "b1", "delta": bad}], 4.0)
         assert errs == ["vote: delta must be a non-zero whole number"], bad
     assert n.entries["b1"].votes == 2
+
+
+def _spaced_lessons(n, count):
+    words = ["wall", "river", "ledge", "fence", "rock", "tree", "sign", "gate"]
+    for i in range(count):
+        n.apply([{"op": "add", "kind": "lesson", "text": f"{words[i]} blocks the path", "evidence": "e"}], float(i + 1))
+
+
+def test_halve_votes_spares_five_newest_and_keeps_at_least_one():
+    n = Notebook()
+    _spaced_lessons(n, 8)
+    for eid, votes in zip(["l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8"], [20, 3, 1, 7, 8, 9, 10, 11]):
+        n.entries[eid].votes = votes
+    n.halve_votes()
+    assert len(n.entries) == 8
+    assert [n.entries[f"l{i}"].votes for i in range(1, 9)] == [10, 1, 1, 7, 8, 9, 10, 11]
+
+
+def test_halve_votes_noop_with_five_or_fewer_entries():
+    n = Notebook()
+    _spaced_lessons(n, 5)
+    for e in n.entries.values():
+        e.votes = 20
+    n.halve_votes()
+    assert [e.votes for e in n.entries.values()] == [20] * 5
+
+
+def test_halve_votes_leaves_confirmed_and_goal():
+    n = Notebook()
+    n.apply([{"op": "goal", "text": "explore"}], 1.0)
+    _spaced_lessons(n, 8)
+    n.apply([{"op": "vote", "id": "l1", "delta": 1}], 50.0)
+    before = {eid: e.confirmed for eid, e in n.entries.items()}
+    n.halve_votes()
+    assert {eid: e.confirmed for eid, e in n.entries.items()} == before
+    assert n.goal == "explore"

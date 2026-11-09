@@ -22,6 +22,7 @@ from pimlo.screen import grid_png
 
 MAX_READ_BYTES = 2048
 MAX_RECENT_TURNS = 6
+PRESS_HISTORY_TURNS = 50  # recent turns kept for the press counts line
 MAX_OPERATOR_HISTORY = 8
 MAX_HISTORY_CHARS = 300
 SYSTEM = player_brief(BUTTONS, FPS)
@@ -69,6 +70,7 @@ class Turn:
     expect: str
     screen_changed: bool | None  # did the screen change before the next look? None = not known yet
     notebook: list[str]  # describe_op strings of the ops sent that turn
+    goal: str = ""  # the notebook goal after this turn's ops
 
 
 @dataclass
@@ -118,6 +120,26 @@ def _turn_line(t: Turn, texts: dict[str, str]) -> str:
     })
 
 
+def _is_no_reply(text: str) -> bool:
+    return text.strip().strip("\"'").strip().lower() in {"", "none", "null", "{}", "[]"}
+
+
+def _press_counts(turns: list[Turn]) -> str:
+    singles = dict.fromkeys(BUTTONS, 0)
+    combos: dict[str, int] = {}
+    for t in turns:
+        for b in t.buttons:
+            if "+" in b:
+                combos[b] = combos.get(b, 0) + 1
+            elif b in singles:
+                singles[b] += 1
+    line = ", ".join(f"{b} {singles[b]}" for b in sorted(BUTTONS, key=lambda b: -singles[b]))
+    if combos:
+        line += "; together: " + ", ".join(
+            f"{b} {n}" for b, n in sorted(combos.items(), key=lambda kv: (-kv[1], kv[0])))
+    return line
+
+
 def build_prompt(inp: LookInput, texts: dict[str, str] | None = None) -> tuple[str, bytes]:
     texts = prompts.defaults() if texts is None else texts
     parts = []
@@ -127,7 +149,10 @@ def build_prompt(inp: LookInput, texts: dict[str, str] | None = None) -> tuple[s
     if inp.operator_new:
         lines = "\n".join(" ".join(m.split()) for m in inp.operator_new)
         parts.append(prompts.fill(texts["turn_operator_new"], {"messages": lines}))
-    history = list(inp.operator_history)
+    # a "pimlo" reply is kept only if it answers an operator message and is not junk
+    history = [e for i, e in enumerate(inp.operator_history)
+               if e[0] != "pimlo" or (i > 0 and inp.operator_history[i - 1][0] == "operator"
+                                      and not _is_no_reply(e[1]))]
     if latest:
         same = [i for i, h in enumerate(history) if h == ("operator", inp.operator_latest)]
         if same:
@@ -142,6 +167,14 @@ def build_prompt(inp: LookInput, texts: dict[str, str] | None = None) -> tuple[s
     if inp.recent_turns:
         recent = inp.recent_turns[-MAX_RECENT_TURNS:]
         parts.append(prompts.fill(texts["turn_recent"], {"turns": "\n".join(_turn_line(t, texts) for t in recent)}))
+        goal, goal_turns = inp.notebook.goal or "", 0
+        for t in reversed(inp.recent_turns):
+            if t.goal != goal:
+                break
+            goal_turns += 1
+        parts.append(prompts.fill(texts["turn_presses"], {
+            "turns": str(len(inp.recent_turns)), "counts": _press_counts(inp.recent_turns),
+            "goal_turns": str(goal_turns)}))
     if inp.actions:
         parts.append(prompts.fill(texts["turn_actions"], {"actions": "\n".join(inp.actions[-10:])}))
     parts.append(prompts.fill(texts["turn_screen_changed"], {"changed": "yes" if inp.screen_changed else "no"}))
@@ -200,7 +233,7 @@ def parse(data: dict, notebook: Notebook, valid_buttons) -> SlowDecision:
             if not isinstance(length, int) or isinstance(length, bool) or length < 1:
                 raise ValueError(f"bad read length {length!r}")
             if total + length > MAX_READ_BYTES:
-                raise ValueError(f"read of {length} bytes dropped: at most {MAX_READ_BYTES} bytes per look")
+                raise ValueError(f"read of {length} bytes dropped: at most {MAX_READ_BYTES} bytes per turn")
             reads.append((start, length))
             total += length
         except (ValueError, TypeError, KeyError) as e:
@@ -251,6 +284,9 @@ class SlowBrain:
         except PlannerError as e:
             return SlowDecision("", [], [], [], [*prompt_problems, f"planner call failed: {e}"], model, 0.0, None, None)
         d = parse(res.data, inp.notebook, BUTTONS)
+        # a reply only answers a new operator message; junk replies crowded out the operator's directions
+        if not inp.operator_new or _is_no_reply(d.reply):
+            d.reply = ""
         d.model, d.latency_s, d.prompt_tokens = model, res.latency_s, res.prompt_tokens
         d.completion_tokens = res.completion_tokens
         d.problems = [*prompt_problems, *d.problems]

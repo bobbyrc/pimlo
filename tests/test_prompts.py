@@ -16,7 +16,7 @@ from pimlo.slow_brain import SYSTEM, LookInput, SlowBrain, Turn, build_prompt
 GOLDEN = Path(__file__).parent / "data" / "prompt_golden.json"
 IDS = [
     "player_brief", "turn_operator_latest", "turn_operator_new", "turn_operator_history", "turn_notebook",
-    "turn_recent", "turn_line", "turn_actions", "turn_screen_changed", "turn_stuck", "turn_memory",
+    "turn_recent", "turn_line", "turn_presses", "turn_actions", "turn_screen_changed", "turn_stuck", "turn_memory",
     "turn_reads", "turn_problems", "turn_closing", "fast_failed_lesson",
 ]
 GAME_WORDS = re.compile(r"pok[eé]mon|game ?boy|nintendo|pallet|\boak\b|\bgym|badge|trainer", re.I)
@@ -160,7 +160,7 @@ def test_broken_overrides_fall_back_and_are_reported(tmp_path):
     decision = SlowBrain(rec, Settings(data_dir=tmp_path)).look(_inp(stuck=True), False)
     assert rec.calls[0][1] == prompts.defaults()["player_brief"].replace("{buttons}", ", ".join(BUTTONS)).replace(
         "{fps}", str(round(FPS)))
-    assert "You seem stuck: try something different." in rec.calls[0][2]
+    assert "You seem stuck: what you have been doing is not working." in rec.calls[0][2]
     notes = " ".join(decision.problems)
     assert "turn_stuck" in notes and "player_brief" in notes
     listed = {p.id: p for p in prompts.list_prompts(tmp_path)}
@@ -242,3 +242,10 @@ def test_set_prompt_twice_leaves_only_the_prompt_file(tmp_path):
     prompts.set_prompt(tmp_path, "turn_stuck", "calm {x}")
     prompts.set_prompt(tmp_path, "turn_stuck", "calm again")
     assert sorted(p.name for p in (tmp_path / "prompts").iterdir()) == ["turn_stuck.txt"]
+
+
+def test_stuck_default_says_turn_and_least_used_buttons():
+    assert "buttons you have used least" in prompts.defaults()["turn_stuck"]
+    for s in prompts.REGISTRY:
+        assert re.search(r"\blook\b", s.default, re.I) is None, s.id
+        assert re.search(r"\blook\b", s.description, re.I) is None, s.id

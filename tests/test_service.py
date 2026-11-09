@@ -347,7 +347,7 @@ def _prompt_events(tmp_path):
 
 def test_list_prompts_shape_and_defaults(tmp_path):
     rows = _prompt_svc(tmp_path).list_prompts()
-    assert len(rows) == 15
+    assert len(rows) == len(prompts.REGISTRY)
     assert set(rows[0]) == {"id", "title", "description", "placeholders", "default", "text", "overridden", "error"}
     assert rows[0]["id"] == "player_brief" and rows[0]["placeholders"] == ["buttons", "fps"]
     assert all(r["overridden"] is False and r["text"] == r["default"] for r in rows)

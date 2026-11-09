@@ -300,6 +300,13 @@ class Notebook:
             dropped.append(worst.id)
         return dropped
 
+    def halve_votes(self) -> None:
+        """A stuck escalation wears down the entries that led there: every entry except the PROTECTED
+        newest keeps half its votes, rounded down, and at least 1. Entries that still work are voted back up."""
+        by_age = sorted(self.entries.values(), key=lambda e: e.created)
+        for e in by_age[:-PROTECTED]:
+            e.votes = max(1, e.votes // 2)
+
     def save(self, path: Path) -> None:
         data = {
             "cap_chars": self.cap_chars, "goal": self.goal, "next": self._next,

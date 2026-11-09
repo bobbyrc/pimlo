@@ -27,7 +27,7 @@ import numpy as np
 from pimlo.screen import grid_png
 from pimlo.runtime import FPS, GameLoop, GameLoopError
 from pimlo.notebook import Notebook, describe_op
-from pimlo.slow_brain import MAX_OPERATOR_HISTORY, LookInput, Turn, serve_reads
+from pimlo.slow_brain import PRESS_HISTORY_TURNS, LookInput, Turn, serve_reads
 from pimlo.stuck import StuckFlag
 
 KEEP_SNAPSHOTS = 3
@@ -84,7 +84,7 @@ class Bot:
         self._prev_look_memory: dict[int, int] | None = None
         self._last_look_sig: str | None = None
         self._recent: deque = deque(maxlen=20)
-        self._turns: deque[Turn] = deque(maxlen=6)
+        self._turns: deque[Turn] = deque(maxlen=PRESS_HISTORY_TURNS)
         self._feedback: list[str] = []
         self._reads: list[tuple[int, int]] = []
         self._stuck_pending = False
@@ -399,6 +399,8 @@ class Bot:
 
     def _start_look(self, obs, t: float) -> None:
         stuck_escalate = self._stuck_pending and self.stuck.escalate()
+        if stuck_escalate:
+            self.notebook.halve_votes()  # a long stuck stretch wears down the entries that led there
         stuck = self._stuck_pending
         self._stuck_pending = self._handed_back = self._look_now = False
         self._last_look_t = t
@@ -421,7 +423,7 @@ class Bot:
             self._event_quiet("look_png_failed", error=repr(e))
         memory = dict(obs.memory)
         new_ids = {id(e) for e in new}
-        history = [e for e in self._chat if id(e) not in new_ids][-MAX_OPERATOR_HISTORY:]
+        history = [e for e in self._chat if id(e) not in new_ids]
         latest = "" if new else next((e["text"] for e in reversed(self._chat) if e["from"] == "operator"), "")
         if self._turns and self._turns[-1].screen_changed is None:  # the screen since that look is now known
             self._turns[-1] = dataclasses.replace(self._turns[-1], screen_changed=screen_changed)
@@ -483,7 +485,7 @@ class Bot:
         self._handed_back = False
         buttons = ["+".join(sorted(p.buttons)) for p in d.presses]
         notebook_ops = [describe_op(o) for o in d.ops]
-        self._turns.append(Turn(d.thought, buttons, d.expect, None, notebook_ops))
+        self._turns.append(Turn(d.thought, buttons, d.expect, None, notebook_ops, self.notebook.goal or ""))
         if inflight:  # delivered: after a restart, operator lines up to this time are no longer pending
             self._append_chat_line({"t": time.time(), "from": "delivered", "upto": max(e["t"] for e in inflight)})
         reply = d.reply.strip()[:CHAT_MAX_CHARS]

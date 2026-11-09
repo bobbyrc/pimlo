@@ -16,7 +16,7 @@ from pimlo.buttons import Press
 from pimlo.fast_brain import FastQuestion
 from pimlo.fast_loop import FastOutcome
 from pimlo.runtime import GameLoopError
-from pimlo.slow_brain import SlowDecision
+from pimlo.slow_brain import PRESS_HISTORY_TURNS, SlowDecision
 from pimlo.stuck import StuckFlag
 
 A = Press(frozenset({"A"}), 1, 0)
@@ -231,15 +231,26 @@ def test_second_look_gets_recent_turn(tmp_path):
     assert turn.screen_changed is brain.inputs[1].screen_changed
 
 
-def test_recent_turns_keep_last_six(tmp_path):
+def test_recent_turns_keep_last_fifty(tmp_path):
     brain = TurnBrain([A])
     bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
     t = run_bg(bot)
-    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 8)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= PRESS_HISTORY_TURNS + 3, timeout=60)
     bot.stop()
     t.join(5)
     for i, inp in enumerate(brain.inputs):
-        assert len(inp.recent_turns) == min(i, 6)
+        assert len(inp.recent_turns) == min(i, PRESS_HISTORY_TURNS)
+
+
+def test_turn_records_notebook_goal(tmp_path):
+    brain = TurnBrain([A])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    bot.notebook.apply([{"op": "goal", "text": "reach the door"}], 1.0)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2)
+    bot.stop()
+    t.join(5)
+    assert brain.inputs[1].recent_turns[0].goal == "reach the door"
 
 
 def test_look_gets_run_dir_and_look_start_reports_screen_changed(tmp_path):
@@ -673,7 +684,7 @@ def test_chat_loads_last_50_lines_and_skips_bad_ones(tmp_path):
     wait_until(lambda: any(i.operator_new for i in brain.inputs))
     stop_join(bot, t)
     hist = next(i.operator_history for i in brain.inputs if i.operator_new)
-    assert hist == [("operator", f"m{i}") for i in range(52, 60)]  # the last 8, the new message excluded
+    assert hist == [("operator", f"m{i}") for i in range(11, 60)]  # every chat line but the new one; slow_brain keeps 8
 
 
 class AlwaysFailBrain(ChatBrain):
@@ -825,3 +836,47 @@ def test_screens_seen_counts_new_screens_and_survives_seen_reset(tmp_path, monke
     bot._seen_sigs.clear()
     bot._track_progress(obs)  # "a" is new again after the clear: counted
     assert bot.status()["screens_seen"] == 3
+
+
+def _add_lessons(bot, votes):
+    texts = ["walls block the way", "doors open slowly", "water is deep", "ladders climb up",
+             "keys unlock gates", "stairs lead down", "signs are readable", "traps hurt badly"][:len(votes)]
+    for i, text in enumerate(texts):
+        bot.notebook.apply([{"op": "add", "kind": "lesson", "text": text}], float(i + 1))
+    for e, v in zip(sorted(bot.notebook.entries.values(), key=lambda e: e.created), votes):
+        e.votes = v
+
+
+def _start_one_look(bot):
+    obs = SimpleNamespace(frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
+    bot._start_look(obs, time.monotonic())
+    bot._look.result(5)
+
+
+def test_stuck_escalation_halves_notebook_votes(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    _add_lessons(bot, [20, 3, 1, 7, 8, 9, 10, 11])
+    bot.stuck.escalate = lambda: True
+    bot._stuck_pending = True
+    _start_one_look(bot)
+    assert [e.votes for e in sorted(bot.notebook.entries.values(), key=lambda e: e.created)] == \
+        [10, 1, 1, 7, 8, 9, 10, 11]
+
+
+def test_stuck_without_escalation_leaves_votes(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    _add_lessons(bot, [20, 3, 1, 7, 8, 9, 10, 11])
+    bot.stuck.escalate = lambda: False
+    bot._stuck_pending = True
+    _start_one_look(bot)
+    assert [e.votes for e in sorted(bot.notebook.entries.values(), key=lambda e: e.created)] == \
+        [20, 3, 1, 7, 8, 9, 10, 11]
+
+
+def test_operator_escalation_does_not_halve_votes(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    _add_lessons(bot, [20, 3, 1, 7, 8, 9, 10, 11])
+    bot._operator_pending.append(bot._record("operator", "go left"))
+    _start_one_look(bot)
+    assert [e.votes for e in sorted(bot.notebook.entries.values(), key=lambda e: e.created)] == \
+        [20, 3, 1, 7, 8, 9, 10, 11]

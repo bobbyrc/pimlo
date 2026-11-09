@@ -170,3 +170,10 @@ def test_brief_says_add_at_most_two_and_evidence_is_optional():
 def test_brief_final_line_mentions_expect():
     lines = player_brief(BUTTONS, FPS).split("\n")
     assert lines[-1] == REPLY_LINE
+
+
+def test_player_brief_teaches_control_and_combinations():
+    text = player_brief(BUTTONS, FPS)
+    assert "Find out what you control: press one direction and watch what moves, or what the scene moves around." in text
+    assert "compare it with each of its buttons pressed alone" in text
+    assert re.search(r"\blook\b", text) is None
