@@ -1,3 +1,4 @@
+from pimlo import prompts
 from pimlo.buttons import Press
 from pimlo.fast_brain import FastQuestion
 from pimlo.fast_loop import FastLoop
@@ -126,3 +127,11 @@ def test_budget_error_is_bad_question():
     out = FastLoop(BudgetDecider()).step(n, {0xC000: 5})
     assert out.press is None and out.handback.startswith("bad question: ")
     assert n.fast is None
+
+
+def test_bad_question_lesson_uses_override_text(tmp_path):
+    prompts.set_prompt(tmp_path, "fast_failed_lesson", "broke: {error}")
+    n = notebook()
+    FastLoop(FakeDecider([0.9, 0.1]), data_dir=tmp_path).step(n, {})  # hp address not in memory
+    (lesson,) = [e for e in n.entries.values() if e.kind == "lesson"]
+    assert lesson.text.startswith("broke: ")

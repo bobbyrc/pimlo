@@ -83,11 +83,13 @@ def _look_input():
                      screen_changed=True, stuck=False, read_results="", feedback=[])
 
 
-def test_slow_brain_system_prompt():
-    assert SlowBrain(Recorder(), Settings()).system == slow_brain.SYSTEM
+def test_slow_brain_system_prompt(tmp_path):
     assert slow_brain.SYSTEM == player_brief(BUTTONS, FPS)
     rec = Recorder()
-    SlowBrain(rec, Settings(), system="X").look(_look_input(), False)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).look(_look_input(), False)
+    assert rec.systems == [slow_brain.SYSTEM]
+    rec = Recorder()
+    SlowBrain(rec, Settings(data_dir=tmp_path), system="X").look(_look_input(), False)
     assert rec.systems == ["X"]
 
 

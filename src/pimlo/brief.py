@@ -4,7 +4,7 @@ Placeholders are filled with str.replace, so the literal JSON braces in the text
 The text never names a console: other games run on other systems.
 """
 
-_PLAYER = """You are pimlo, an AI playing a video game on an emulator, live on stream. Your goal is to beat the game: make as much progress as you can, and keep going. Nobody will tell you anything about this game: not its name, its rules or its controls. You learn it by playing, watching what happens, and keeping your own notebook.
+PLAYER = """You are pimlo, an AI playing a video game on an emulator, live on stream. Your goal is to beat the game: make as much progress as you can, and keep going. Nobody will tell you anything about this game: not its name, its rules or its controls. You learn it by playing, watching what happens, and keeping your own notebook.
 
 Each turn you get the current screen (with a faint grid every 16 pixels so you can point at places), your notebook, your last actions, whether the screen changed since your last look, the memory bytes that changed, the results of any memory reads you asked for, and any problems with your last answer. The game keeps running while you think.
 
@@ -38,7 +38,7 @@ _FAST = """You are pimlo, an AI playing a video game on an emulator. Your goal i
 
 
 def player_brief(buttons: tuple[str, ...], fps: float) -> str:
-    return _PLAYER.replace("{buttons}", ", ".join(buttons)).replace("{fps}", str(round(fps)))
+    return PLAYER.replace("{buttons}", ", ".join(buttons)).replace("{fps}", str(round(fps)))
 
 
 def fast_brief(buttons: tuple[str, ...]) -> str:

@@ -410,7 +410,8 @@ class Bot:
             self._event("escalate", **({"reason": "operator"} if new else {}))
         s = getattr(self.slow_brain, "settings", None)
         model = getattr(s, "escalation_model" if escalate else "slow_model", None)
-        self._event("look_start", model=model, escalated=escalate)
+        screen_changed = self._last_sig != self._last_look_sig
+        self._event("look_start", model=model, escalated=escalate, screen_changed=screen_changed)
         try:
             png = self.run_dir / "look.png"
             tmp = png.with_name("look.tmp.png")
@@ -422,7 +423,6 @@ class Bot:
         new_ids = {id(e) for e in new}
         history = [e for e in self._chat if id(e) not in new_ids][-MAX_OPERATOR_HISTORY:]
         latest = "" if new else next((e["text"] for e in reversed(self._chat) if e["from"] == "operator"), "")
-        screen_changed = self._last_sig != self._last_look_sig
         if self._turns and self._turns[-1].screen_changed is None:  # the screen since that look is now known
             self._turns[-1] = dataclasses.replace(self._turns[-1], screen_changed=screen_changed)
         inp = LookInput(
@@ -439,6 +439,7 @@ class Bot:
             operator_new=[e["text"] for e in new],
             operator_history=[(e["from"], e["text"]) for e in history],
             operator_latest=latest,
+            run_dir=self.run_dir,
         )
         self._last_look_sig, self._prev_look_memory = self._last_sig, memory
         self._recent.append(memory)
@@ -523,7 +524,7 @@ def build_parts(s, no_laya: bool, integration_dir: Path | None = None):
     if not no_laya:
         from pimlo.fast_loop import FastLoop
         from pimlo.laya_client import Decider
-        fast_loop = FastLoop(Decider(s.laya_bundle))
+        fast_loop = FastLoop(Decider(s.laya_bundle), data_dir=s.data_dir)
     return emu, SlowBrain(client, s), fast_loop
 
 
