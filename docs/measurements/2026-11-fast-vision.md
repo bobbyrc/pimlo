@@ -88,3 +88,43 @@ latency gate the best are qwen3.6-35b (24 tiles, p50 0.33 s), 4B (23) and 2B (22
 Bonsai set (8) despite fitting latency. **Best go candidate: none.** Closest: 2B (fastest, 22 tiles) or qwen3.6-35b
 (24 tiles). Caveat: one 300-decision trial per model, so differences of a few tiles are noise; the models are
 direction-biased (2B mostly UP, gemma almost only DOWN), which wall-bumps without exploring.
+
+# Experiment 5: steered
+
+Question: does a fast screenshot model beat random when the slow brain gives it a goal? `--steer K` (here K=10): before
+decision 0 and every 10 decisions the real `SlowBrain` (ternary-bonsai-2-9b, system = `player_brief` + a sentence telling it
+a fast helper follows its goal op) looks at the screen with one `Notebook` per trial; its notebook ops are applied and
+its presses are discarded, so tiles are attributable to the fast model. The fast model gets `fast_brief` + " Follow your
+planner's goal when one is given." and `fast_user(history)` + " Your planner's goal: <goal>". Scale 2, 120 settle frames,
+300 fast decisions, two trials per cell (no seed control on the model; two plain runs). Command:
+`uv run python -m pimlo.experiments.fast_vision --model <key> --scale 2 --steer <0|10> --trials 2`.
+Random baseline: 32 / 37 / 36 tiles (mean 35).
+
+| fast model | steer | tiles (t0, t1) | mean tiles | maps | fast p50 s | looks / goal set (t0, t1) | look p50 s | fast buttons (trial 0) |
+|---|---|---|---|---|---|---|---|---|
+| qwen3.6-35b-a3b | 0 | 26, 27 | 26.5 | 2, 2 | 0.330 | - | - | UP 113, RIGHT 93, DOWN 53, A 15, LEFT 11, NONE/err 15 |
+| qwen3.6-35b-a3b | 10 | 34, 32 | 33.0 | 2, 2 | 0.358 | 30 / 6, 30 / 10 | 3.2, 3.5 | UP 138, DOWN 67, LEFT 41, RIGHT 40, NONE/err 14 |
+| ternary-bonsai-2-2b | 0 | 27, 23 | 25.0 | 1, 1 | 0.165 | - | - | UP 170, DOWN 72, LEFT 26, A 16, RIGHT 14 |
+| ternary-bonsai-2-2b | 10 | 12, 9 | 10.5 | 1, 1 | 0.169 | 30 / 9, 30 / 8 | 3.0, 2.9 | UP 238, LEFT 48, DOWN 8, RIGHT 6 |
+
+("goal set" = looks in which the 9B emitted a goal op; in the other looks the previous goal stayed.) qwen failed 5-19 fast
+calls per trial (empty/invalid content) in every cell, steered or not.
+
+First distinct goals per cell (verbatim, trial 0 unless noted):
+- qwen steer 10: "Explore the room and interact with objects"; "Move toward shelves in upper right corner to explore";
+  "Move left then down to find an alternative route around the alcove"; "Explore upward from current position to find
+  alternative route around alcove"; "Find path around alcove". Trial 1: "Explore the room to find an objective."; "Interact
+  with the monitor to see what it does."; "Find a way to interact with the screen/monitor"; ...
+- 2B steer 10: "" (empty); "Explore this room and find something interesting"; "Find the computer or plant to learn more";
+  "Try pressing the computer next to me"; "Move towards the computer in top-left corner". Trial 1: "Explore the room by moving
+  up and interacting with objects."; "Move left toward the cabinet on the wall."; ...
+
+## Verdict (go: steered mean tiles > 35 with fast p50 <= 0.5 s)
+
+**No-go.** qwen3.6-35b steered reaches 33.0 mean tiles (fast p50 0.36 s), up from 26.5 unsteered (+6.5) but still just
+under the random mean of 35 (random seeds 32-37), so it neither clears the rule nor clearly beats random. The 2B gets worse
+when steered (25.0 -> 10.5): it follows goals literally, mostly pressing UP (238/300) or A, into walls and dialogue.
+The 9B did set goals (6-10 of 30 looks per trial; never zero) but they are vague and rarely change ("explore the room"), and a
+look costs about 3 s, i.e. one every 10 decisions adds ~0.3 s per decision of slow-brain time (not on the fast path).
+Steering helps the larger fast model a little and hurts the small one; neither is evidence that a screen-based fast layer
+beats random. Two trials per cell, so +/- a few tiles is noise.

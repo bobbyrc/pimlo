@@ -15,7 +15,13 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from pimlo.brief import fast_brief, fast_user
+from types import SimpleNamespace
+
+from pimlo.brief import fast_brief, fast_user, player_brief
+from pimlo.memory import REGIONS, snapshot_memory
+from pimlo.notebook import Notebook
+from pimlo.runtime import FPS
+from pimlo.slow_brain import LookInput, SlowBrain
 from pimlo.buttons import Press, apply_press
 from pimlo.config import load_settings
 from pimlo.experiments.screen_nav import BUTTONS, label, score
@@ -59,19 +65,41 @@ def _pct(xs: list[float], p: float) -> float:
     return xs[min(len(xs) - 1, round(p * (len(xs) - 1)))]
 
 
-def run_trial(emu, client: PlannerClient | None, steps: int, scale: int, seed: int, prompt: str = "v2") -> dict:
-    """One press per decision (hold 16, wait 0). client=None is the seeded random baseline."""
+STEER_SYSTEM = (player_brief(tuple(BUTTONS), FPS) + "\n\nA fast helper reads your goal and presses buttons toward it "
+                "between your turns, so always set your goal with a goal op: one short, concrete instruction "
+                "about where to go or what to do next on this screen.")
+FAST_STEER_SUFFIX = " Follow your planner's goal when one is given."
+
+
+def run_trial(emu, client: PlannerClient | None, steps: int, scale: int, seed: int, prompt: str = "v2",
+              steer: int = 0, brain: SlowBrain | None = None) -> dict:
+    """One press per decision (hold 16, wait 0). client=None is the seeded random baseline.
+
+    steer=K>0: every K decisions the slow brain looks; only its notebook ops are applied (its presses are discarded)."""
     rng = random.Random(seed)
-    out = {"steps": [], "visited": [label(emu)], "first_map_change": None}
+    out = {"steps": [], "visited": [label(emu)], "first_map_change": None, "looks": []}
     history: list[tuple[str, bool | None]] = []
+    nb, prev_mem, last_frame, feedback = Notebook(), None, None, []
     for i in range(steps):
         rec: dict = {}
         t0 = time.monotonic()
+        if steer and i % steer == 0:
+            frame, mem = emu.frame(), snapshot_memory(emu.read_memory, REGIONS["GameBoy"])
+            inp = LookInput(SimpleNamespace(frame=frame, memory=mem), prev_mem, [], nb, [b for b, _ in history[-10:]],
+                            True if last_frame is None else changed(last_frame, frame), False, "", feedback)
+            d = brain.look(inp, escalate=False)
+            feedback = d.problems + nb.apply(d.ops, time.time())
+            prev_mem, last_frame = mem, frame
+            out["looks"].append({"latency_s": d.latency_s, "goal_set": any(o.get("op") == "goal" for o in d.ops)
+                                 and bool(nb.goal), "goal": nb.goal, "problems": d.problems})
         if client is None:
             button = rng.choice(BUTTONS[:6])
         else:
             try:
                 system, user = prompts(prompt, history)
+                if steer:
+                    system += FAST_STEER_SUFFIX
+                    user += f" Your planner's goal: {nb.goal}" if nb.goal else ""
                 r = client.complete_json(system, user, scale_png(emu.frame(), scale),
                                          SCHEMA, max_tokens=16, reasoning="off")
                 button = r.data.get("button")
@@ -132,6 +160,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--gate", action="store_true", help="skip navigation unless p50 <= 0.5 s and p95 <= 0.8 s")
     ap.add_argument("--prompt", choices=["v1", "v2"], default="v2")
     ap.add_argument("--settle", type=int, default=120, help="idle frames before each trial's first decision")
+    ap.add_argument("--steer", type=int, default=0, help="K>0: slow brain sets a goal every K decisions (Experiment 5)")
+    ap.add_argument("--trials", type=int, default=0, help="Experiment 5: N navigation-only trials (steer 0 = unsteered)")
     a = ap.parse_args(argv)
     client = PlannerClient(s.planner_url, a.model, s.bonsai_server_api_key, 30.0)
     out_dir = s.data_dir / "experiments"
@@ -140,6 +170,25 @@ def main(argv: list[str] | None = None) -> None:
     with tempfile.TemporaryDirectory() as work:
         emu = RetroEmulator(s.game, INTEGRATION_DIR, s.rom_path, Path(work))
         try:
+            if a.trials:
+                brain = SlowBrain(PlannerClient(s.planner_url, s.slow_model, s.bonsai_server_api_key, 60.0), s,
+                                  system=STEER_SYSTEM)
+                for n in range(a.trials):
+                    emu.restore(state)
+                    settle(emu, a.settle)
+                    t = run_trial(emu, client, a.steps, a.scale, seed=n, steer=a.steer, brain=brain)
+                    calls = [x["call_s"] for x in t["steps"] if "call_s" in x]
+                    looks = t["looks"]
+                    t["summary"] = score(t) | {
+                        "buttons": _dist(t), "fast_p50": statistics.median(calls) if calls else None,
+                        "fast_errors": sum("error" in x for x in t["steps"]), "looks": len(looks),
+                        "look_p50": statistics.median(x["latency_s"] for x in looks) if looks else None,
+                        "goals_set": sum(x["goal_set"] for x in looks),
+                        "first_goals": [x["goal"] for x in looks[:5]]}
+                    tag = f"{a.model.replace('/', '_')}-k{a.steer}-t{n}"
+                    (out_dir / f"fast_vision-e5-{tag}.json").write_text(json.dumps(t))
+                    print(tag, t["summary"], flush=True)
+                return
             if a.random:
                 for n in range(a.random):
                     emu.restore(state)
