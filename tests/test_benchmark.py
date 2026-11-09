@@ -52,7 +52,7 @@ def test_collector_run_reports_totals_and_milestone(tmp_path):
     clock.t = 15
     c.on_event("look", {"presses": 2})
     clock.t = 20
-    c.observe(16, {0xC000: 2})  # m1 reached: 2 looks, 20 s
+    c.observe(16, {0xC000: 2})  # m1 reached: 2 turns, 20 s
     clock.t = 25
     c.on_event("look", {"presses": 2})
     clock.t = 30
@@ -69,7 +69,7 @@ def test_collector_run_reports_totals_and_milestone(tmp_path):
     assert "Alpha" in text
     assert "## Time to milestone" in text
     assert "First" in text
-    assert "2 looks" in text
+    assert "2 turns" in text
 
 
 def test_pre_collector_run_without_game(tmp_path):
@@ -151,8 +151,8 @@ def test_snapshot_path_finds_milestone_from_snapshots(tmp_path, monkeypatch):
     assert rep["curve"][1]["milestones"] == 1
     assert rep["display"] == [{"key": "k", "label": "Badges", "value": "1"}]
     text = render([rep])
-    assert "≤ 3 looks" in text
-    # totals say 4 looks, so only checkpoint 10 is shown, and 10 > 4 gives "—"
+    assert "≤ 3 turns" in text
+    # totals say 4 turns, so only checkpoint 10 is shown, and 10 > 4 gives "—"
     assert "| 10 | — |" in text
 
 

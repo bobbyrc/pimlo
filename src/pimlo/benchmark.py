@@ -22,8 +22,9 @@ from pimlo.memory import REGIONS, snapshot_memory
 from pimlo.runtime import FPS
 
 CHECKPOINTS = (10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000)
-TOTAL_KEYS = ("wall_s", "emulated_s", "emulated_estimated", "frames", "looks", "look_failures",
-              "escalations", "presses", "fast_presses", "stuck", "sessions", "steps")
+TOTAL_KEYS = ("wall_s", "emulated_s", "emulated_estimated", "frames", progress.F_LOOKS,
+              progress.F_LOOK_FAILURES, "escalations", "presses", "fast_presses", "stuck",
+              "sessions", "steps")
 PREDATES_NOTE = ("predates the progress collector: emulated time estimated from wall time; "
                  "milestones from saved snapshots only")
 
@@ -88,7 +89,7 @@ def _from_collector(run_dir: Path, doc: dict) -> dict:
         r = m.get("reached")
         milestones.append({
             "id": m["id"], "label": m.get("label", m["id"]), "kind": m.get("kind", "other"),
-            "reached": None if r is None else {"looks": r["looks"], "wall_s": r["wall_s"],
+            "reached": None if r is None else {"looks": r[progress.F_LOOKS], "wall_s": r["wall_s"],
                                                "approx": False},
         })
     try:
@@ -101,7 +102,7 @@ def _from_collector(run_dir: Path, doc: dict) -> dict:
     for line in lines:
         try:  # a partial last line (the collector is still writing) is skipped
             p = json.loads(line)
-            curve.append({"looks": int(p["looks"]), "wall_s": float(p["wall_s"]),
+            curve.append({"looks": int(p[progress.F_LOOKS]), "wall_s": float(p["wall_s"]),
                           "milestones": int(p["milestones"]),
                           "areas": None if p.get("areas") is None else int(p["areas"])})
         except (ValueError, KeyError, TypeError):
@@ -147,7 +148,7 @@ def _from_snapshots(run_dir: Path, game_id: str | None, games: dict[str, runs.Ga
 
     oldest = _counts_upto(events, _snap_time(snapshots[0]))
     out["notes"].append(
-        f"{len(snapshots)} snapshots, the oldest at {oldest.looks} looks; "
+        f"{len(snapshots)} snapshots, the oldest at {oldest.looks} turns; "
         "a milestone shown with ≤ was first seen in that snapshot")
 
     factory = emu_factory or _open_emulator
@@ -215,11 +216,11 @@ def _summary(reports: list[dict]) -> str:
         ["Wall time"] + [fmt_dur(r["totals"].get("wall_s")) for r in reports],
         ["Emulated time"] + [emulated(r) for r in reports],
         ["Sessions"] + tot("sessions"),
-        ["Looks"] + tot("looks"),
+        ["Turns"] + tot("looks"),
         ["Presses"] + tot("presses"),
         ["Fast presses"] + tot("fast_presses"),
         ["Escalations"] + tot("escalations"),
-        ["Look failures"] + tot("look_failures"),
+        ["Turn failures"] + tot("look_failures"),
         ["Stuck"] + tot("stuck"),
         ["Steps"] + tot("steps"),
     ]
@@ -257,7 +258,7 @@ def _milestone_table(reports: list[dict]) -> str:
             m = next((x for x in r["milestones"] if x["id"] == mid), None)
             rec = m["reached"] if m else None
             cells.append("—" if rec is None else
-                         f"{'≤ ' if rec['approx'] else ''}{rec['looks']} looks · "
+                         f"{'≤ ' if rec['approx'] else ''}{rec['looks']} turns · "
                          f"{fmt_dur(rec['wall_s'])}")
         if any(c != "—" for c in cells):
             rows.append([labels[mid]] + cells)
@@ -284,7 +285,7 @@ def _curve_table(reports: list[dict]) -> str:
         if cp >= top:
             break
     rows = [[str(cp)] + [_curve_cell(r, cp) for r in reports] for cp in checkpoints]
-    return _table(["Looks"] + [r["name"] for r in reports], rows)
+    return _table(["Turns"] + [r["name"] for r in reports], rows)
 
 
 def _notes(reports: list[dict]) -> str:
@@ -297,7 +298,7 @@ def render(reports: list[dict]) -> str:
         "## Summary", _summary(reports),
         "## Time to milestone", _milestone_table(reports),
         "## Progress curve",
-        "Milestones reached by look count",
+        "Milestones reached by turn count",
         _curve_table(reports),
         "≤ = upper bound from a saved snapshot; ? = before the oldest snapshot (unknown).",
         "## Notes", _notes(reports),

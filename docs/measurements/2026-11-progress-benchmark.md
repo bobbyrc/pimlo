@@ -1,6 +1,6 @@
 # Progress benchmark: how far the runs got in Pokémon Red (2026-11-09)
 
-Until now we only measured model activity (looks, presses, notebook edits). This measurement asks
+Until now we only measured model activity (turns, presses, notebook edits). This measurement asks
 the question that matters: how much of the game did each run actually get through? It reads
 game progress from the emulator's memory for three runs: `first-run-20261109-070832` (shown as
 "Testing"), which played for 11:43:55 over 15 sessions, and two 16-minute turn-prompt windows,
@@ -16,7 +16,7 @@ Two kinds of numbers feed the report.
 - **Generic totals** come from the bot's event log (`events.jsonl`, one JSON object per line) and
   the emulator's frame count. Wall time is the real time the bot spent playing, summed over
   service sessions. Emulated time is the game's own time, frames divided by 59.7275 (the
-  Game Boy's frame rate). Looks are calls to the model that reads the screen, presses are button
+  Game Boy's frame rate). Turns are calls to the model that reads the screen, presses are button
   presses, escalations are calls handed to the larger 27B model, and a stuck trip is the bot's
   "I am not making progress" flag firing. Steps are changes in the game's position, sampled every
   8 frames. A walking step takes 16 frames, so very quick back-and-forth movement can be
@@ -125,7 +125,7 @@ The report has two sources for each run, and its table says which one it used.
 Limits for runs with the snapshots source (ruling R3 and R4):
 
 - Only the newest 3 snapshots are kept, 5 minutes apart. A milestone first seen in a snapshot is
-  reported as "≤" that snapshot's looks and wall time, which is an upper bound. The curve shows
+  reported as "≤" that snapshot's turns and wall time, which is an upper bound. The curve shows
   "?" before the oldest snapshot, where nothing is known.
 - Emulated time is estimated as wall time, because the service ran in real time. Those runs are
   flagged `emulated_estimated: true`.
@@ -143,11 +143,11 @@ Pasted verbatim from the report command.
 | Wall time | 11:43:55 | 0:16:23 | 0:16:45 |
 | Emulated time | 11:43:55 (est.) | 0:16:23 (est.) | 0:16:45 (est.) |
 | Sessions | 15 | 1 | 1 |
-| Looks | 7293 | 158 | 188 |
+| Turns | 7293 | 158 | 188 |
 | Presses | 12856 | 312 | 276 |
 | Fast presses | 0 | 0 | 0 |
 | Escalations | 72 | 0 | 2 |
-| Look failures | 14 | 0 | 0 |
+| Turn failures | 14 | 0 | 0 |
 | Stuck | 209 | 1 | 7 |
 | Steps | — | — | — |
 | Location | Pallet Town (18, 4) | Reds House 2F (3, 6) | Reds House 2F (3, 6) |
@@ -164,14 +164,14 @@ Pasted verbatim from the report command.
 
 | Milestone | Testing | tp-baseline | tp-branch |
 |---|---|---|---|
-| Chose a first Pokémon | ≤ 7208 looks · 11:33:43 | — | — |
-| Fought the rival in Oak's lab | ≤ 7208 looks · 11:33:43 | — | — |
+| Chose a first Pokémon | ≤ 7208 turns · 11:33:43 | — | — |
+| Fought the rival in Oak's lab | ≤ 7208 turns · 11:33:43 | — | — |
 
 ### Progress curve
 
-Milestones reached by look count
+Milestones reached by turn count
 
-| Looks | Testing | tp-baseline | tp-branch |
+| Turns | Testing | tp-baseline | tp-branch |
 |---|---|---|---|
 | 10 | ? | ? | ? |
 | 25 | ? | ? | ? |
@@ -189,24 +189,24 @@ Milestones reached by look count
 ### Notes
 
 - **Testing**: predates the progress collector: emulated time estimated from wall time; milestones from saved snapshots only
-- **Testing**: 3 snapshots, the oldest at 7208 looks; a milestone shown with ≤ was first seen in that snapshot
+- **Testing**: 3 snapshots, the oldest at 7208 turns; a milestone shown with ≤ was first seen in that snapshot
 - **tp-baseline**: predates the progress collector: emulated time estimated from wall time; milestones from saved snapshots only
-- **tp-baseline**: 3 snapshots, the oldest at 102 looks; a milestone shown with ≤ was first seen in that snapshot
+- **tp-baseline**: 3 snapshots, the oldest at 102 turns; a milestone shown with ≤ was first seen in that snapshot
 - **tp-branch**: predates the progress collector: emulated time estimated from wall time; milestones from saved snapshots only
-- **tp-branch**: 3 snapshots, the oldest at 128 looks; a milestone shown with ≤ was first seen in that snapshot
+- **tp-branch**: 3 snapshots, the oldest at 128 turns; a milestone shown with ≤ was first seen in that snapshot
 
 ## Findings
 
 - **tp-baseline and tp-branch** (the two 16-minute turn-prompt windows) both ended where they
   started: in the starting bedroom (Reds House 2F (3, 6)), with no party and 0 of 56 milestones.
-  Baseline had 158 looks and 312 presses; branch had 188 looks and 276 presses; stuck trips were
+  Baseline had 158 turns and 312 presses; branch had 188 turns and 276 presses; stuck trips were
   1 and 7. On real game progress the turn-prompt change shows no difference in these windows.
   That is one window each, so it is not a verdict.
-- **Testing** ("first-run"): 11:43:55 of play over 15 sessions, 7293 looks, 12856 presses. It has
+- **Testing** ("first-run"): 11:43:55 of play over 15 sessions, 7293 turns, 12856 presses. It has
   a level-6 Charmander, fought the rival; money rose from 3000 to 3175, which suggests a win, and is in Pallet Town at (18, 4)
   with the in-game clock at 11:08. It has not reached Route 1 or any town past Pallet, so it is 2
   of 56 milestones. The run kept only its last 3 snapshots, so both milestones read "≤ 7208
-  looks".
+  turns".
 - **An older backup of the same game** (`run-backup-20261109-065832` on apple, snapshot at 06:48)
   was already in Oak's lab with the same Pokémon and money, at in-game clock 5:54. So about 5
   hours of in-game play went by with no new milestone. This was read with the same reader and is
@@ -224,7 +224,8 @@ to compare time-to-milestone directly.
 
 Each run folder `runs/<id>/` holds two files that the admin page, the overlay and the benchmark
 read. The bot process is the only writer, and every write is atomic (it writes a temp file, then
-renames it over the old one with `os.replace`). Readers never write either file.
+renames it over the old one with `os.replace`). Readers never write either file. Field names still
+say looks (format v1); a later version renames them to turns.
 
 - `progress.json`: one JSON object with the current state. It is rewritten at most every 10 s of
   wall time while the bot plays, at once when a milestone is first reached, and at clean exit. It

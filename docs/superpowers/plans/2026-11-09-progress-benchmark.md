@@ -1,6 +1,6 @@
 # Plan: progress benchmark (stream `progress-benchmark`)
 
-Goal: measure real game progress per run (time, looks, presses, steps, location, areas, badges,
+Goal: measure real game progress per run (time, turns, presses, steps, location, areas, badges,
 key enemies, party, Pokédex, money) live and offline, and compare runs. The model never sees any
 of it (owner rule 1).
 
@@ -19,7 +19,7 @@ of it (owner rule 1).
   records the generic totals. — cost if wrong: none; one line.
 - **R3 — runs that predate the collector** get milestones from their saved snapshots (only the
   newest 3 are kept, 5 min apart). A milestone first seen in a snapshot is reported as "≤" that
-  snapshot's looks and wall time (an upper bound).
+  snapshot's turns and wall time (an upper bound).
 - **R4 — emulated time before the collector** is estimated as wall time (the service runs in real
   time) and flagged `emulated_estimated: true`.
 - **R5 — steps** = changes of the probe's `position`, sampled every 8 frames. A walking step takes

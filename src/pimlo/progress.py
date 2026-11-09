@@ -1,4 +1,4 @@
-"""Generic progress collector: play time, looks, presses and (when the game supplies a probe)
+"""Generic progress collector: play time, turns, presses and (when the game supplies a probe)
 game progress, written per run for the admin page, the overlay and the benchmark. Knows nothing
 about any game: the game's probe module is named by its integration folder, read as data.
 Nothing here is ever given to the model."""
@@ -22,6 +22,12 @@ VERSION = 1
 PROBE_EVERY_FRAMES = 8
 WRITE_EVERY_S = 10.0
 SAMPLE_EVERY_S = 60.0
+# Data names (progress format v1 and event kinds). A later version renames them to turns,
+# turn_failures and turn / turn_failed; keep every use behind these constants.
+F_LOOKS = "looks"
+F_LOOK_FAILURES = "look_failures"
+EV_LOOK = "look"
+EV_LOOK_FAILED = "look_failed"
 
 
 @dataclass(frozen=True)
@@ -69,7 +75,7 @@ def _session_wall(start: float | None, last: float | None) -> float:
 
 def _apply(c: Counts, kind, fields: Mapping) -> None:
     """One event's effect on the counts; shared by the bootstrap count and the live collector."""
-    if kind == "look":
+    if kind == EV_LOOK:
         c.looks += 1
         p = fields.get("presses")
         if isinstance(p, int) and not isinstance(p, bool):
@@ -77,7 +83,7 @@ def _apply(c: Counts, kind, fields: Mapping) -> None:
     elif kind == "fast":
         c.presses += 1
         c.fast_presses += 1
-    elif kind == "look_failed":
+    elif kind == EV_LOOK_FAILED:
         c.look_failures += 1
     elif kind == "escalate":
         c.escalations += 1
@@ -140,8 +146,9 @@ def _load_saved(run_dir: Path) -> tuple | None:
         if doc["version"] != VERSION:
             return None
         t = doc["totals"]
-        counts = Counts(**{f.name: (float if f.name == "wall_s" else int)(t[f.name])
-                           for f in dataclasses.fields(Counts)})
+        keys = {"looks": F_LOOKS, "look_failures": F_LOOK_FAILURES}  # Counts name -> JSON key
+        counts = Counts(**{f.name: (float if f.name == "wall_s" else int)(
+            t[keys.get(f.name, f.name)]) for f in dataclasses.fields(Counts)})
         return (
             counts,
             int(t["frames"]),
@@ -251,14 +258,14 @@ class ProgressCollector:
         c = self.counts
         return {"wall_s": wall, "emulated_s": frames / FPS,
                 "emulated_estimated": self.emulated_estimated, "frames": frames,
-                "looks": c.looks, "look_failures": c.look_failures, "escalations": c.escalations,
+                F_LOOKS: c.looks, F_LOOK_FAILURES: c.look_failures, "escalations": c.escalations,
                 "presses": c.presses, "fast_presses": c.fast_presses, "stuck": c.stuck,
                 "sessions": c.sessions, "steps": self.steps}
 
     def _reached_now(self) -> dict:
         t = self._totals()
         return {"t": self.clock(), "wall_s": t["wall_s"], "emulated_s": t["emulated_s"],
-                "looks": t["looks"], "presses": t["presses"]}
+                F_LOOKS: t[F_LOOKS], "presses": t["presses"]}
 
     def _milestones(self) -> list[dict]:
         out, seen = [], set()
@@ -281,7 +288,7 @@ class ProgressCollector:
     def _sample_line(self) -> dict:
         t = self._totals()
         return {"t": self.clock(), "wall_s": t["wall_s"], "emulated_s": t["emulated_s"],
-                "looks": t["looks"], "presses": t["presses"], "steps": self.steps,
+                F_LOOKS: t[F_LOOKS], "presses": t["presses"], "steps": self.steps,
                 "milestones": len(self.milestones), "areas": len(self.areas), "state": self.state}
 
     def _write(self) -> None:
