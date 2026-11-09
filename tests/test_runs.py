@@ -317,3 +317,53 @@ def test_list_games_skips_roms_over_size_cap(tmp_path, monkeypatch):
 
     monkeypatch.setattr(runs, "ROM_MAX_BYTES", 9)
     assert list_games(roms, [root])[0].rom_path is None
+
+
+# --- corrupt or missing run.json --------------------------------------------
+
+BAD_RUN_JSON = {
+    "missing": None,
+    "bad_json": b"{not json",
+    "missing_key": b'{"id": "x", "name": "x", "game": "G-GameBoy"}',
+    "bad_utf8": b"\xff\xfe\x00",
+    "wrong_type": b"[1, 2, 3]",
+}
+
+
+def _bad_folder(store, folder_id, content):
+    folder = store.runs_dir / folder_id
+    folder.mkdir(parents=True)
+    if content is not None:
+        (folder / "run.json").write_bytes(content)
+    return folder_id
+
+
+@pytest.mark.parametrize("kind", sorted(BAD_RUN_JSON))
+def test_list_skips_bad_run_json(tmp_path, kind):
+    store = RunStore(tmp_path)
+    good = store.create("G-GameBoy", "good")
+    _bad_folder(store, "broken-20260101-000000", BAD_RUN_JSON[kind])
+    assert [r.id for r in store.list()] == [good.id]
+
+
+@pytest.mark.parametrize("kind", sorted(BAD_RUN_JSON))
+def test_get_bad_run_json_raises_key_error(tmp_path, kind):
+    store = RunStore(tmp_path)
+    bad_id = _bad_folder(store, "broken-20260101-000000", BAD_RUN_JSON[kind])
+    with pytest.raises(KeyError):
+        store.get(bad_id)
+
+
+@pytest.mark.parametrize("kind", sorted(BAD_RUN_JSON))
+def test_current_is_none_when_pointer_names_bad_run(tmp_path, kind):
+    store = RunStore(tmp_path)
+    bad_id = _bad_folder(store, "broken-20260101-000000", BAD_RUN_JSON[kind])
+    (store.runs_dir / "current").write_text(bad_id)
+    assert store.current() is None
+
+
+def test_current_is_none_when_pointer_names_missing_run(tmp_path):
+    store = RunStore(tmp_path)
+    store.runs_dir.mkdir(parents=True)
+    (store.runs_dir / "current").write_text("gone-20260101-000000")
+    assert store.current() is None

@@ -16,6 +16,8 @@ from pathlib import Path
 
 ROM_MAX_BYTES = 64 * 1024 * 1024  # shortcut: skips larger ROMs unhashed, upgrade if a big console is added
 _ID_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
+# Missing file (OSError), bad UTF-8 or JSON (ValueError), missing key or wrong type.
+_BAD_RUN_JSON = (OSError, ValueError, KeyError, TypeError)
 
 
 @dataclass(frozen=True)
@@ -109,18 +111,23 @@ class RunStore:
     def list(self) -> list[Run]:
         if not self.runs_dir.is_dir():
             return []
-        runs = [
-            self._read(d)
-            for d in self.runs_dir.iterdir()
-            if d.is_dir() and _ID_RE.fullmatch(d.name) and (d / "run.json").is_file()
-        ]
+        runs = []
+        for d in self.runs_dir.iterdir():
+            if not (d.is_dir() and _ID_RE.fullmatch(d.name)):
+                continue
+            try:
+                runs.append(self._read(d))
+            except _BAD_RUN_JSON:
+                continue  # one bad folder must not break the admin Runs panel
         return sorted(runs, key=lambda r: (r.created, r.id))
 
     def get(self, run_id: str) -> Run:
-        folder = self.runs_dir / run_id
-        if not _ID_RE.fullmatch(run_id) or not (folder / "run.json").is_file():
+        if not _ID_RE.fullmatch(run_id):
             raise KeyError(run_id)
-        return self._read(folder)
+        try:
+            return self._read(self.runs_dir / run_id)
+        except _BAD_RUN_JSON:
+            raise KeyError(run_id) from None
 
     def create(self, game: str, name: str) -> Run:
         _check_name(name)
