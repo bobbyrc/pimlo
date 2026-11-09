@@ -105,7 +105,7 @@ def baseline_choose(decider):
 def build_parser(s) -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="pimlo.experiments.laya_authored")
     ap.add_argument("--questions", type=int, default=3)
-    ap.add_argument("--model", action="append", help="repeatable; default settings.planner_model")
+    ap.add_argument("--model", action="append", help="repeatable; default settings.slow_model")
     ap.add_argument("--reasoning", choices=["on", "off"], default="off")
     return ap
 
@@ -115,7 +115,7 @@ def main(argv: list[str] | None = None) -> None:
     a = build_parser(s).parse_args(argv)
     out: dict = {"questions": []}
     asked = []
-    for model in a.model or [s.planner_model]:
+    for model in a.model or [s.slow_model]:
         client = PlannerClient(s.planner_url, model, s.bonsai_server_api_key, 600.0)
         for n in range(a.questions):
             rec = {"model": model, "n": n}

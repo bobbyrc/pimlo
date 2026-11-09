@@ -34,7 +34,7 @@ def test_cli_defaults_and_overrides():
     from types import SimpleNamespace
     from pathlib import Path
     from pimlo.experiments.ram_naming import build_parser
-    s = SimpleNamespace(data_dir=Path("/d"), planner_model="m-default")
+    s = SimpleNamespace(data_dir=Path("/d"), slow_model="m-default")
     a = build_parser(s).parse_args([])
     assert (a.model, a.reasoning) == ("m-default", "off")
     a = build_parser(s).parse_args(["--model", "x", "--reasoning", "on"])

@@ -13,7 +13,8 @@ class Settings:
     data_dir: Path = DEFAULT_DATA_DIR
     rom_path: Path = DEFAULT_DATA_DIR / "roms/pokemon_red.gb"
     planner_url: str = "http://aspen.local.example.com:1234"
-    planner_model: str = "ternary-bonsai-2-27b"
+    slow_model: str = "ternary-bonsai-2-9b"
+    escalation_model: str = "ternary-bonsai-2-27b"
     planner_timeout_s: float = 180.0
     laya_bundle: str = "aac6fef/laya-multilingual-coreml-ane"
     bonsai_server_api_key: str | None = field(default=None, repr=False)
@@ -48,7 +49,8 @@ def load_settings(
         data_dir=data_dir,
         rom_path=Path(env.get("PIMLO_ROM_PATH", data_dir / "roms/pokemon_red.gb")).expanduser(),
         planner_url=env.get("PIMLO_PLANNER_URL", Settings.planner_url),
-        planner_model=env.get("PIMLO_PLANNER_MODEL", Settings.planner_model),
+        slow_model=env.get("PIMLO_SLOW_MODEL", Settings.slow_model),
+        escalation_model=env.get("PIMLO_ESCALATION_MODEL", Settings.escalation_model),
         planner_timeout_s=float(env.get("PIMLO_PLANNER_TIMEOUT_S", Settings.planner_timeout_s)),
         laya_bundle=env.get("PIMLO_LAYA_BUNDLE", Settings.laya_bundle),
         bonsai_server_api_key=secret("BONSAI_SERVER_API_KEY"),
