@@ -6,7 +6,8 @@ import json, os, threading
 from pathlib import Path
 
 FILE = "settings.json"
-DEFAULTS: dict[str, bool] = {"memory_diffs": True, "affordances": True, "rules_reminder": False, "goal_staleness": True}  # memory_diffs: the turn prompt lists the memory bytes that changed; affordances: the turn prompt shows what each set of presses did on this screen before; rules_reminder (off: no effect in a 10-vs-10 replay, docs/measurements/2026-11-focus-shift.md): on new screens the turn prompt quotes the brief's RULES; goal_staleness: after repeated stuck trips under one goal the turn prompt asks for a different goal
+DEFAULTS: dict[str, bool] = {"memory_diffs": True, "affordances": True, "rules_reminder": False, "goal_staleness": True,
+                             "contradiction_marks": False, "affordance_untried_first": False}  # memory_diffs: the turn prompt lists the memory bytes that changed; affordances: the turn prompt shows what each set of presses did on this screen before; rules_reminder (off: no effect in a 10-vs-10 replay, docs/measurements/2026-11-focus-shift.md): on new screens the turn prompt quotes the brief's RULES; goal_staleness: after repeated stuck trips under one goal the turn prompt asks for a different goal; contradiction_marks (off until a replay shows a benefit, docs/measurements/2026-11-evidence-over-belief.md): a notebook entry that names a button which did nothing on this screen 5+ times, and nothing else, is shown with a note; affordance_untried_first (off, same doc): the affordance line leads with untried buttons and counts, without naming, the press sets that only did nothing
 _lock = threading.Lock()  # the admin server handles each request on its own thread
 
 

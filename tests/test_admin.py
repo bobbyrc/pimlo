@@ -498,6 +498,7 @@ def test_real_page_renders_run_switches_from_app_js(make_server, run_dir):
     js = script.read_text(encoding="utf-8")
     assert '"memory_diffs"' in js and '"affordances"' in js
     assert '"rules_reminder"' in js and '"goal_staleness"' in js
+    assert '"contradiction_marks"' in js and '"affordance_untried_first"' in js
     assert "settingId(entry.name)" in js
     assert index.exists()
 

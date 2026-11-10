@@ -93,6 +93,17 @@ REGISTRY: tuple[_Spec, ...] = (
           ("actions", "untried"),
           "On this screen before (what each set of presses you sent from here led to, this run): {actions}. "
           "Buttons not pressed on this screen yet: {untried}."),
+    _Spec("turn_affordances_untried_first", "On this screen before (untried first)",
+          "Replaces the \"On this screen before\" line when the affordance_untried_first switch is on: the buttons not "
+          "pressed here yet come first, and press sets that only ever changed nothing are counted, not named.",
+          ("untried", "actions", "nothing"),
+          "On this screen before (this run): buttons not pressed here yet: {untried}. What your other presses from here "
+          "led to: {actions}. Press sets you sent from here that changed nothing: {nothing}."),
+    _Spec("turn_contradiction_mark", "Contradiction mark",
+          "Appended to a notebook entry that names a button which, pressed alone on this screen, did nothing at least "
+          "5 times and never anything else (contradiction_marks switch).",
+          ("button", "count"),
+          "(on this screen: {button} → nothing changed {count}×)"),
     _Spec("turn_stuck", "Stuck line", "Shown when the stuck flag is set.",
           (), "You seem stuck: what you have been doing is not working. The goal and notebook entries you followed in "
           "your recent turns got you here: vote them down or forget them. Then try something you have not tried, "

@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -35,6 +36,14 @@ HALVE_EVERY = 100  # halve_votes() acts at most once per this many apply() calls
 REPEAT_TURNS = 100  # an add on the same topic as an entry voted out this recently gets a reminder
 _ID_IN_TEXT = re.compile(r"\b[blp]\d+\b")  # an entry id cited inside text or evidence; used for feedback only, never to refuse
 _ID = re.compile(r"([blp])(\d+)")
+_ECHO = re.compile(r"^\s*[blp]\d+\s*\[\d+\]\s*[:\-–—]?\s*")  # the render prefix "p6 [2] " copied into text
+_QUOTED = re.compile(r"(?<![A-Za-z])'[^']*'(?![A-Za-z])|\"[^\"]*\"")  # on-screen text in quotes may hold '?'
+_THINKING = (  # (pattern, what to quote in feedback); matched case-insensitively outside quotes
+    (re.compile(r"\?"), "?"),
+    (re.compile(r"(?:^|[.!?;]\s+|[—–]\s*)[\"'(]*wait\s*(?:[—–!:-]|,(?!\s*then\b)|\.{2,}|…)", re.IGNORECASE), "wait"),
+    (re.compile(r"\blet me\b", re.IGNORECASE), "let me"),
+    (re.compile(r"\bmaybe i should\b", re.IGNORECASE), "maybe I should"),
+)
 
 
 def _tokens(text: str) -> set[str]:
@@ -165,6 +174,50 @@ def _evidence(op: dict) -> str:
     return v
 
 
+def named_buttons(text: str, buttons: Sequence[str] = BUTTONS) -> list[str]:
+    """The buttons an entry's text names, in `buttons` order. A name of two or more letters counts as a whole
+    uppercase word ("SELECT", not "selected"). A one-letter name ("A", "B") counts only next to a press word, so
+    the article 'A' does not: right after press/pressed/pressing/presses/tap/tapping/hold/holding/then (whole words,
+    case-insensitive, optional spaces) or '+', or right before the word 'button' or 'press', '+' or the word 'then'.
+    Text in quotes is on-screen text and names nothing."""
+    text = _QUOTED.sub(" ", text)
+    found = []
+    for b in buttons:
+        if len(b) == 1:
+            rx = (rf"(?:(?<![A-Za-z])(?i:press(?:ed|ing|es)?|tap(?:ping)?|hold(?:ing)?|then)|\+)\s*{b}(?![A-Za-z])"
+                  rf"|(?<![A-Za-z]){b}\s*(?:(?i:button|press)(?![A-Za-z])|\+|(?i:then)\b)")
+        else:
+            rx = rf"(?<![A-Za-z]){b}(?![A-Za-z])"
+        if re.search(rx, text):
+            found.append(b)
+    return found
+
+
+def _clean_entry(text: str, evidence: str) -> tuple[str, str | None]:
+    """An entry's text with a copied render prefix ("p6 [2] ") removed, and a note saying so (None if nothing was
+    removed). Raises ValueError when the text is only that prefix, is a bare identifier (no whitespace, e.g.
+    "p2_cabinet_left"), or when text or evidence thinks aloud (a '?', a sentence starting with 'wait',
+    'let me', 'maybe I should'; text inside quotes is ignored, so on-screen text may hold a '?')."""
+    note = None
+    if m := _ECHO.match(text):
+        removed = text[: m.end()].strip()
+        text = text[m.end():]
+        note = f"removed '{removed}' from the start of the text: the notebook shows ids and votes itself"
+        if not text.strip():
+            raise ValueError("text is only an id and votes; write the fact itself")
+    if len(text.split()) == 1:
+        raise ValueError(f"text '{_short(text, 60)}' is a single word or bare name; write the fact as a plain sentence about what "
+                         "you saw, like 'DOWN moves the cursor down one line'")
+    for field, value in (("text", text), ("evidence", evidence)):
+        stripped = _QUOTED.sub("", value)
+        for rx, word in _THINKING:
+            if rx.search(stripped):
+                raise ValueError(f"{field} reads as thinking aloud ('{word}'); the notebook keeps only facts you saw. "
+                                 "Write what happened as a plain statement, and put questions and plans in your "
+                                 "thought instead")
+    return text, note
+
+
 NO_PRESS = 'a press needs "buttons" or "wait"; to do nothing, send {"wait": 30}'
 
 
@@ -279,6 +332,7 @@ class Notebook:
             if not isinstance(k, str) or k not in KINDS:
                 raise ValueError(f"kind must be one of {sorted(KINDS)}")
             text, evidence = _str(op, "text"), _evidence(op)
+            text, echo = _clean_entry(text, evidence)
             dups = [e for e in self.entries.values() if e.kind == k and _is_duplicate(text, e.text)]
             best = max(dups, key=lambda e: _similar(text, e.text), default=None)
             if best is not None:  # re-adding is not a vote: the model must vote explicitly
@@ -294,7 +348,7 @@ class Notebook:
             eid = f"{prefix}{self._next[prefix]}"
             self._next[prefix] += 1
             self.entries[eid] = Entry(eid, k, text, evidence, 2, now, now)
-            notes = []
+            notes = [] if echo is None else [echo]
             repeats = [t for t in self.tombstones.values() if t.how == "voted out" and t.kind == k
                        and self.turns - t.turn <= REPEAT_TURNS and _topic_similarity(text, t.text) >= TOPIC]
             if repeats:  # a reminder only: the add stands
@@ -320,8 +374,9 @@ class Notebook:
         elif kind == "edit":
             e = self._entry(_str(op, "id"))
             text, evidence = _str(op, "text"), _evidence(op)
+            text, echo = _clean_entry(text, evidence)
             e.text, e.evidence, e.confirmed = text, evidence, now
-            return self._stale_ids_note(text, evidence)
+            return "; ".join(x for x in (echo, self._stale_ids_note(text, evidence)) if x) or None
         elif kind == "merge":
             ids = op.get("ids")
             if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
@@ -332,13 +387,14 @@ class Notebook:
             if len({e.kind for e in entries}) > 1:
                 raise ValueError("merge ids must all be one kind")
             text, evidence = _str(op, "text"), _evidence(op)
+            text, echo = _clean_entry(text, evidence)
             keep, *rest = entries
             for e in rest:
                 self._bury(e, "merged", keep.id)
                 del self.entries[e.id]
             keep.text, keep.evidence, keep.confirmed = text, evidence, now
             keep.votes = min(sum(e.votes for e in entries), VOTE_CAP)
-            return self._stale_ids_note(text, evidence)
+            return "; ".join(x for x in (echo, self._stale_ids_note(text, evidence)) if x) or None
         elif kind == "forget":
             e = self._entry(_str(op, "id"))
             self._bury(e, "forgotten")
@@ -384,13 +440,14 @@ class Notebook:
         else:
             raise ValueError(f"unknown op {kind!r}")
 
-    def _full(self, with_entries: bool = True) -> str:
+    def _full(self, with_entries: bool = True, marks: Mapping[str, str] | None = None) -> str:
         lines = [f"Goal: {self.goal or '(none)'}"]
         for k in KINDS:
             es = [e for e in self.entries.values() if with_entries and e.kind == k]
             if es:
                 lines.append(f"{k.capitalize()}s:")
-                lines += [f"{e.id} [{e.votes}] {e.text} ({e.evidence})" for e in es]
+                lines += [f"{e.id} [{e.votes}] {e.text} ({e.evidence})"
+                          + (f" {marks[e.id]}" if marks and e.id in marks else "") for e in es]
         if self.routines:
             lines.append("Routines:")
             for n, ps in self.routines.items():
@@ -401,8 +458,9 @@ class Notebook:
             lines.append(f"Fast question: {self.fast.question} " + json.dumps(self.fast.options))
         return "\n".join(lines)
 
-    def render(self) -> str:
-        return self._full()[: self.cap_chars]  # truncation is only a backstop; enforce_cap drops entries
+    def render(self, marks: Mapping[str, str] | None = None) -> str:
+        extra = sum(len(m) + 1 for i, m in marks.items() if i in self.entries) if marks else 0
+        return self._full(marks=marks)[: self.cap_chars + extra]  # truncation is only a backstop; enforce_cap drops entries
 
     def enforce_cap(self) -> list[str]:
         dropped = []

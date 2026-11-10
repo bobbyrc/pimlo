@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from pimlo import prompts
-from pimlo.screens import FUZZY_BITS, RECENT_TURNS, ScreenMemory, Visit, fingerprint, prompt_line
+from pimlo.screens import FUZZY_BITS, RECENT_TURNS, ScreenMemory, Visit, fingerprint, nearest, prompt_line
 
 
 def _textured(seed: int = 1) -> np.ndarray:
@@ -74,11 +74,11 @@ def test_five_bits_different_is_new():
 
 def test_match_picks_the_closest_stored_screen():
     sm = ScreenMemory()
-    a, b = 0, 0x1F  # 5 bits apart, so both are stored as separate screens
+    a, b = 0x00FF, 0x1FFF  # 5 bits apart, both more than FUZZY_BITS set: stored as separate screens
     sm.visit(a)
     sm.visit(a)  # a: seen twice, last at turn 2
     assert sm.visit(b).new is True  # b: turn 3
-    v = sm.visit(0x1E)  # 1 bit from b, 4 bits from a: must match b
+    v = sm.visit(0x1EFF)  # 1 bit from b, 4 bits from a: must match b
     assert v.new is False
     assert v.seen_before == 1
     assert v.turns_ago == 1
@@ -182,3 +182,42 @@ def test_screen_prompt_texts_are_game_agnostic():
     for pid in ("turn_screen_seen", "turn_screen_new"):
         for name in ("Game Boy", "Pokémon", "Pokemon"):
             assert name not in d[pid]
+
+
+def test_nearest_normal_fingerprint_within_fuzzy_bits_matches():
+    fp = _fp(1)
+    assert nearest([_fp(2), fp], fp ^ 0b1111) == fp
+
+
+def test_nearest_blank_fingerprint_matches_only_identical_key():
+    assert nearest([0], 0) == 0
+    assert nearest([0b111], 0) is None
+
+
+def test_nearest_near_blank_fingerprint_does_not_match_blank_key():
+    assert nearest([0], 0b1011) is None
+
+
+def test_nearest_normal_fingerprint_never_matches_near_blank_key():
+    near_blank = 0b1111  # 4 bits set, so 4 bits from fp: within FUZZY_BITS, but still near-blank
+    assert nearest([near_blank], 0b11111111) is None
+
+
+def test_nearest_tie_goes_to_first_key():
+    fp = _fp(1)
+    a, b = fp ^ 0b11, fp ^ 0b1100  # 2 bits from fp each
+    assert nearest([a, b], fp) == a
+    assert nearest([b, a], fp) == b
+
+
+def test_blank_and_near_blank_screens_are_not_merged():
+    sm = ScreenMemory()
+    assert sm.visit(0).new is True
+    assert sm.visit(0b111).new is True
+    assert len(sm) == 2
+
+
+def test_same_blank_screen_again_is_not_new():
+    sm = ScreenMemory()
+    sm.visit(0)
+    assert sm.visit(0).new is False

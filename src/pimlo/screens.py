@@ -9,6 +9,7 @@ Nothing here knows about any game; the prompt texts come from the prompt registr
 import json
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,6 +32,25 @@ def fingerprint(frame: np.ndarray) -> int:
     small = np.asarray(Image.fromarray(grey.astype(np.uint8)).resize((9, 8), Image.Resampling.BOX), dtype=np.int16)
     bits = (small[:, 1:] > small[:, :-1]).flatten()
     return int("".join("1" if b else "0" for b in bits), 2)
+
+
+def nearest(keys: Iterable[int], fp: int) -> int | None:
+    """The stored key that fp matches, or None. Normally: the key with the smallest Hamming distance to fp
+    ((a ^ b).bit_count()) if that distance <= FUZZY_BITS (ties: the first key in iteration order).
+    A near-blank fingerprint (at most FUZZY_BITS bits set: flat or faded screens, or screens with no
+    left-to-right brightness rise, which all hash close to 0) matches only an identical key, and a
+    near-blank stored key matches only an identical fp: otherwise every such screen would merge into one."""
+    if fp.bit_count() <= FUZZY_BITS:
+        return fp if any(key == fp for key in keys) else None
+    best = None
+    best_d = FUZZY_BITS + 1
+    for key in keys:
+        if key.bit_count() <= FUZZY_BITS:
+            continue
+        d = (key ^ fp).bit_count()
+        if d < best_d:
+            best, best_d = key, d
+    return best
 
 
 @dataclass
@@ -90,19 +110,13 @@ class ScreenMemory:
         self._screens = screens
 
     def visit(self, fp: int) -> Visit:
-        """Count one turn's screen. self.turn += 1 first. Match = the stored key with the smallest
-        Hamming distance to fp ((a ^ b).bit_count()) if that distance <= FUZZY_BITS (ties: the first
-        stored). New screen: store _Screen(fp, 1, turn, turn). Seen: count += 1, turns_ago =
+        """Count one turn's screen. self.turn += 1 first. Match = nearest(stored keys, fp).
+        New screen: store _Screen(fp, 1, turn, turn). Seen: count += 1, turns_ago =
         turn - last_turn, then last_turn = turn. new_recent = number of stored screens with
         first_turn > turn - RECENT_TURNS. If more than max_screens are stored, drop the ones with the
         smallest last_turn until max_screens remain (never the one just visited)."""
         self.turn += 1
-        best = None
-        best_d = FUZZY_BITS + 1
-        for key in self._screens:
-            d = (key ^ fp).bit_count()
-            if d < best_d:
-                best, best_d = key, d
+        best = nearest(self._screens, fp)
         if best is None:
             self._screens[fp] = _Screen(fp, 1, self.turn, self.turn)
             visit = Visit(True, 0, None, self._new_recent())

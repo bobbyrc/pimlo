@@ -6,6 +6,7 @@ import pytest
 
 import pimlo.affordances as affordances
 from pimlo.affordances import (
+    MARK_MIN,
     MAX_ACTIONS,
     MAX_KEY_PRESSES,
     MAX_SCREENS,
@@ -15,9 +16,11 @@ from pimlo.affordances import (
     ActionStats,
     Affordances,
     action_key,
+    contradicted,
     outcome,
     pressed_buttons,
     prompt_line,
+    prompt_line_untried_first,
 )
 from pimlo.screens import FUZZY_BITS
 
@@ -309,3 +312,64 @@ def test_prompt_line_pressed_buttons_are_not_untried():
     stats = [ActionStats("UP", _counts(nothing=1), 1)]
     assert prompt_line(stats, ["UP", "START", "A"], "{untried}") == "START, A"
     assert prompt_line(stats, ["UP", "START", "A"], "{untried}", pressed={"START"}) == "A"
+
+
+def test_blank_screens_are_not_merged_in_record():
+    af = Affordances()
+    af.record(0, "A", "nothing")
+    af.record(0b11, "B", "new")
+    assert len(af) == 2
+    assert [s.key for s in af.lookup(0b11)] == ["B"]
+
+
+def test_contradicted_marks_button_that_only_did_nothing():
+    stats = [ActionStats("SELECT", _counts(nothing=5), 1)]
+    assert contradicted(stats, ["SELECT"]) == {"SELECT": 5}
+
+
+def test_contradicted_needs_min_nothing_count():
+    assert MARK_MIN == 5
+    stats = [ActionStats("SELECT", _counts(nothing=4), 1)]
+    assert contradicted(stats, ["SELECT"]) == {}
+
+
+def test_contradicted_any_other_outcome_clears_it():
+    stats = [ActionStats("SELECT", _counts(nothing=6, changed=1), 1)]
+    assert contradicted(stats, ["SELECT"]) == {}
+
+
+def test_contradicted_ignores_combination_keys():
+    stats = [ActionStats("A+B", _counts(nothing=9), 1)]
+    assert contradicted(stats, ["A", "B"]) == {}
+
+
+def test_contradicted_follows_buttons_order():
+    stats = [ActionStats("SELECT", _counts(nothing=5), 1), ActionStats("START", _counts(nothing=7), 2)]
+    got = contradicted(stats, ["START", "SELECT"])
+    assert got == {"START": 7, "SELECT": 5}
+    assert list(got) == ["START", "SELECT"]
+
+
+def test_contradicted_custom_n():
+    stats = [ActionStats("SELECT", _counts(nothing=2), 1)]
+    assert contradicted(stats, ["SELECT"], n=2) == {"SELECT": 2}
+
+
+def test_untried_first_counts_pure_nothing_presses_instead_of_naming_them():
+    stats = [
+        ActionStats("SELECT", _counts(nothing=6), 1),
+        ActionStats("DOWN", _counts(changed=2, nothing=1), 2),
+        ActionStats("A", _counts(new=1), 3),
+    ]
+    line = prompt_line_untried_first(stats, ["A", "B", "SELECT", "DOWN"], "U:{untried} A:{actions} N:{nothing}")
+    assert line == ("U:B A:DOWN → same screen, something changed 2×, nothing changed 1×; "
+                    "A → a new screen 1× N:1")
+
+
+def test_untried_first_all_pure_nothing_shows_none():
+    stats = [ActionStats("UP", _counts(nothing=3), 1)]
+    assert prompt_line_untried_first(stats, ["UP", "A"], "{actions}|{nothing}|{untried}") == "none|1|A"
+
+
+def test_untried_first_empty_is_none():
+    assert prompt_line_untried_first([], ["A"], "{actions}") is None
