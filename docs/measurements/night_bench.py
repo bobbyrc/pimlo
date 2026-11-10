@@ -128,7 +128,13 @@ def snapshot(run_dir, label=None):
 
     escalations = sum(_kind(e) == "escalate" for e in events)
     turn_failures = sum(_kind(e) == "turn_failed" for e in events)
+    # A planner timeout is a problem string on a turn (turn_failed is never written in real runs).
     timeouts = sum(
+        _kind(e) == "turn"
+        and isinstance(e.get("problems"), list)
+        and any(isinstance(p, str) and "timeout_s" in p for p in e["problems"])
+        for e in events
+    ) + sum(
         _kind(e) == "turn_failed"
         and any(w in str(e.get("error") or "").lower() for w in ("timed out", "timeout"))
         for e in events
@@ -263,7 +269,13 @@ def selftest():
                  ("Open the menu", ["A"], 6), ("", [], 8)]
         events = [{"t": 1.0 + i, "kind": "turn", "thought": th, "buttons": b, "latency_s": lat, "model": "m"}
                   for i, (th, b, lat) in enumerate(turns)]
-        events += [{"t": 10.0, "kind": "stuck", "reason": "repeat"},
+        events += [{"t": 15.0, "kind": "turn", "thought": "Zebra quartz vexing jumps", "buttons": ["B"],
+                    "latency_s": 5, "model": "m",
+                    "problems": ["your reply was cut off after its presses (planner call exceeded timeout_s); "
+                                 "the rest of it was lost"]},
+                   {"t": 16.0, "kind": "turn", "thought": "Inspect the notebook list", "buttons": ["START"],
+                    "latency_s": 10, "model": "m", "problems": ["vote: no entry 'l1'"]},
+                   {"t": 10.0, "kind": "stuck", "reason": "repeat"},
                    {"t": 11.0, "kind": "stuck", "reason": "goal"},
                    {"t": 12.0, "kind": "escalate"},
                    {"t": 13.0, "kind": "turn_failed", "error": "planner: timed out after 180s"},
@@ -289,15 +301,15 @@ def selftest():
         assert s["areas"] == 1, s["areas"]
         assert s["stuck_per_h"]["all"] == 1.0 and s["stuck_per_h"]["repeat"] == 0.5, s["stuck_per_h"]
         assert s["escalations_per_h"] == 0.5, s["escalations_per_h"]
-        assert s["no_press_share"] == 0.5, s["no_press_share"]
-        assert s["latency_median_s"] == 5.0, s["latency_median_s"]
+        assert s["no_press_share"] == round(2 / 6, 3), s["no_press_share"]
+        assert s["latency_median_s"] == 5.5, s["latency_median_s"]
         assert s["mean_votes"] == 4.0, s["mean_votes"]
-        assert s["thought_near_copy"] == round(1 / 3, 3), s["thought_near_copy"]
+        assert s["thought_near_copy"] == round(1 / 5, 3), s["thought_near_copy"]
         assert s["notebook_near_copy"] == round(2 / 3, 3), s["notebook_near_copy"]
         assert s["tiles"] == 2, s["tiles"]
         assert s["turn_failures"] == 2, s["turn_failures"]
-        assert s["timeouts"] == 1, s["timeouts"]
-        assert s["timeouts_per_h"] == 0.5, s["timeouts_per_h"]
+        assert s["timeouts"] == 2, s["timeouts"]
+        assert s["timeouts_per_h"] == 1.0, s["timeouts_per_h"]
         render(s)
     print("selftest ok")
 
