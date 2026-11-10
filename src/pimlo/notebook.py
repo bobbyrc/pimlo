@@ -4,7 +4,9 @@ An LLM edits it through structured ops; every op is validated and a bad one is r
 short reason (fed back to the model), never raised. Knows nothing about any game.
 """
 
+import collections
 import json
+import math
 import os
 import re
 from dataclasses import asdict, dataclass
@@ -22,6 +24,7 @@ MAX_NAMED = 24
 GOAL_MAX = 200
 VOTE_CAP = 20  # a wrong belief must be voteable out, so votes never grow past this
 DEDUPE = 0.75  # word-set Jaccard at or above this, same kind, and no differing number or button
+TOPIC = 0.45  # char-trigram cosine at or above this, same kind: one topic; edit the entry instead of adding a copy
 _BUTTON_WORDS = frozenset(b.lower() for b in BUTTONS)
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _HEX = re.compile(r"[0-9a-fA-F]{1,4}")
@@ -43,6 +46,20 @@ def _is_duplicate(a: str, b: str) -> bool:
     if _similar(a, b) < DEDUPE:
         return False
     return not any(t in _BUTTON_WORDS or any(c.isdigit() for c in t) for t in _tokens(a) ^ _tokens(b))
+
+
+def _trigrams(text: str) -> collections.Counter:
+    n = " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+    return collections.Counter(n[i:i + 3] for i in range(len(n) - 2))
+
+
+def _topic_similarity(a: str, b: str) -> float:
+    """Cosine of character-trigram counts: catches rewordings that share few whole words."""
+    ta, tb = _trigrams(a), _trigrams(b)
+    if not ta or not tb:
+        return 0.0
+    dot = sum(v * tb[k] for k, v in ta.items())
+    return dot / math.sqrt(sum(v * v for v in ta.values()) * sum(v * v for v in tb.values()))
 
 
 def _short(v, n: int = 60) -> str:
@@ -188,6 +205,10 @@ class Notebook:
             best = max(dups, key=lambda e: _similar(text, e.text), default=None)
             if best is not None:  # re-adding is not a vote: the model must vote explicitly
                 return f"already known as {best.id}; not added again. Vote it +1 only if it held this turn"
+            same = [e for e in self.entries.values() if e.kind == k and _topic_similarity(text, e.text) >= TOPIC]
+            closest = max(same, key=lambda e: _topic_similarity(text, e.text), default=None)
+            if closest is not None:  # a reworded copy of an entry: the model must edit that entry
+                return f"same topic as {closest.id}; not added. Edit {closest.id} to hold what you learned (one entry per topic), or vote it"
             if self._new >= MAX_ADDS:
                 raise ValueError("at most 2 new entries per turn; vote, edit or merge existing ones instead")
             self._new += 1
