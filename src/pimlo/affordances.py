@@ -4,14 +4,14 @@ each set of presses made on it led to, counted over the run. Nothing here knows 
 import json
 import os
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from pimlo import prompts
 from pimlo.screens import FUZZY_BITS
 
-VERSION = 1
+VERSION = 1  # file rows are [fingerprint, last_turn, action rows, sorted pressed buttons]
 MAX_SCREENS = 5000  # past this, the least recently used screens are forgotten
 MAX_ACTIONS = 16  # per screen; past this, its least recently used press set is forgotten
 MAX_KEY_PRESSES = 4  # a press set longer than this is cut to its first 4 presses
@@ -39,6 +39,11 @@ def action_key(labels: Sequence[str]) -> str | None:
     return " then ".join(parts)
 
 
+def pressed_buttons(labels: Sequence[str]) -> set[str]:
+    """Every button in a turn's press labels ("A", "A+B"; labels starting with "wait" press nothing)."""
+    return {b for label in labels if not label.startswith("wait") for b in label.split("+") if b}
+
+
 def outcome(before_fp: int, after_fp: int, after_new: bool, exact_changed: bool) -> str:
     """What one turn's presses led to: "new" if after_new (the next screen was never seen before);
     else "other" if (before_fp ^ after_fp).bit_count() > FUZZY_BITS; else "changed" if
@@ -62,6 +67,7 @@ class _Screen:
     key: int
     last_turn: int
     actions: dict[str, ActionStats]
+    pressed: set[str]  # every button ever pressed on this screen; never evicted with its press sets
 
 
 class Affordances:
@@ -98,13 +104,15 @@ class Affordances:
             raise ValueError("bad screens list")
         screens: dict[int, _Screen] = {}
         for row in rows:
-            if not isinstance(row, list) or len(row) != 3:
+            if not isinstance(row, list) or len(row) != 4:
                 raise ValueError("bad screen row")
-            key, last_turn, action_rows = row
+            key, last_turn, action_rows, pressed = row
             if not isinstance(key, str) or not _HEX16.fullmatch(key):
                 raise ValueError("bad fingerprint key")
             if not _is_count(last_turn) or not isinstance(action_rows, list):
                 raise ValueError("bad screen row")
+            if not isinstance(pressed, list) or not all(isinstance(b, str) and b for b in pressed):
+                raise ValueError("bad pressed list")
             actions: dict[str, ActionStats] = {}
             for arow in action_rows:
                 if not isinstance(arow, list) or len(arow) != 6:
@@ -113,7 +121,7 @@ class Affordances:
                 if not isinstance(akey, str) or not akey or not all(_is_count(x) for x in nums):
                     raise ValueError("bad action row")
                 actions[akey] = ActionStats(akey, dict(zip(OUTCOMES, nums[:4])), nums[4])
-            screens[int(key, 16)] = _Screen(int(key, 16), last_turn, actions)
+            screens[int(key, 16)] = _Screen(int(key, 16), last_turn, actions, set(pressed))
         self.turn = turn
         self._screens = screens
 
@@ -126,13 +134,15 @@ class Affordances:
                 best, best_d = key, d
         return best
 
-    def record(self, before_fp: int, key: str, result: str) -> None:
-        """Count that press set `key` made on screen `before_fp` led to `result`.
+    def record(self, before_fp: int, key: str, result: str, pressed: Iterable[str] = ()) -> None:
+        """Count that press set `key` made on screen `before_fp` led to `result`, and add `pressed`
+        (the buttons of that press set, see pressed_buttons) to the screen's pressed set.
         Raises ValueError if result not in OUTCOMES (programmer error, not model output).
         Steps: self.turn += 1. Find the stored screen whose fingerprint has the smallest Hamming
         distance to before_fp, if that distance <= FUZZY_BITS (ties: the first stored). If none,
-        store a new screen under before_fp. Set that screen's last_turn = self.turn. Get or create
-        its ActionStats for key (new: all four counts 0); counts[result] += 1; last_turn = self.turn.
+        store a new screen under before_fp. Set that screen's last_turn = self.turn. Add `pressed`
+        to its pressed set. Get or create its ActionStats for key (new: all four counts 0);
+        counts[result] += 1; last_turn = self.turn.
         If the screen now has more than max_actions keys, drop the ones with the smallest last_turn
         (never `key`) until max_actions remain. If more than max_screens screens are stored, drop
         the ones with the smallest last_turn (never this one) until max_screens remain."""
@@ -142,9 +152,10 @@ class Affordances:
         screen_key = self._nearest(before_fp)
         if screen_key is None:
             screen_key = before_fp
-            self._screens[screen_key] = _Screen(screen_key, 0, {})
+            self._screens[screen_key] = _Screen(screen_key, 0, {}, set())
         screen = self._screens[screen_key]
         screen.last_turn = self.turn
+        screen.pressed.update(pressed)
         stats = screen.actions.get(key) or ActionStats(key, dict.fromkeys(OUTCOMES, 0), 0)
         stats.counts[result] += 1
         stats.last_turn = self.turn
@@ -170,6 +181,12 @@ class Affordances:
         acts = sorted(self._screens[screen_key].actions.values(), key=lambda a: a.last_turn, reverse=True)
         return [ActionStats(a.key, dict(a.counts), a.last_turn) for a in acts]
 
+    def pressed(self, fp: int) -> set[str]:
+        """A copy of the buttons ever pressed on the stored screen nearest fp (same matching as
+        lookup); empty set when none. Unlike lookup, never shrinks when press sets are evicted."""
+        screen_key = self._nearest(fp)
+        return set() if screen_key is None else set(self._screens[screen_key].pressed)
+
     def save(self) -> None:
         """Atomic: write <path>.tmp then os.replace. No-op when path is None. OSError propagates."""
         if self.path is None:
@@ -179,7 +196,8 @@ class Affordances:
             "turn": self.turn,
             "screens": [
                 [f"{s.key:016x}", s.last_turn,
-                 [[a.key, *(a.counts[o] for o in OUTCOMES), a.last_turn] for a in s.actions.values()]]
+                 [[a.key, *(a.counts[o] for o in OUTCOMES), a.last_turn] for a in s.actions.values()],
+                 sorted(s.pressed)]
                 for s in self._screens.values()
             ],
         }
@@ -196,13 +214,16 @@ def _is_count(x: object) -> bool:
     return isinstance(x, int) and not isinstance(x, bool) and x >= 0
 
 
-def prompt_line(stats: Sequence[ActionStats], buttons: Sequence[str], template: str) -> str | None:
+def prompt_line(stats: Sequence[ActionStats], buttons: Sequence[str], template: str,
+                pressed: Iterable[str] = ()) -> str | None:
     """The one prompt line for this turn's screen, or None when stats is empty.
     actions = "; ".join over the first SHOW_ACTIONS stats (in the given order) of
       f"{s.key} → " + ", ".join(f"{OUTCOME_WORDS[o]} {s.counts[o]}×" for o in OUTCOMES if s.counts[o])
     untried = the buttons, in the given order, that appear in NO key of ALL stats (not only the
-    shown ones). A key's buttons: split it on " then ", split each part on "+", ignore the parts
-    "wait" and "…". untried text = ", ".join(those) or "none"."""
+    shown ones) and are not in `pressed` (the screen's pressed set, see Affordances.pressed; it
+    covers presses whose press sets were evicted or cut to MAX_KEY_PRESSES). A key's buttons: split
+    it on " then ", split each part on "+", ignore the parts "wait" and "…". untried text =
+    ", ".join(those) or "none"."""
     if not stats:
         return None
     actions = "; ".join(
@@ -216,5 +237,6 @@ def prompt_line(stats: Sequence[ActionStats], buttons: Sequence[str], template: 
         for b in part.split("+")
         if b not in ("wait", "…", "")
     }
+    tried |= set(pressed)
     untried = ", ".join(b for b in buttons if b not in tried) or "none"
     return prompts.fill(template, {"actions": actions, "untried": untried})

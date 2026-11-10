@@ -24,6 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
+from pimlo.affordances import Affordances, action_key, outcome, pressed_buttons
 from pimlo.screen import grid_png
 from pimlo.runtime import FPS, GameLoop, GameLoopError
 from pimlo.history import HistoryArchive
@@ -108,6 +109,9 @@ class Bot:
         self._retry_at = 0.0
         # progress tracking
         self.screens = ScreenMemory(self.run_dir / "screens.json")  # turn-screen fingerprints, for "seen before" and stuck progress
+        self.affordances = Affordances(self.run_dir / "affordances.json")  # what each turn's presses led to, per screen
+        self._aff_prev: int | None = None  # fingerprint of the last turn's screen; None until the first turn of this process
+        self._aff_labels: list[str] = []  # labels of the presses that ran since that turn started (all sources)
         self._fresh = False
         self._prev_named: dict[str, int | None] | None = None
         self._last_press_frame = -1
@@ -142,6 +146,8 @@ class Bot:
         self._event("start", resumed=bool(self._snapshots()), fast=self.fast_loop is not None)
         if self.screens.load_error:
             self._event_quiet("screens_load_failed", error=self.screens.load_error)
+        if self.affordances.load_error:
+            self._event_quiet("affordances_load_failed", error=self.affordances.load_error)
         try:
             self._started = True
             self.loop.start()
@@ -393,6 +399,7 @@ class Bot:
         new = [e for e in self.loop.pressed_log() if e[0] > self._last_press_frame]
         for frame_no, source, press in new:
             self._last_press_frame = frame_no
+            self._aff_labels.append(label(press))
             self._actions.append(_fmt(press, source))
             self.stuck.on_press(press, self._fresh, self._fresh)
             if self._fresh:
@@ -447,7 +454,8 @@ class Bot:
     def _start_turn(self, obs, t: float) -> None:
         if err := self.history.poll():  # a stalled or failing archive is reported even between records
             self._event_quiet("history_failed", error=err)
-        visit = self.screens.visit(fingerprint(obs.frame))
+        fp = fingerprint(obs.frame)
+        visit = self.screens.visit(fp)
         if visit.new:
             self.stuck.on_progress()  # reaching a screen never seen before is progress
         try:
@@ -470,6 +478,15 @@ class Bot:
         s = getattr(self.slow_brain, "settings", None)
         model = getattr(s, "escalation_model" if escalate else "slow_model", None)
         screen_changed = self._last_sig != self._last_turn_sig
+        key = action_key(self._aff_labels)
+        if self._aff_prev is not None and key is not None:  # what the last turn's presses led to
+            self.affordances.record(self._aff_prev, key, outcome(self._aff_prev, fp, visit.new, screen_changed),
+                                    pressed=pressed_buttons(self._aff_labels))
+            try:
+                self.affordances.save()
+            except OSError as e:
+                self._event_quiet("affordances_save_failed", error=repr(e))
+        self._aff_prev, self._aff_labels = fp, []
         self._event("turn_start", model=model, escalated=escalate, screen_changed=screen_changed,
                     screen_new=visit.new, screen_seen=visit.seen_before)
         try:
@@ -502,6 +519,8 @@ class Bot:
             run_dir=self.run_dir,
             on_presses=self._early.put,
             screen_visit=visit,
+            affordances=self.affordances.lookup(fp),
+            affordance_pressed=self.affordances.pressed(fp),
         )
         self._last_turn_sig, self._prev_turn_memory = self._last_sig, memory
         self._recent.append(memory)

@@ -14,7 +14,8 @@ from pathlib import Path
 
 from pimlo import prompts, run_settings
 from pimlo.screens import Visit, prompt_line
-from pimlo.brief import player_brief, without_memory_diffs
+from pimlo.affordances import ActionStats, prompt_line as affordance_line
+from pimlo.brief import player_brief, without_affordances, without_memory_diffs
 from pimlo.buttons import Press
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook, _press, parse_address
@@ -92,6 +93,8 @@ class TurnInput:
     run_dir: Path | None = None  # where last_prompt.json is written; None = don't write it
     on_presses: Callable[[list[Press]], None] | None = None  # called once, as soon as the reply's presses are complete
     screen_visit: Visit | None = None  # this turn's screen in the run's screen memory; None = no line
+    affordances: list[ActionStats] | None = None  # press sets recorded on this turn's screen (affordances.Affordances.lookup); None or [] = no line
+    affordance_pressed: set[str] = field(default_factory=set)  # every button ever pressed on this turn's screen (Affordances.pressed)
 
 
 @dataclass
@@ -145,9 +148,11 @@ def _press_counts(turns: list[Turn]) -> str:
     return line
 
 
-def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_diffs: bool = True) -> list[str]:
+def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_diffs: bool = True,
+                   affordances: bool = True) -> list[str]:
     """The turn prompt as up to three groups (operator, notebook, the rest), each joined by a blank line.
-    memory_diffs=False leaves out the memory bytes that changed (an admin-page switch)."""
+    memory_diffs=False leaves out the memory bytes that changed (an admin-page switch).
+    affordances=False leaves out the "on this screen before" line (an admin-page switch)."""
     texts = prompts.defaults() if texts is None else texts
     parts = []
     latest = bool(inp.operator_latest) and not inp.operator_new  # shown above; its history entry is dropped
@@ -189,6 +194,10 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     parts.append(prompts.fill(texts["turn_screen_changed"], {"changed": "yes" if inp.screen_changed else "no"}))
     if inp.screen_visit is not None:
         parts.append(prompt_line(inp.screen_visit, texts))
+    if affordances and inp.affordances:
+        line = affordance_line(inp.affordances, BUTTONS, texts["turn_affordances"], pressed=inp.affordance_pressed)
+        if line is not None:
+            parts.append(line)
     if inp.stuck:
         parts.append(prompts.fill(texts["turn_stuck"], {}))
     if memory_diffs and inp.previous_memory is not None:
@@ -358,10 +367,13 @@ class SlowBrain:
         texts, prompt_problems = prompts.effective_texts(getattr(self.settings, "data_dir", None))
         system = self.system if self.system is not None else prompts.fill(
             texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS))})
-        memory_diffs = run_settings.load(inp.run_dir)["memory_diffs"]  # read every turn: the admin switch applies next turn
+        settings = run_settings.load(inp.run_dir)  # read every turn: the admin switches apply next turn
+        memory_diffs, affordances = settings["memory_diffs"], settings["affordances"]
         if not memory_diffs:
             system = without_memory_diffs(system)
-        sections = build_sections(inp, texts, memory_diffs)
+        if not affordances:
+            system = without_affordances(system)
+        sections = build_sections(inp, texts, memory_diffs, affordances)
         text = "\n\n".join(sections)
         prompt = {"t": time.time(), "system": system, "user": text}
         png = grid_png(inp.obs.frame)

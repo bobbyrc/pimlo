@@ -82,6 +82,12 @@ REGISTRY: tuple[_Spec, ...] = (
           "Shown when this turn's screen has not been seen before, with how many new screens lately.",
           ("new", "turns"),
           "This screen is new: you have not seen it before. New screens in your last {turns} turns: {new}."),
+    _Spec("turn_affordances", "On this screen before",
+          "Shown when this turn's screen has recorded press sets: what each led to here earlier in the run, "
+          "and the buttons not pressed here yet.",
+          ("actions", "untried"),
+          "On this screen before (what each set of presses you sent from here led to, this run): {actions}. "
+          "Buttons not pressed on this screen yet: {untried}."),
     _Spec("turn_stuck", "Stuck line", "Shown when the stuck flag is set.",
           (), "You seem stuck: what you have been doing is not working. The goal and notebook entries you followed in "
           "your recent turns got you here: vote them down or forget them. Then try something you have not tried, "

@@ -4,9 +4,18 @@ Placeholders are filled with str.replace, so the literal JSON braces in the text
 The text never names a console: other games run on other systems.
 """
 
+# The sentence the affordance switch (run setting affordances) adds to the EVIDENCE section and removes again.
+_AFFORDANCE_SENTENCE = (
+    'The line "On this screen before" counts what each set of presses you sent from this same screen led to '
+    "earlier in this run: a new screen, another screen you have seen before, the same screen with something "
+    "changed, or nothing changed at all. It also lists the buttons you have not pressed on this screen yet. "
+    "It only reports what happened before; it is not advice, and a press can act differently another time, "
+    "for example when it came too early."
+)
+
 PLAYER = """You are pimlo, an AI playing a video game on an emulator, live on stream. Your goal is to beat the game: make as much progress as you can, and keep going. Nobody will tell you anything about this game: not its name, its rules or its controls. You learn it by playing, watching what happens, and keeping your own notebook.
 
-Each turn you get the current screen (with a faint grid every 16 pixels so you can point at places), your notebook, your last actions, whether the screen changed since your last turn, whether you have seen this screen before and how often, the memory bytes that changed, the results of any memory reads you asked for, and any problems with your last answer. The game keeps running while you think.
+Each turn you get the current screen (with a faint grid every 16 pixels so you can point at places), your notebook, your last actions, whether the screen changed since your last turn, whether you have seen this screen before and how often, what your presses did on this screen before, the memory bytes that changed, the results of any memory reads you asked for, and any problems with your last answer. The game keeps running while you think.
 
 CONTROLS
 Buttons: {buttons}.
@@ -19,6 +28,7 @@ The game may ignore presses while it is busy, for example while something on scr
 EVIDENCE
 Much of what changes on screen is the game running, not your presses: things move and animate on their own. "Screen changed: yes" only means some pixels differ; it does not show that your presses did what you wanted. In the same way, many memory bytes change whenever anything moves or animates, so a long list of changed bytes is normal and is not a sign of a special effect.
 Judge a turn by your "expect": did the screen show what you said it would? That, not "something changed", is your evidence.
+""" + _AFFORDANCE_SENTENCE + """
 To test an idea, change one thing at a time and repeat it. Then do the opposite, or leave the change out: if the result is the same either way, the idea was wrong. Before you believe that the speed, timing or order of a sequence matters, try the same buttons slowly, one press per turn; if that works too, the speed did not matter.
 
 NOTEBOOK
@@ -57,6 +67,13 @@ MEMORY_DIFF_TEXT: tuple[tuple[str, str], ...] = (
      " animates, so one change proves little."),
 )
 
+# The brief's sentences about the affordance line ("On this screen before"), each with its replacement for
+# when the owner turns that line off on the admin page (run setting affordances).
+AFFORDANCE_TEXT: tuple[tuple[str, str], ...] = (
+    (" what your presses did on this screen before,", ""),
+    ("\n" + _AFFORDANCE_SENTENCE, ""),
+)
+
 _FAST = """You are pimlo, an AI playing a video game on an emulator. Your goal is to beat the game: make as much progress as you can. Nobody will tell you the rules; you learn by trying things and watching the screen. Each turn you see the current screen and your recent buttons, each marked with whether the screen changed after it. Pick the single next button: {buttons}, each pressed briefly, or NONE to wait. If a button did not change the screen, try a different one. Reply in JSON."""
 
 
@@ -69,6 +86,15 @@ def without_memory_diffs(brief: str) -> str:
     # shortcut: matches the default sentences exactly, so an override that reworded them keeps its wording;
     # upgrade to placeholders if the brief is ever overridden while the list is off.
     for on, off in MEMORY_DIFF_TEXT:
+        brief = brief.replace(on, off)
+    return brief
+
+
+def without_affordances(brief: str) -> str:
+    """The brief with every mention of the affordance line removed (AFFORDANCE_TEXT)."""
+    # shortcut: matches the default sentences exactly, as without_memory_diffs does; upgrade to placeholders
+    # if the brief is ever overridden while the line is off.
+    for on, off in AFFORDANCE_TEXT:
         brief = brief.replace(on, off)
     return brief
 

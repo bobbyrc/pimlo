@@ -17,7 +17,7 @@ GOLDEN = Path(__file__).parent / "data" / "prompt_golden.json"
 IDS = [
     "player_brief", "turn_operator_latest", "turn_operator_new", "turn_operator_history", "turn_notebook",
     "turn_recent", "turn_line", "turn_presses", "turn_actions", "turn_screen_changed", "turn_screen_seen",
-    "turn_screen_new", "turn_stuck", "turn_memory",
+    "turn_screen_new", "turn_affordances", "turn_stuck", "turn_memory",
     "turn_reads", "turn_problems", "turn_closing", "fast_failed_lesson",
 ]
 GAME_WORDS = re.compile(r"pok[eé]mon|game ?boy|nintendo|pallet|\boak\b|\bgym|badge|trainer", re.I)
@@ -302,3 +302,35 @@ def test_build_sections_memory_diffs_flag():
     on_paras = "\n\n".join(on).split("\n\n")
     off_paras = "\n\n".join(off).split("\n\n")
     assert off_paras == [p for p in on_paras if not p.startswith("Memory bytes that changed")]
+
+
+def test_affordances_off_drops_line_and_brief_sentence(tmp_path):
+    from pimlo import run_settings
+    from pimlo.affordances import ActionStats
+    from pimlo.brief import _AFFORDANCE_SENTENCE
+    from pimlo.screens import Visit
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    stats = [ActionStats("UP", {"new": 0, "other": 0, "changed": 0, "nothing": 4}, 3)]
+    inp = _inp(run_dir=run_dir, screen_visit=Visit(False, 2, 3, 0), affordances=stats)
+    rec = Recorder()
+    brain = SlowBrain(rec, Settings(data_dir=tmp_path / "data"))
+    brain.take_turn(inp, False)
+    assert "On this screen before" in rec.calls[-1][2]
+    assert "what your presses did on this screen before" in rec.calls[-1][1]
+    assert _AFFORDANCE_SENTENCE in rec.calls[-1][1]
+
+    run_settings.save(run_dir, "affordances", False)
+    brain.take_turn(inp, False)
+    assert "On this screen before" not in rec.calls[-1][2]
+    assert "what your presses did on this screen before" not in rec.calls[-1][1]
+    assert _AFFORDANCE_SENTENCE not in rec.calls[-1][1]
+    last = json.loads((run_dir / "last_prompt.json").read_text(encoding="utf-8"))
+    assert last["system"] == rec.calls[-1][1]
+    assert last["user"] == rec.calls[-1][2]
+
+    run_settings.save(run_dir, "affordances", True)
+    brain.take_turn(inp, False)
+    assert "On this screen before" in rec.calls[-1][2]
+    assert _AFFORDANCE_SENTENCE in rec.calls[-1][1]
+

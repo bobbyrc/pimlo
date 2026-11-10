@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from pimlo.affordances import Affordances
 from pimlo.bot import SETTLE_FRAMES, Bot, _fmt
 from pimlo.buttons import Press
 from pimlo.fast_brain import FastQuestion
@@ -909,6 +910,80 @@ def test_garbage_screens_file_logs_screens_load_failed(tmp_path):
     wait_until(lambda: any(e["kind"] == "screens_load_failed" for e in _events_so_far(tmp_path)))
     stop_join(bot, t)
     assert [e for e in events(tmp_path) if e["kind"] == "screens_load_failed"][0]["error"]
+
+
+class OncePressBrain(FakeBrain):
+    """Presses only on the first turn; records every TurnInput it gets."""
+
+    def __init__(self, presses):
+        super().__init__(presses)
+        self.inputs = []
+
+    def take_turn(self, inp, escalate):
+        self.inputs.append(inp)
+        decision = super().take_turn(inp, escalate)
+        self.presses = []
+        return decision
+
+
+def _two_turns_with_press(tmp_path):
+    brain = OncePressBrain([Press(frozenset({"UP"}), 1, 0)])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: [e["kind"] for e in _events_so_far(tmp_path)].count("turn_start") >= 2
+               and (tmp_path / "affordances.json").exists())
+    stop_join(bot, t)
+    return bot, brain
+
+
+def test_presses_between_turns_are_recorded_on_the_turn_screen(tmp_path):
+    _two_turns_with_press(tmp_path)
+    fp = fingerprint(np.zeros((2, 2, 3), dtype=np.uint8))
+    stats = Affordances(tmp_path / "affordances.json").lookup(fp)
+    assert [s.key for s in stats] == ["UP"]
+    assert sum(stats[0].counts.values()) == 1
+
+
+def test_turn_input_carries_affordances_of_its_screen(tmp_path):
+    bot, brain = _two_turns_with_press(tmp_path)
+    assert brain.inputs[0].affordances == []
+    assert [s.key for s in brain.inputs[1].affordances] == ["UP"]
+    assert brain.inputs[1].affordances == bot.affordances.lookup(fingerprint(brain.inputs[1].obs.frame))
+    first_fp = fingerprint(np.zeros((2, 2, 3), dtype=np.uint8))
+    assert bot.affordances.pressed(first_fp) == {"UP"}
+    assert brain.inputs[1].affordance_pressed == {"UP"}
+
+
+def test_no_presses_between_turns_records_nothing(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    _start_one_turn(bot)
+    _start_one_turn(bot)
+    assert len(bot.affordances) == 0
+    assert not (tmp_path / "affordances.json").exists()
+
+
+def test_affordances_save_failure_is_logged_not_fatal(tmp_path, monkeypatch):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+
+    def disk_full():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(bot.affordances, "save", disk_full)
+    bot._aff_prev = fingerprint(np.zeros((2, 2, 3), dtype=np.uint8))
+    bot._aff_labels = ["UP"]
+    _start_one_turn(bot)  # must not raise
+    failed = [e for e in _events_so_far(tmp_path) if e["kind"] == "affordances_save_failed"]
+    assert failed and "disk full" in failed[0]["error"]
+
+
+def test_garbage_affordances_file_logs_affordances_load_failed(tmp_path):
+    (tmp_path / "affordances.json").write_text("not json at all {", encoding="utf-8")
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    assert bot.affordances.load_error
+    t = run_bg(bot)
+    wait_until(lambda: any(e["kind"] == "affordances_load_failed" for e in _events_so_far(tmp_path)))
+    stop_join(bot, t)
+    assert [e for e in events(tmp_path) if e["kind"] == "affordances_load_failed"][0]["error"]
 
 
 def test_stuck_event_carries_reason(tmp_path):

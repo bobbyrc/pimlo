@@ -6,7 +6,7 @@ import json, os, threading
 from pathlib import Path
 
 FILE = "settings.json"
-DEFAULTS: dict[str, bool] = {"memory_diffs": True}  # memory_diffs: the turn prompt lists the memory bytes that changed
+DEFAULTS: dict[str, bool] = {"memory_diffs": True, "affordances": True}  # memory_diffs: the turn prompt lists the memory bytes that changed; affordances: the turn prompt shows what each set of presses did on this screen before
 _lock = threading.Lock()  # the admin server handles each request on its own thread
 
 

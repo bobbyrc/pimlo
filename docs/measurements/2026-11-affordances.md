@@ -6,9 +6,10 @@ presses it never tried there. The proposed aid is a per-run record keyed by scre
 (a short number computed from the picture), with one line in the turn prompt per turn that
 reports, counts only, what each press set led to on this screen.
 
-Status: Phase 1. The core module `src/pimlo/affordances.py` is not yet wired into the prompt.
-The owner approved the aid on 2026-11-09 under the overnight mandate. It is toggleable: the
-toggle is named `affordances`, defaults to on, and is added in Phase 2.
+Status: Phase 2 wires it in. The bot records every turn (whatever the switch says). The prompt
+shows the line when the per-run switch `affordances` is on (default on; admin page switch
+"Button effects"), and the brief documents the line. The owner approved the aid on 2026-11-09
+under the overnight mandate. Built on the memory-toggle branch (PR #25), so it merges after it.
 
 ## Data
 
@@ -81,16 +82,23 @@ entries are dropped first. A corrupt file means start empty; it never crashes th
 **Prompt line** (wired in Phase 2; the text is editable in the prompt registry). Example:
 
 ```
-On this screen before (what each set of presses led to, this run): LEFT then A → a new screen 1×, same screen, something changed 2×; UP → nothing changed 4×. Buttons not pressed on this screen yet: DOWN, RIGHT, B, START, SELECT.
+On this screen before (what each set of presses you sent from here led to, this run): LEFT then A → a new screen 1×, same screen, something changed 2×; UP → nothing changed 4×. Buttons not pressed on this screen yet: DOWN, RIGHT, B, START, SELECT.
 ```
 
-It is shown only when the screen has records. It lists at most 8 press sets, most recent first.
+It sits right after the "This screen: you have seen it N times" line, and its registry id is
+`turn_affordances`. It is shown only when the screen has records. It lists at most 8 press sets, most recent first.
 It reports history only and gives no advice. The untried list comes from the emulator's own
 button list, so it is game-agnostic.
 
 **What is recorded (Phase 2):** at each turn start, the bot records the previous turn's screen
 fingerprint, the presses that actually ran since then (from all sources), and the outcome.
 Nothing is recorded after a restart until a second turn, or when no press ran.
+
+Per-press effect line (suggested by the night-watch stream): the last N presses each marked
+changed / no change. Folded in instead of a second line: a run like RIGHT into a wall six times
+shows as `RIGHT → nothing changed 6×` on that screen, and unlike a last-N list it survives leaving
+the screen and coming back. Evidence it matters: 2026-11-09 23:08-23:58 the bot pressed RIGHT into
+a wall repeatedly and `unchanged` stuck trips ran at 42 per hour.
 
 ## Rulings
 
@@ -102,11 +110,14 @@ Nothing is recorded after a restart until a second turn, or when no press ran.
 - **R3:** Hold lengths are ignored in the key. This gives fewer keys and keeps the line short. A
   short and a long hold that differ (one step versus several) are merged. Cost if wrong: some
   distinct moves share one history.
-- **R4:** The line shows counts only, with no "try X". Owner rule: aids report, they do not
-  steer. Cost if wrong: a weak model may still ignore the untried list.
+- **R4:** The line shows counts only, with no "try X". The allowed aids report facts about the
+  bot's own play; advice would be the harness playing for it. Cost if wrong: a weak model may still ignore the untried list.
 - **R5:** The store is independent and is not merged into `screens.json`. `screens.py` stays
   unchanged, and each aid can be toggled alone. Cost if wrong: the two fingerprint tables can
   disagree slightly at the 4-bit boundary.
+- **R6:** Recording runs whatever the switch says. The switch only hides the line and its brief
+  sentences. Why: flipping it on mid-run then shows the run's full history. Cost if wrong: a few
+  KB of disk per run.
 
 ## Rerun
 
@@ -135,6 +146,5 @@ and the night run never pressed B. The first run's button set matches the protot
 
 ## Next
 
-Phase 2: wire the memory into the turn prompt and the brief, add the `affordances` toggle, and
-measure the effect on a fresh run. The measures are the repeat rate of do-nothing presses and
-the number of new screens per hour.
+Measure the effect on a fresh run: the repeat rate of do-nothing presses, new screens per hour,
+and `unchanged` stuck trips per hour, A/B with the switch off vs on.

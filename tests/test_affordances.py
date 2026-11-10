@@ -16,6 +16,7 @@ from pimlo.affordances import (
     Affordances,
     action_key,
     outcome,
+    pressed_buttons,
     prompt_line,
 )
 from pimlo.screens import FUZZY_BITS
@@ -192,12 +193,16 @@ def test_missing_file_starts_empty_without_error(tmp_path: Path):
 @pytest.mark.parametrize("content", [
     "not json at all",
     json.dumps({"version": 2, "turn": 0, "screens": []}),
-    json.dumps({"version": 1, "turn": 1, "screens": [["zz" * 8, 1, []]]}),
-    json.dumps({"version": 1, "turn": 1, "screens": [["00ff00ff00ff00ff", -1, []]]}),
+    json.dumps({"version": 1, "turn": 1, "screens": [["zz" * 8, 1, [], []]]}),
+    json.dumps({"version": 1, "turn": 1, "screens": [["00ff00ff00ff00ff", -1, [], []]]}),
     json.dumps({"version": 1, "turn": True, "screens": []}),
-    json.dumps({"version": 1, "turn": 1, "screens": [["00ff00ff00ff00ff", 1, [["LEFT", 1, 0, 2, 0]]]]}),
-    json.dumps({"version": 1, "turn": 1, "screens": [["00ff00ff00ff00ff", 1, [["", 1, 0, 0, 0, 1]]]]}),
-    json.dumps({"version": 1, "turn": 1, "screens": [["00ff00ff00ff00ff", 1, [["A", True, 0, 0, 0, 1]]]]}),
+    json.dumps({"version": 1, "turn": 1, "screens": [["00ff00ff00ff00ff", 1, [["LEFT", 1, 0, 2, 0]], []]]}),
+    json.dumps({"version": 1, "turn": 1, "screens": [["00ff00ff00ff00ff", 1, [["", 1, 0, 0, 0, 1]], []]]}),
+    json.dumps({"version": 1, "turn": 1, "screens": [["00ff00ff00ff00ff", 1, [["A", True, 0, 0, 0, 1]], []]]}),
+    json.dumps({"version": 1, "turn": 1, "screens": [["00ff00ff00ff00ff", 1, []]]}),  # old 3-item row
+    json.dumps({"version": 1, "turn": 1, "screens": [["00ff00ff00ff00ff", 1, [], [""]]]}),
+    json.dumps({"version": 1, "turn": 1, "screens": [["00ff00ff00ff00ff", 1, [], [5]]]}),
+    json.dumps({"version": 1, "turn": 1, "screens": [["00ff00ff00ff00ff", 1, [], "A"]]}),
 ])
 def test_malformed_file_starts_empty_with_error(tmp_path: Path, content: str):
     path = tmp_path / "bad.json"
@@ -257,3 +262,50 @@ def test_module_wording_is_game_agnostic():
 def test_constants():
     assert MAX_SCREENS == 5000
     assert MAX_ACTIONS == 16
+
+
+def test_pressed_buttons_splits_combos_and_ignores_wait():
+    assert pressed_buttons(["A", "A+B", "wait 30"]) == {"A", "B"}
+    assert pressed_buttons([]) == set()
+
+
+def test_record_pressed_then_pressed_returns_copy():
+    af = Affordances()
+    af.record(_fp(1), "A", "nothing", ["A", "START"])
+    got = af.pressed(_fp(1))
+    assert got == {"A", "START"}
+    got.add("UP")
+    assert af.pressed(_fp(1)) == {"A", "START"}
+
+
+def test_pressed_uses_nearest_screen_and_empty_when_unknown():
+    af = Affordances()
+    af.record(_fp(1), "A", "nothing", ["B"])
+    assert af.pressed(_fp(1) ^ 0b111) == {"B"}
+    assert af.pressed(_fp(2)) == set()
+
+
+def test_pressed_survives_press_set_eviction():
+    af = Affordances(max_actions=1)
+    af.record(_fp(1), "A then …", "nothing", {"A", "START"})
+    af.record(_fp(1), "B", "nothing")  # evicts the "A then …" press set
+    assert [s.key for s in af.lookup(_fp(1))] == ["B"]
+    assert af.pressed(_fp(1)) == {"A", "START"}
+
+
+def test_save_load_round_trip_keeps_pressed(tmp_path: Path):
+    path = tmp_path / "affordances.json"
+    af = Affordances(path)
+    af.record(_fp(1), "A", "nothing", {"A", "START"})
+    af.save()
+    back = Affordances(path)
+    assert back.load_error is None
+    assert back.pressed(_fp(1)) == {"A", "START"}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert len(data["screens"][0]) == 4 and data["screens"][0][3] == ["A", "START"]
+
+
+def test_prompt_line_pressed_buttons_are_not_untried():
+    stats = [ActionStats("UP", _counts(nothing=1), 1)]
+    assert prompt_line(stats, ["UP", "START", "A"], "{untried}") == "START, A"
+    assert prompt_line(stats, ["UP", "START", "A"], "{untried}", pressed={"START"}) == "A"
