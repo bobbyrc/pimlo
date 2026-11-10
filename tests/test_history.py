@@ -6,6 +6,7 @@ import io
 import json
 import os
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -43,6 +44,22 @@ def turn(archive, t=T0, system="sys", user="hi", frame=None, answer=None):
     return archive.append_turn(t=t, model="m", escalated=False, system=system, user=user,
                                frame=frame, answer=answer, latency_s=None, prompt_tokens=None,
                                completion_tokens=None, error=None)
+
+
+def gate_ensure_dir(monkeypatch):
+    """Every archive write waits on `gate` inside _ensure_dir; deny["on"] makes it fail once released."""
+    gate = threading.Event()
+    deny = {"on": False}
+    real = HistoryArchive._ensure_dir
+
+    def ensure_dir(self):
+        gate.wait(5)
+        if deny["on"]:
+            raise PermissionError("denied")
+        real(self)
+
+    monkeypatch.setattr(HistoryArchive, "_ensure_dir", ensure_dir)
+    return gate, deny
 
 
 # --- frames ---
@@ -93,6 +110,7 @@ def test_two_turns_same_hour_store_system_and_frame_once(tmp_path):
     f = few_colour_frame()
     assert turn(a, frame=f, answer={"buttons": ["A"]}) is None
     assert turn(a, t=T0 + 60, frame=f, answer={"buttons": ["B"]}) is None
+    assert a.flush()
 
     path = run / "history" / seg(T0)
     lines = path.read_bytes().splitlines()
@@ -116,6 +134,7 @@ def test_two_turns_same_hour_store_system_and_frame_once(tmp_path):
 
     g = rgb_frame(3)
     assert turn(a, t=T0 + 120, frame=g) is None
+    assert a.flush()
     r3 = json.loads(path.read_bytes().splitlines()[2])
     assert "png" in r3["frame"] and r3["frame"]["sha"] == frame_sha(g)
     assert "text" not in r3["system"]
@@ -127,8 +146,10 @@ def test_hour_change_closes_previous_segment(tmp_path):
     hist = run / "history"
     a = HistoryArchive(run)
     turn(a, t=T0)
+    assert a.flush()
     raw1 = (hist / seg(T0)).read_bytes()
     turn(a, t=T0 + HOUR)
+    assert a.flush()
     assert not (hist / seg(T0)).exists()
     assert gzip.decompress((hist / (seg(T0) + ".gz")).read_bytes()) == raw1
     assert (hist / seg(T0 + HOUR)).exists()
@@ -149,7 +170,9 @@ def test_startup_closes_stale_segments_and_terminates_partial_line(tmp_path):
     cur = hist / seg(T0)
     cur.write_bytes(b'{"old": true}\n{"partial": ')
 
-    turn(HistoryArchive(run), t=T0, user="new")
+    a = HistoryArchive(run)
+    turn(a, t=T0, user="new")
+    assert a.flush()
 
     for old in (old1, old2):
         assert not (hist / seg(old)).exists()
@@ -246,7 +269,9 @@ def test_mounted_drive_creates_missing_history_dirs(tmp_path, monkeypatch):
     run = tmp_path / "run-1"
     run.mkdir()
     state["on"] = True
-    assert turn(HistoryArchive(run, root=root)) is None
+    a = HistoryArchive(run, root=root)
+    assert turn(a) is None
+    assert a.flush()
     assert (root / "run-1" / seg(T0)).exists()
 
 
@@ -256,7 +281,9 @@ def test_second_run_gets_its_own_subdir_under_same_root(tmp_path, monkeypatch):
     state["on"] = True
     run2 = tmp_path / "run-2"
     run2.mkdir()
-    assert turn(HistoryArchive(run2, root=root)) is None
+    a = HistoryArchive(run2, root=root)
+    assert turn(a) is None
+    assert a.flush()
     assert (root / "run-2" / seg(T0)).exists()
 
 
@@ -269,20 +296,30 @@ def test_unmounted_drive_reports_once_creates_nothing_and_recovers(tmp_path, mon
     (run / "events.jsonl.1").write_bytes(b'{"t": 1}\n')
     a = HistoryArchive(run, root=root)
 
-    msg = turn(a)
+    turn(a)
+    assert a.flush()
+    msg = a.poll()
     assert isinstance(msg, str) and "not mounted" in msg
-    assert turn(a) is None
+    turn(a)
+    assert a.flush()
+    assert a.poll() is None
     assert list(drive.iterdir()) == []
     assert a.archive_events() is None  # already failing: silent
     assert (run / "events.jsonl.1").read_bytes() == b'{"t": 1}\n'
 
     state["on"] = True  # drive comes back
-    assert turn(a) is None
+    turn(a)
+    assert a.flush()
+    assert a.poll() is None
     assert (root / "run-1" / seg(T0)).exists()
 
     state["on"] = False  # and goes away again: one message
-    assert isinstance(turn(a), str)
-    assert turn(a) is None
+    turn(a)
+    assert a.flush()
+    assert isinstance(a.poll(), str)
+    turn(a)
+    assert a.flush()
+    assert a.poll() is None
 
 
 def test_root_outside_volumes_is_created_with_parents(tmp_path, monkeypatch):
@@ -295,7 +332,9 @@ def test_root_outside_volumes_is_created_with_parents(tmp_path, monkeypatch):
     root = tmp_path / "plain" / "a" / "b"
     run = tmp_path / "run-1"
     run.mkdir()
-    assert turn(HistoryArchive(run, root=root)) is None
+    a = HistoryArchive(run, root=root)
+    assert turn(a) is None
+    assert a.flush()
     assert (root / "run-1" / seg(T0)).exists()
 
 
@@ -305,8 +344,10 @@ def test_history_path_as_file_returns_message_never_raises(tmp_path):
     run = tmp_path / "run"
     run.mkdir()
     (run / "history").write_text("x")
-    msg = turn(HistoryArchive(run))
-    assert isinstance(msg, str)
+    a = HistoryArchive(run)
+    turn(a)
+    assert a.flush()
+    assert isinstance(a.poll(), str)
 
     (run / "events.jsonl.1").write_bytes(b'{"t": 1}\n')
     assert isinstance(HistoryArchive(run).archive_events(), str)
@@ -317,11 +358,13 @@ def test_failed_write_mid_line_does_not_glue_next_record(tmp_path):
     run.mkdir()
     a = HistoryArchive(run)
     turn(a, user="first")
+    assert a.flush()
     path = run / "history" / seg(T0)
     with open(path, "ab") as f:  # a write that died partway through a line
         f.write(b'{"v": 1, "t": 12')
     a._failing = True
     assert turn(a, user="second") is None
+    assert a.flush()
     last = path.read_bytes().splitlines()[-1]
     assert json.loads(last)["user"] == "second"
 
@@ -329,6 +372,156 @@ def test_failed_write_mid_line_does_not_glue_next_record(tmp_path):
 def test_lone_surrogate_in_user_text_round_trips(tmp_path):
     run = tmp_path / "run"
     run.mkdir()
-    assert turn(HistoryArchive(run), user="bad \ud800 text") is None
+    a = HistoryArchive(run)
+    assert turn(a, user="bad \ud800 text") is None
+    assert a.flush()
     line = (run / "history" / seg(T0)).read_bytes().splitlines()[0]
     assert json.loads(line)["user"] == "bad \ud800 text"
+
+
+# --- background writer: the caller never blocks ---
+
+def test_blocked_write_never_blocks_the_caller(tmp_path, monkeypatch):
+    run = tmp_path / "run"
+    run.mkdir()
+    gate, _ = gate_ensure_dir(monkeypatch)
+    try:
+        a = HistoryArchive(run, stall_s=0.2)
+        t0 = time.monotonic()
+        assert turn(a) is None
+        assert time.monotonic() - t0 < 0.1
+        time.sleep(0.3)
+        msg = a.poll()
+        assert msg is not None and "stalled" in msg
+        for _ in range(3):
+            t0 = time.monotonic()
+            assert turn(a) is None
+            assert a.poll() is None
+            assert time.monotonic() - t0 < 0.1
+    finally:
+        gate.set()
+
+
+def test_backlog_is_bounded_and_counted(tmp_path, monkeypatch):
+    run = tmp_path / "run"
+    run.mkdir()
+    gate, _ = gate_ensure_dir(monkeypatch)
+    try:
+        a = HistoryArchive(run, max_pending=3)
+        for _ in range(10):
+            t0 = time.monotonic()
+            turn(a)
+            assert time.monotonic() - t0 < 0.1
+        assert a.dropped >= 6
+    finally:
+        gate.set()
+
+
+def test_one_message_per_outage_across_a_stall(tmp_path, monkeypatch):
+    run = tmp_path / "run"
+    run.mkdir()
+    gate, deny = gate_ensure_dir(monkeypatch)
+    try:
+        a = HistoryArchive(run, stall_s=0.2)
+        turn(a, user="blocked")
+        time.sleep(0.3)
+        assert "stalled" in a.poll()
+
+        deny["on"] = True  # the blocked write now fails: already reported, so silent
+        gate.set()
+        assert a.flush()
+        assert a.poll() is None
+
+        deny["on"] = False  # the drive comes back
+        turn(a, user="after")
+        assert a.flush()
+        assert a.poll() is None
+        assert len((run / "history" / seg(T0)).read_bytes().splitlines()) == 1
+
+        shutil.rmtree(run / "history")  # a fresh outage: the history path is now a file
+        (run / "history").write_text("x")
+        turn(a)
+        assert a.flush()
+        assert isinstance(a.poll(), str)
+        turn(a)
+        assert a.flush()
+        assert a.poll() is None
+    finally:
+        gate.set()
+
+
+def test_archive_events_gives_up_on_a_blocked_copy(tmp_path, monkeypatch):
+    run = tmp_path / "run"
+    run.mkdir()
+    src = run / "events.jsonl.1"
+    body = b'{"t": 1, "kind": "start"}\n'
+    src.write_bytes(body)
+    gate, _ = gate_ensure_dir(monkeypatch)
+    try:
+        a = HistoryArchive(run, stall_s=0.2, events_timeout_s=0.2)
+        turn(a)  # the worker is now blocked inside a write
+        t0 = time.monotonic()
+        msg = a.archive_events()
+        assert time.monotonic() - t0 < 0.5
+        assert msg is not None and ("did not copy" in msg or "stalled" in msg)
+        assert src.read_bytes() == body
+
+        time.sleep(0.3)  # now stalled: no waiting at all
+        t0 = time.monotonic()
+        a.archive_events()
+        assert time.monotonic() - t0 < 0.1
+    finally:
+        gate.set()
+
+
+def test_frame_is_copied_before_the_worker_reads_it(tmp_path, monkeypatch):
+    run = tmp_path / "run"
+    run.mkdir()
+    gate, _ = gate_ensure_dir(monkeypatch)
+    try:
+        a = HistoryArchive(run)
+        f = rgb_frame(4)
+        original = f.copy()
+        turn(a, frame=f)
+        f[:] = 255  # the emulator reuses its frame buffer
+        gate.set()
+        assert a.flush()
+    finally:
+        gate.set()
+    line = (run / "history" / seg(T0)).read_bytes().splitlines()[0]
+    png = Image.open(io.BytesIO(base64.b64decode(json.loads(line)["frame"]["png"])))
+    assert np.array_equal(np.asarray(png.convert("RGB")), original)
+
+
+def test_worker_survives_an_unexpected_error(tmp_path, monkeypatch):
+    run = tmp_path / "run"
+    run.mkdir()
+    real = history.frame_png
+    calls = {"n": 0}
+
+    def boom_once(frame):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("boom")
+        return real(frame)
+
+    monkeypatch.setattr(history, "frame_png", boom_once)
+    a = HistoryArchive(run)
+    turn(a, frame=few_colour_frame())
+    assert a.flush()
+    msg = a.poll()
+    assert msg is not None and "RuntimeError" in msg
+
+    assert turn(a, user="after", frame=rgb_frame(5)) is None
+    assert a.flush()
+    lines = (run / "history" / seg(T0)).read_bytes().splitlines()
+    assert json.loads(lines[-1])["user"] == "after"
+
+
+def test_worker_is_a_named_daemon_thread(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    a = HistoryArchive(run)
+    turn(a)
+    assert a.flush()
+    assert a._worker.daemon and a._worker.name == "history-archive"
