@@ -1,8 +1,10 @@
-"""Player brief: the interface documentation the models get. Game-agnostic; imports nothing from pimlo.
+"""Player brief: the interface documentation the models get. Game-agnostic; imports only the readable memory ranges from pimlo.notebook.
 
 Placeholders are filled with str.replace, so the literal JSON braces in the text need no escaping.
 The text never names a console: other games run on other systems.
 """
+
+from pimlo.notebook import READABLE
 
 # Quoted by the rules reminder when an overridden brief has no RULES heading to take the paragraph from.
 RULES_FALLBACK = "the RULES section of your instructions"
@@ -94,7 +96,7 @@ Your notebook is your only memory between turns. Keep it short and truthful. Cha
 Example (made up): you find that pressing RIGHT makes one memory byte go up and LEFT makes it go down, so you name it with {"op": "name", "name": "x", "address": "XXXX"}, with that byte's address in place of XXXX. Then {"op": "fast", "question": "Which button moves x toward 40?", "options": {"RIGHT": "x is {x}, which is below 40", "LEFT": "x is {x}, which is above 40"}} lets the helper steer x to 40 for you. Each option says what the game state looks like when that button is the right one.
 
 MEMORY
-"read": [{"start": "XXXX", "length": 16}] asks to see memory bytes, starting at the hex address you put in place of XXXX (4 hex digits, with or without 0x; up to 2048 bytes per turn); you get them on your next turn. Memory is read-only.
+"read": [{"start": "XXXX", "length": 16}] asks to see memory bytes, starting at the hex address you put in place of XXXX (4 hex digits, with or without 0x; up to 2048 bytes per turn); you get them on your next turn. The example is only an illustration: XXXX and 16 stand for an address and a length you choose. The readable addresses are {memory}; a read anywhere else is refused. Leave "read" out when you have no particular address in mind. Memory is read-only.
 The list of changed bytes covers everything since your last turn, so it mixes the effects of all your presses with the game running. To learn what one byte means, send a single press in a turn and note the few bytes that changed by a small amount; next turn, send the opposite press and see which of them change back. A byte that goes one way for one button and back for the other is worth naming.
 
 RULES
@@ -152,7 +154,8 @@ _FAST = """You are pimlo, an AI playing a video game on an emulator. Your goal i
 
 
 def player_brief(buttons: tuple[str, ...], fps: float) -> str:
-    return PLAYER.replace("{buttons}", ", ".join(buttons)).replace("{fps}", str(round(fps)))
+    return (PLAYER.replace("{buttons}", ", ".join(buttons)).replace("{fps}", str(round(fps)))
+            .replace("{memory}", READABLE))
 
 
 def without_memory_diffs(brief: str) -> str:

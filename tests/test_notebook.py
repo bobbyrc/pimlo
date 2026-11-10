@@ -8,8 +8,8 @@ import pytest
 from pimlo.buttons import Press
 from pimlo.fast_brain import FastQuestion
 from pimlo.notebook import (
-    HALVE_EVERY, REPEAT_TURNS, TOMBSTONES, Entry, Notebook, Tombstone, _is_duplicate, _press,
-    _topic_similarity, describe_op, named_buttons, parse_address,
+    HALVE_EVERY, READABLE, REPEAT_TURNS, TOMBSTONES, Entry, Notebook, Tombstone, _is_duplicate, _press,
+    _topic_similarity, describe_op, named_buttons, parse_address, readable,
 )
 
 
@@ -465,7 +465,15 @@ def test_parse_address_rejects_non_hex(addr):
         parse_address(addr)
 
 
+def test_readable_formats_ranges():
+    assert readable([(0xC000, 0x2000), (0xFF80, 0x7F)]) == "C000-DFFF, FF80-FFFE"
+    assert readable([(0x8000, 0x100)]) == "8000-80FF"
+
+
 def test_parse_address_still_requires_mapped_memory():
+    with pytest.raises(ValueError, match="is not in mapped memory") as err:
+        parse_address("0000")
+    assert str(err.value) == "address 0x0000 is not in mapped memory; readable: " + READABLE
     with pytest.raises(ValueError, match="is not in mapped memory"):
         parse_address("0100")
     with pytest.raises(ValueError, match="bad address True"):

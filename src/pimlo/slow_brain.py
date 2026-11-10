@@ -23,7 +23,7 @@ from pimlo.brief import (RULES_FALLBACK, player_brief, rules_section, without_af
 from pimlo.buttons import Press
 from pimlo.game_facts import DwellSummary
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
-from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook, _press, named_buttons, parse_address
+from pimlo.notebook import BUTTONS, MAX_PRESSES, READABLE, Notebook, _press, named_buttons, parse_address
 from pimlo.planner_client import PlannerClient, PlannerError, ReplyCutOff
 from pimlo.runtime import FPS
 from pimlo.screen import grid_png
@@ -277,7 +277,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     if movement_summary and inp.motion is not None:
         parts.append(motion_line(inp.motion, texts))
     if rules_reminder and inp.screen_visit is not None and inp.screen_visit.new:
-        brief = prompts.fill(texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS))})
+        brief = prompts.fill(texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS)), "memory": READABLE})
         rules = rules_section(brief) or RULES_FALLBACK
         parts.append(prompts.fill(texts["turn_rules_reminder"], {"rules": rules}))
     if affordances and inp.affordances:
@@ -483,7 +483,7 @@ class SlowBrain:
         client.model = model
         texts, prompt_problems = prompts.effective_texts(getattr(self.settings, "data_dir", None))
         system = self.system if self.system is not None else prompts.fill(
-            texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS))})
+            texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS)), "memory": READABLE})
         settings = run_settings.load(inp.run_dir)  # read every turn: the admin switches apply next turn
         memory_diffs, affordances = settings["memory_diffs"], settings["affordances"]
         rules_reminder, goal_staleness = settings["rules_reminder"], settings["goal_staleness"]

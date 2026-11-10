@@ -147,6 +147,11 @@ def test_parse_reads_expect():
         assert d.expect == "" and d.problems == []
 
 
+def test_parse_read_of_unmapped_address_names_readable_ranges():
+    d = parse({"thought": "", "presses": [], "read": [{"start": "0000", "length": 16}]}, Notebook(), BUTTONS)
+    assert d.reads == [] and any("readable: " in p for p in d.problems)
+
+
 def _turn(i, **kw):
     d = dict(thought=f"thought {i}", buttons=["A"], expect=f"expect {i}", screen_changed=True, notebook=[])
     d.update(kw)
