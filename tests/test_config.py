@@ -8,7 +8,7 @@ def test_defaults_without_env_or_file(tmp_path):
     assert s.game == "PokemonRed-GameBoy"
     assert s.planner_url == "http://aspen.local.example.com:1234"
     assert s.slow_model == "ternary-bonsai-2-9b"
-    assert s.escalation_model == "ternary-bonsai-2-27b"
+    assert s.escalation_model == "google/gemma-4-26b-a4b-qat"
     assert s.bonsai_server_api_key is None
 
 

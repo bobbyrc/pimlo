@@ -24,7 +24,7 @@ to be game-agnostic so fighters, racers and other consoles can follow.
  ┌─────────────────────────────────────────────────────────────────┐       ┌──────────────────────┐
  │ service process (python -m pimlo.service)                        │       │ LM Studio :1234      │
  │  ├─ game thread: stable-retro (gambatte core), 59.73 fps         │ HTTP  │  ternary-bonsai-2-9b │
- │  ├─ bot loop: stuck flag, slow brain turns ───────────────────────┼──────▶│  ternary-bonsai-2-27b│
+ │  ├─ bot loop: stuck flag, slow brain turns ───────────────────────┼──────▶│  gemma-4-26b-a4b-qat │
  │  │            fast loop (Laya on the Neural Engine)               │ key + │  (vision, thinking   │
  │  ├─ admin HTTP server :8787 (runs, operator chat, controls)      │ Tail- │   off)               │
  │  └─ writes runs/<id>/: frame.bin, events.jsonl, notebook.json …  │ scale └──────────────────────┘
@@ -37,7 +37,8 @@ to be game-agnostic so fighters, racers and other consoles can follow.
 
 - **Slow brain** (`slow_brain.py`): a vision LLM takes turns at the game: each turn it looks at the screen,
   thinks, and presses buttons. It is Bonsai 2 9B by default;
-  the 27B handles turns when it is stuck twice in a row, and turns that carry a new operator message.
+  Gemma 4 26B (`google/gemma-4-26b-a4b-qat`, chosen by the owner) handles turns when it is stuck twice
+  in a row, and turns that carry a new operator message.
   - **Each turn gets:**
     - a gridded screenshot;
     - the operator's messages, if any;
@@ -186,7 +187,7 @@ launchctl bootout gui/$(id -u)/com.bcraig.pimlo.agent                           
 ### aspen (models)
 
 LM Studio serves the models (token required). Setup and model notes: `deploy/aspen/README.md`.
-Keep `ternary-bonsai-2-9b` and `ternary-bonsai-2-27b` loaded. A user LaunchAgent deletes LM Studio
+Keep `ternary-bonsai-2-9b` and `google/gemma-4-26b-a4b-qat` loaded. A user LaunchAgent deletes LM Studio
 server logs older than 7 days (they contain every screenshot as base64, ~100 MB/day).
 
 ### Admin page

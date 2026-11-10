@@ -48,8 +48,9 @@ disagree, the spec wins and this file should be fixed.
    `forced_explore` goes against this: it stays off and is not to be extended; its code stays until the
    owner decides to remove it. **Game facts** (rule 1's carve-out, 2026-11-10) are approved, per-fact
    switches `facts_*`: location, party, player marker and dwell on; money, badges and battle off.
-7. **Models:** Bonsai 2 9B is the default slow brain. The 27B is the escalation model, used when the
-   bot is stuck twice in a row and on every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
+7. **Models:** Bonsai 2 9B is the default slow brain. The escalation model is Gemma 4 26B
+   (`google/gemma-4-26b-a4b-qat`, set by the owner), used when the bot is stuck twice in a row and on
+   every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
    The admin page hot-swaps models per role without a restart.
 8. **Operator steering is the owner's channel.** Guidance typed in the admin chat is the only
    sanctioned way game-specific help reaches the model, and it is shown on stream. Product code still
@@ -140,6 +141,14 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   notebook ops are an anyOf of one schema per op (`slow_brain._NOTEBOOK_OP`), each listing only its
   own fields in writing order. One flat op object put "name" before "text" for every op, so an
   edit that had written "id" could not write "text"; 85 of 98 edits were refused in ARM3.
+- **Reply token cap** (`slow_brain.MAX_REPLY_TOKENS`, 1024): Gemma 4 26B sometimes keeps generating
+  after a normal reply until the call is cut off: 9 of 609 turns in night-bench ARM4, each losing the
+  whole 180 s `planner_timeout_s`. The old 16384-token default takes about 260 s at gemma's ~63
+  tokens/s, so it never stopped one. The longest valid reply in 6,558 bench replies was 720 tokens.
+  A capped runaway ends after about 17 s with finish_reason "length", which `PlannerClient` reports as
+  "reply hit the 1024-token limit"; presses already streamed still run. A cut-off turn's archived
+  answer keeps the last 1,000 streamed characters as `cut_off_tail`, so the next runaway shows what it
+  repeats (`docs/measurements/2026-11-gemma-timeouts.md`).
 - **Local Network privacy (macOS):** a detached or launchd-started Homebrew Python on apple gets
   `[Errno 65] No route to host` to LAN addresses. Apple's `/usr/bin/curl` is exempt, so testing
   with curl lies. Use aspen's Tailscale address, or a root LaunchDaemon (exempt).
@@ -273,7 +282,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - If the current run's game isn't playable (missing ROM) or the pointer is broken, startup falls
     back to the newest playable run. Never let it crash-loop.
   - The run that is playing can't be archived.
-  - Per-run switches live in `runs/<id>/settings.json`. There are seven: `memory_diffs` (default
+  - Per-run switches live in `runs/<id>/settings.json`. There are seventeen: `memory_diffs` (default
     on: the turn prompt lists the memory bytes that changed) and `affordances` (default on: the
     turn prompt shows the "On this screen before" line; when off, the brief's sentences about it
     are removed too, `brief.AFFORDANCE_TEXT`; recording continues while it is off),
@@ -287,7 +296,12 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     off, `brief.CONTRADICTION_TEXT`) and `affordance_untried_first` (default off; no benefit in the
     same replay, slightly more presses of the failed button: the "On this screen
     before" line leads with untried buttons and counts, without naming, the press sets that only did
-    nothing). The admin
+    nothing), `movement_summary` (default off: the movement line; see the movement-summary gotcha),
+    `forced_explore` (default off, owner review required, not to be extended: see Forced
+    exploration), `button_labels_note` (default off: the brief says button names are only labels)
+    and the seven game-fact switches `facts_location`, `facts_party`, `facts_player_marker`,
+    `facts_dwell` (default on), `facts_money`, `facts_badges`, `facts_battle` (default off; see
+    the Game facts gotcha). `run_settings.DEFAULTS` is the authoritative list. The admin
     page writes it (`POST /settings`) and every turn reads it, so a flip applies from the next
     turn; when off, the brief's sentences about the memory list are reworded too
     (`brief.MEMORY_DIFF_TEXT`).
