@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from pimlo import slow_brain
-from pimlo.brief import fast_brief, fast_user, player_brief, without_contradiction_marks
+from pimlo.brief import fast_brief, fast_user, player_brief, without_contradiction_marks, without_movement_summary
 from pimlo.buttons import Press
 from pimlo.config import Settings
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
@@ -211,7 +211,8 @@ def test_brief_without_memory_diffs():
     assert "Memory is read-only." in off
     assert '{"op": "name"' in off
     assert "ask to read it every turn" in off
-    assert ("whether you have seen this screen before and how often, what your presses did on this screen before, "
+    assert ("whether you have seen this screen before and how often, how far the view has scrolled lately, "
+            "what your presses did on this screen before, "
             "the results of any memory reads you asked for") in off
     assert "did what you wanted.\nJudge a turn" in off
     for w in GAME_WORDS:
@@ -251,7 +252,7 @@ def test_brief_without_affordances():
     both = without_affordances(without_memory_diffs(base))
     assert both == without_memory_diffs(without_affordances(base))
     assert ", ," not in both and "  " not in both
-    assert "whether you have seen this screen before and how often, the results" in both
+    assert "whether you have seen this screen before and how often, how far the view has scrolled lately, the results" in both
     assert "changed bytes" not in both.lower() and "what your presses" not in both
 
 
@@ -347,3 +348,32 @@ def test_brief_without_repeat_presses():
     assert off == without_repeat(off)
     for w in GAME_WORDS:
         assert w not in off.lower()
+
+
+def test_brief_without_movement_summary():
+    from pimlo.brief import MOTION_TEXT, PLAYER, _MOTION_SENTENCE
+    from pimlo.brief import without_affordances, without_contradiction_marks, without_memory_diffs
+    base = player_brief(BUTTONS, FPS)
+    for on, _ in MOTION_TEXT:
+        assert on in PLAYER and PLAYER.count(on) == 1
+    off = without_movement_summary(base)
+    for on, _ in MOTION_TEXT:
+        assert on not in off
+    assert _MOTION_SENTENCE not in off
+    assert "Your view moved" not in off
+    assert "how far the view has scrolled" not in off
+    assert "To test an idea" in off
+    for w in GAME_WORDS:
+        assert w not in off.lower()
+    assert "Game Boy" not in off and "Pokémon" not in off
+    # commutes with the other switches, in either order
+    others = (without_affordances, without_memory_diffs, without_contradiction_marks)
+    for other in others:
+        assert without_movement_summary(other(base)) == other(without_movement_summary(base))
+    assert ", ," not in off and "  " not in off and "\n\n\n" not in off
+
+
+def test_brief_movement_summary_sentence_is_game_agnostic():
+    from pimlo.brief import _MOTION_SENTENCE
+    for w in GAME_WORDS:
+        assert w not in _MOTION_SENTENCE.lower()

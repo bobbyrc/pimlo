@@ -21,6 +21,16 @@ _CONTRADICTION_SENTENCE = (
     "entry says about that button does not hold on this screen."
 )
 
+# The sentence the movement switch (run setting movement_summary) adds to the EVIDENCE section and removes again.
+_MOTION_SENTENCE = (
+    'The movement line ("Your view moved ..." or "The screen changed completely ...") is measured from the screen '
+    "alone: it counts how many grid squares the picture scrolled over your recent turns, and since you set your goal. "
+    '"net" is how far you ended up from where you started, for example "3 left, 1 up net"; "walked" counts every '
+    "square moved, so walked much larger than net means you went back and forth. When the whole screen changes at "
+    "once, for example a new scene, a fade or a full-screen menu, the count starts again. It sees the picture scroll, "
+    "not a figure moving across a still picture."
+)
+
 # The sentence the repeat switch (run setting repeat_presses) adds under CONTROLS and removes again.
 _REPEAT_SENTENCE = (
     'A press can also repeat: {"buttons": ["RIGHT"], "repeat": 8} runs that press up to 8 times in a row (repeat is 1-16). '
@@ -32,7 +42,7 @@ _REPEAT_SENTENCE = (
 
 PLAYER = """You are pimlo, an AI playing a video game on an emulator, live on stream. Your goal is to beat the game: make as much progress as you can, and keep going. Nobody will tell you anything about this game: not its name, its rules or its controls. You learn it by playing, watching what happens, and keeping your own notebook.
 
-Each turn you get the current screen (with a faint grid every 16 pixels so you can point at places), your notebook, your last actions, whether the screen changed since your last turn, whether you have seen this screen before and how often, what your presses did on this screen before, the memory bytes that changed, the results of any memory reads you asked for, and any problems with your last answer. The game keeps running while you think.
+Each turn you get the current screen (with a faint grid every 16 pixels so you can point at places), your notebook, your last actions, whether the screen changed since your last turn, whether you have seen this screen before and how often, how far the view has scrolled lately, what your presses did on this screen before, the memory bytes that changed, the results of any memory reads you asked for, and any problems with your last answer. The game keeps running while you think.
 
 CONTROLS
 Buttons: {buttons}.
@@ -46,7 +56,7 @@ The game may ignore presses while it is busy, for example while something on scr
 EVIDENCE
 Much of what changes on screen is the game running, not your presses: things move and animate on their own. "Screen changed: yes" only means some pixels differ; it does not show that your presses did what you wanted. In the same way, many memory bytes change whenever anything moves or animates, so a long list of changed bytes is normal and is not a sign of a special effect.
 Judge a turn by your "expect": did the screen show what you said it would? That, not "something changed", is your evidence.
-""" + _AFFORDANCE_SENTENCE + "\n" + _CONTRADICTION_SENTENCE + """
+""" + _AFFORDANCE_SENTENCE + "\n" + _CONTRADICTION_SENTENCE + "\n" + _MOTION_SENTENCE + """
 To test an idea, change one thing at a time and repeat it. Then do the opposite, or leave the change out: if the result is the same either way, the idea was wrong. Before you believe that the speed, timing or order of a sequence matters, try the same buttons slowly, one press per turn; if that works too, the speed did not matter.
 
 NOTEBOOK
@@ -95,6 +105,13 @@ AFFORDANCE_TEXT: tuple[tuple[str, str], ...] = (
 # The brief's sentence about contradiction marks, and its replacement for when the owner turns them off
 # (run setting contradiction_marks).
 CONTRADICTION_TEXT: tuple[tuple[str, str], ...] = (("\n" + _CONTRADICTION_SENTENCE, ""),)
+
+# The brief's mentions of the movement line, each with its replacement for when the owner turns it off
+# (run setting movement_summary).
+MOTION_TEXT: tuple[tuple[str, str], ...] = (
+    (" how far the view has scrolled lately,", ""),
+    ("\n" + _MOTION_SENTENCE, ""),
+)
 # The brief's sentence about repeated presses, with its replacement for when the owner turns the repeat switch
 # off on the admin page (run setting repeat_presses).
 REPEAT_TEXT: tuple[tuple[str, str], ...] = (
@@ -138,6 +155,13 @@ def without_repeat(brief: str) -> str:
 def without_contradiction_marks(brief: str) -> str:
     """The brief without the contradiction-mark sentence (CONTRADICTION_TEXT), for when the switch is off."""
     for on, off in CONTRADICTION_TEXT:
+        brief = brief.replace(on, off)
+    return brief
+
+
+def without_movement_summary(brief: str) -> str:
+    """The brief without the movement line's mentions (MOTION_TEXT), for when the switch is off."""
+    for on, off in MOTION_TEXT:
         brief = brief.replace(on, off)
     return brief
 

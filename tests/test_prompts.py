@@ -18,7 +18,8 @@ GOLDEN = Path(__file__).parent / "data" / "prompt_golden.json"
 IDS = [
     "player_brief", "turn_operator_latest", "turn_operator_new", "turn_operator_history", "turn_notebook",
     "turn_recent", "turn_line", "turn_presses", "turn_actions", "turn_screen_changed", "turn_screen_seen",
-    "turn_screen_new", "turn_rules_reminder", "turn_affordances", "turn_affordances_untried_first",
+    "turn_screen_new", "turn_motion", "turn_motion_cut", "turn_motion_goal", "turn_motion_since_cut",
+    "turn_rules_reminder", "turn_affordances", "turn_affordances_untried_first",
     "turn_contradiction_mark", "turn_stuck", "turn_goal_stale", "turn_memory",
     "turn_reads", "turn_problems", "turn_closing", "fast_failed_lesson",
 ]

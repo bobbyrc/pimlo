@@ -1,7 +1,25 @@
 import numpy as np
 import pytest
 
-from pimlo.motion import CELL_PX, MIN_PEAK, Move, MotionTracker, frame_shift
+from pimlo.motion import (
+    CELL_PX,
+    MIN_PEAK,
+    WINDOW,
+    Move,
+    MotionSummary,
+    MotionTracker,
+    Odometer,
+    frame_shift,
+    prompt_line,
+)
+
+TEXTS = {
+    "turn_motion": "Your view moved over your last {turns}: {net}, {walked} cells walked.",
+    "turn_motion_cut": "The screen changed completely {ago} ago. Since then your view moved: {net}, {walked} cells walked.",
+    "turn_motion_goal": "Since you set your goal {ago} ago: {net}, {walked} cells walked.",
+    "turn_motion_since_cut": "Since the screen last changed completely {ago} ago: {net}, {walked} cells walked.",
+}
+P = 16
 
 rng = np.random.default_rng(0)
 big = rng.integers(0, 256, (400, 400, 3), dtype=np.uint8)
@@ -110,12 +128,38 @@ def test_tracker_stride_one_compares_every_frame():
     assert t.take() == Move(16, 0, 16, False)
 
 
-def test_tracker_skips_flat_frames():
+def test_blank_frame_between_scenes_is_a_complete_change():
     t = MotionTracker()
     t.feed(crop(100, 100))
     t.feed(np.zeros((144, 160, 3), dtype=np.uint8))
     t.feed(crop(104, 100))
+    assert t.take() == Move(0, 0, 0, True)
+
+
+def test_blank_frame_waits_for_an_informative_frame():
+    t = MotionTracker()
+    t.feed(crop(100, 100))
+    t.feed(np.zeros((144, 160, 3), dtype=np.uint8))
+    assert t.take() == Move(0, 0, 0, False)
+    t.feed(crop(102, 100))
+    assert t.take() == Move(0, 0, 0, True)
+
+
+def test_flat_frame_before_any_informative_frame_is_not_a_cut():
+    t = MotionTracker()
+    t.feed(np.zeros((144, 160, 3), dtype=np.uint8))
+    t.feed(crop(100, 100))
+    t.feed(crop(104, 100))
     assert t.take() == Move(4, 0, 4, False)
+
+
+def test_repeated_frames_are_skipped_and_do_not_change_the_motion():
+    t = MotionTracker()
+    t.feed(crop(100, 100))
+    for _ in range(10):
+        t.feed(crop(100, 100))
+    t.feed(crop(102, 100))
+    assert t.take() == Move(2, 0, 2, False)
 
 
 def test_tracker_with_one_frame_has_no_movement():
@@ -131,3 +175,118 @@ def test_tracker_copies_frames():
     a[:] = 0
     t.feed(crop(102, 100))
     assert t.take() == Move(2, 0, 2, False)
+
+
+def test_prompt_line_goal_anchor_has_two_sentences():
+    s = MotionSummary(10, -3 * P, -1 * P, 7 * P, None, 16, -6 * P, -2 * P, 9 * P, "goal")
+    assert prompt_line(s, TEXTS) == (
+        "Your view moved over your last 10 turns: 3 left, 1 up net, 7 cells walked. "
+        "Since you set your goal 16 turns ago: 6 left, 2 up net, 9 cells walked."
+    )
+
+
+def test_prompt_line_cut_sentence_when_cut_is_in_window():
+    s = MotionSummary(3, P, 0, 2 * P, 3, 3, P, 0, 2 * P, "cut")
+    assert prompt_line(s, TEXTS) == (
+        "The screen changed completely 3 turns ago. Since then your view moved: 1 right net, 2 cells walked."
+    )
+
+
+def test_prompt_line_no_net_movement_single_turn():
+    s = MotionSummary(1, 0, 0, 0, None, 1, 0, 0, 0, None)
+    assert prompt_line(s, TEXTS) == "Your view moved over your last turn: no net movement, 0 cells walked."
+
+
+def test_prompt_line_cut_one_turn_ago_is_singular():
+    s = MotionSummary(1, 0, P, P, 1, 1, 0, P, P, None)
+    assert prompt_line(s, TEXTS) == (
+        "The screen changed completely 1 turn ago. Since then your view moved: 1 down net, 1 cells walked."
+    )
+
+
+def test_prompt_line_cut_anchor_long_span_adds_second_sentence():
+    s = MotionSummary(10, 0, 0, 0, None, 25, P, 0, 3 * P, "cut")
+    assert prompt_line(s, TEXTS) == (
+        "Your view moved over your last 10 turns: no net movement, 0 cells walked. "
+        "Since the screen last changed completely 25 turns ago: 1 right net, 3 cells walked."
+    )
+
+
+def test_prompt_line_goal_span_equal_to_window_has_no_second_sentence():
+    s = MotionSummary(4, P, 0, P, None, 4, P, 0, P, "goal")
+    assert prompt_line(s, TEXTS) == "Your view moved over your last 4 turns: 1 right net, 1 cells walked."
+
+
+def test_odometer_summary_is_none_before_first_add():
+    assert Odometer().summary() is None
+
+
+def test_odometer_goal_set_before_restart_has_no_anchor():
+    o = Odometer()
+    o.add(Move(0, 0, 0, False), "find exit")
+    assert o.summary().anchor is None
+    o.add(Move(0, 0, 0, False), "find exit")
+    assert o.summary().anchor is None
+
+
+def test_odometer_goal_change_anchors_span():
+    o = Odometer()
+    o.add(Move(0, 0, 0, False), "find exit")
+    o.add(Move(0, 0, 0, False), "find exit")
+    o.add(Move(0, 0, 0, False), "go down")
+    s = o.summary()
+    assert (s.anchor, s.span_turns) == ("goal", 1)
+    for _ in range(3):
+        o.add(Move(0, 0, 0, False), "go down")
+    assert o.summary().span_turns == 4
+
+
+def test_odometer_normalises_goal_whitespace():
+    o = Odometer()
+    o.add(Move(0, 0, 0, False), "find exit")
+    o.add(Move(0, 0, 0, False), "go down")
+    o.add(Move(0, 0, 0, False), "go  down ")
+    s = o.summary()
+    assert (s.anchor, s.span_turns) == ("goal", 2)
+
+
+def test_odometer_window_covers_last_ten_turns():
+    o = Odometer()
+    for _ in range(12):
+        o.add(Move(16, 0, 16, False), None)
+    s = o.summary()
+    assert (s.turns, s.dx, s.walked, s.cut_ago) == (10, 160, 160, None)
+    assert WINDOW == 10
+
+
+def test_odometer_cut_within_window_then_ages_out():
+    o = Odometer()
+    for _ in range(5):
+        o.add(Move(16, 0, 16, False), None)
+    o.add(Move(0, 32, 32, True), None)
+    for _ in range(2):
+        o.add(Move(-16, 0, 16, False), None)
+    s = o.summary()
+    assert (s.turns, s.dx, s.dy, s.walked, s.cut_ago, s.anchor, s.span_turns) == (3, -32, 32, 64, 3, "cut", 3)
+    for _ in range(9):
+        o.add(Move(0, 0, 0, False), None)
+    s = o.summary()
+    assert (s.turns, s.cut_ago, s.anchor, s.span_turns) == (10, None, "cut", 12)
+
+
+def test_odometer_goal_change_after_cut_anchors_to_goal():
+    o = Odometer()
+    o.add(Move(0, 0, 0, False), "find exit")
+    o.add(Move(16, 0, 16, True), "find exit")
+    assert o.summary().anchor == "cut"
+    o.add(Move(16, 0, 16, False), "go down")
+    s = o.summary()
+    assert (s.anchor, s.span_turns, s.span_dx) == ("goal", 1, 16)
+
+
+def test_odometer_goal_cleared_has_no_anchor():
+    o = Odometer()
+    o.add(Move(0, 0, 0, False), "go down")
+    o.add(Move(0, 0, 0, False), "go down")
+    o.add(Move(0, 0, 0, False), "")
+    assert o.summary().anchor is None
