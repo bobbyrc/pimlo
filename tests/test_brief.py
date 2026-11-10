@@ -25,6 +25,12 @@ def test_player_brief_contents():
     assert "on an emulator" in text
     assert "Both are optional: hold defaults to 8 and wait to 0." in text
     assert "Your next screen is taken about half a second after your last press ends." in text
+    assert ("Thinking is slow and pressing is fast: each turn costs you several seconds, while a tap takes "
+            "a fraction of a second.") in text
+    assert "Once you know what a press does, you can send in one turn all the presses you are sure of" in text
+    assert "Keep to one press per turn while you are still testing what a press does." in text
+    assert 'Reply in JSON on one line, without indentation, with "thought" (one short sentence)' in text
+    assert '"expect" (one short sentence: what you expect the screen to show after your presses)' in text
 
 
 def test_limits_match_code():
@@ -138,8 +144,9 @@ MERGE_LINE = ('{"op": "merge", "ids": ["l3", "l7"], "text": "...", "evidence": "
               'the same thing into the first one.')
 VOTE_CAP = (' Adding something you already know adds nothing; vote for it instead. Votes stop at 20, so a belief '
             'that keeps failing can always be voted out.')
-REPLY_LINE = ('Reply in JSON with "thought" (one or two sentences), "presses", "expect" (what you expect the screen '
-              'to show after your presses), and optionally "notebook", "read" and "reply" (your answer when your '
+REPLY_LINE = ('Reply in JSON on one line, without indentation, with "thought" (one short sentence), "presses", '
+              '"expect" (one short sentence: what you expect the screen to show after your presses), and optionally '
+              '"notebook", "read" and "reply" (your answer when your '
               'operator has messaged you). Your recent turns show what you '
               'expected and whether the screen changed; when something did not work, try something different and '
               'fix or vote down the notebook entry that misled you.')
