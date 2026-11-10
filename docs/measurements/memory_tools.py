@@ -91,6 +91,23 @@ def _share(flags):
     return sum(1 for f in flags if f) / len(flags) if flags else None
 
 
+def stuck_why(stuck_events):
+    """Counts of stuck trips by reason, e.g. 'goal:2 ?:1'; events without a reason count as '?'."""
+    if not stuck_events:
+        return "-"
+    counts = collections.Counter(e.get("reason") or "?" for e in stuck_events)
+    return " ".join(f"{k}:{v}" for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def esc_turns(turn_events):
+    """Share of turns that ran on the escalation model."""
+    return _fmt(_share([bool(e.get("escalated")) for e in turn_events]))
+
+
+def rate(n, hours):
+    return f"{n / hours:.1f}" if hours > 0 else "-"
+
+
 def table(header, rows):
     cells = [[str(c) for c in header]] + [[str(c) for c in r] for r in rows]
     widths = [max(len(r[i]) for r in cells) for i in range(len(header))]
@@ -241,6 +258,10 @@ def cmd_thoughts(args):
     )
     kind_counts = {k: collections.Counter(bidx(e["t"]) for e in events if e["kind"] == k)
                    for k in ("stuck", "escalate")}
+    stuck_by_bucket = collections.defaultdict(list)
+    for e in events:
+        if e["kind"] == "stuck":
+            stuck_by_bucket[bidx(e["t"])].append(e)
     exact_dup, seen = [], set()
     for th in thoughts:
         exact_dup.append(th in seen)
@@ -264,10 +285,16 @@ def cmd_thoughts(args):
             _fmt(_share([exact_dup[i] for i in idx])),
             kind_counts["stuck"][b],
             kind_counts["escalate"][b],
+            stuck_why(stuck_by_bucket[b]),
+            esc_turns([turns[i] for i in idx]),
             " ".join(f"{k}:{v}" for k, v in ids.most_common(3)) or "-",
         ])
     print(table(["start", "turns", "tiles", "goal_changes", "goals", "med_sim", "rep>=0.6",
-                 "exact_dup", "stuck", "escalate", "top_ids"], rows))
+                 "exact_dup", "stuck", "escalate", "stuck_why", "esc_turns", "top_ids"], rows))
+    hours = (max(e["t"] for e in turns) - min(e["t"] for e in turns)) / 3600 if turns else 0
+    print(f"turns per hour {rate(len(turns), hours)}, "
+          f"stuck per hour {rate(sum(kind_counts['stuck'].values()), hours)}, "
+          f"escalated turns per hour {rate(sum(1 for e in turns if e.get('escalated')), hours)}")
 
     print("\nmoved vs same tile (turn i against turn i-10)")
     moved, same = [], []
@@ -504,6 +531,13 @@ def selftest():
     assert all(kz[n] is not None and kg[n] is not None for n in SCHEMES)
     assert all(kz[n] != kg[n] for n in SCHEMES), (kz, kg)
     assert kz["dhash64"] == 0
+
+    assert stuck_why([]) == "-"
+    stuck = [{"reason": "goal"}, {"reason": "goal"}, {"reason": "unchanged"}, {}]
+    assert stuck_why(stuck) == "goal:2 ?:1 unchanged:1", stuck_why(stuck)
+    assert esc_turns([]) == "-"
+    assert esc_turns([{"escalated": True}, {"escalated": False}, {}, {"escalated": True}]) == "0.50"
+    assert rate(3, 0) == "-" and rate(3, 2) == "1.5"
 
 
 def build_parser():

@@ -329,6 +329,29 @@ def test_build_sections_without_operator_has_no_operator_group():
     assert "\n\n".join(sections) == build_prompt(inp())[0]
 
 
+def test_build_sections_screen_new_line_follows_screen_changed_in_last_section():
+    from pimlo.screens import Visit
+    sections = build_sections(inp(screen_visit=Visit(True, 0, None, 1)))
+    assert len(sections) == 2
+    last = sections[-1]
+    changed = "Screen changed since your last turn: yes"
+    line = "This screen is new: you have not seen it before. New screens in your last 50 turns: 1."
+    assert changed + "\n\n" + line in last
+
+
+def test_build_sections_screen_seen_line():
+    from pimlo.screens import Visit
+    sections = build_sections(inp(screen_visit=Visit(False, 2, 3, 0)))
+    assert "you have seen it 2 times before, last 3 turns ago" in sections[-1]
+
+
+def test_build_sections_without_screen_visit_has_no_screen_line():
+    sections = build_sections(inp())
+    text = "\n\n".join(sections)
+    assert "This screen" not in text
+    assert len(sections) == len(build_sections(inp(screen_visit=None)))
+
+
 def test_take_turn_passes_sections_as_a_list(tmp_path):
     class ListFake(Fake):
         def __init__(self):

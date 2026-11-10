@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from pimlo import prompts
+from pimlo.screens import Visit, prompt_line
 from pimlo.brief import player_brief
 from pimlo.buttons import Press
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
@@ -91,6 +92,7 @@ class TurnInput:
     operator_latest: str = ""  # the newest operator message, shown on turns with no new message
     run_dir: Path | None = None  # where last_prompt.json is written; None = don't write it
     on_presses: Callable[[list[Press]], None] | None = None  # called once, as soon as the reply's presses are complete
+    screen_visit: Visit | None = None  # this turn's screen in the run's screen memory; None = no line
 
 
 @dataclass
@@ -183,6 +185,8 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None) -> list[
     if inp.actions:
         parts.append(prompts.fill(texts["turn_actions"], {"actions": "\n".join(inp.actions[-10:])}))
     parts.append(prompts.fill(texts["turn_screen_changed"], {"changed": "yes" if inp.screen_changed else "no"}))
+    if inp.screen_visit is not None:
+        parts.append(prompt_line(inp.screen_visit, texts))
     if inp.stuck:
         parts.append(prompts.fill(texts["turn_stuck"], {}))
     if inp.previous_memory is not None:
