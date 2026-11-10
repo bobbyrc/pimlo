@@ -7,7 +7,12 @@ import pytest
 
 from pimlo.config import load_settings
 from pimlo.games.pokemon_red import INTEGRATION_DIR
-from pimlo.games.pokemon_red.progress import CATALOG, probe
+from pimlo.games.pokemon_red.progress import (
+    CATALOG,
+    NOT_STARTED_DISPLAY,
+    in_game,
+    probe,
+)
 from pimlo.games.pokemon_red.tables import EVENT_FLAGS, SYMBOLS
 
 DATA = Path(__file__).parent / "states"
@@ -15,7 +20,13 @@ ALL_IDS = [entry["id"] for entry in CATALOG]
 
 
 def _mem() -> defaultdict[int, int]:
-    return defaultdict(int)
+    """Zeroed RAM that passes in_game: game timer on, empty party list terminated, name "A"."""
+    mem = defaultdict(int)
+    mem[SYMBOLS["wStatusFlags6"]] = 1
+    mem[SYMBOLS["wPartySpecies"]] = 0xFF
+    mem[SYMBOLS["wPlayerName"]] = 0x80
+    mem[SYMBOLS["wPlayerName"] + 1] = 0x50
+    return mem
 
 
 def _set_event(mem, name: str) -> None:
@@ -45,10 +56,10 @@ def test_badges_list_set_bits_only():
     assert state["badge_count"] == 2
 
 
-def test_party_count_clamps_to_six():
+def test_party_count_over_six_is_not_a_game_state():
     mem = _mem()
     mem[SYMBOLS["wPartyCount"]] = 255
-    assert len(probe(mem)["state"]["party"]) == 6
+    assert probe(mem) == {"valid": False, "display": NOT_STARTED_DISPLAY}
 
 
 def test_party_reads_hp_big_endian_with_stride():
@@ -57,6 +68,7 @@ def test_party_reads_hp_big_endian_with_stride():
     mem[SYMBOLS["wPartyCount"]] = 2
     mem[SYMBOLS["wPartySpecies"]] = 0x99  # Bulbasaur
     mem[SYMBOLS["wPartySpecies"] + 1] = 0xB0  # Charmander
+    mem[SYMBOLS["wPartySpecies"] + 2] = 0xFF  # terminator after the 2 species
     mem[SYMBOLS["wPartyMon1HP"]], mem[SYMBOLS["wPartyMon1HP"] + 1] = 0x01, 0x2C  # 300
     mem[SYMBOLS["wPartyMon1MaxHP"]], mem[SYMBOLS["wPartyMon1MaxHP"] + 1] = (
         0x01,
@@ -154,10 +166,25 @@ def test_catalog_ids_unique_and_kinds_valid():
 
 
 def test_probe_result_is_json_serialisable_with_all_bits_set():
-    mem = {addr: 0xFF for addr in range(0xC000, 0xE000)}
+    mem = _mem()
+    mem[SYMBOLS["wObtainedBadges"]] = 0xFF
+    for start, length in [
+        (SYMBOLS["wEventFlags"], 320),
+        (SYMBOLS["wPokedexOwned"], 19),
+        (SYMBOLS["wPokedexSeen"], 19),
+        (SYMBOLS["wTownVisitedFlag"], 2),
+    ]:
+        for addr in range(start, start + length):
+            mem[addr] = 0xFF
+    mem[SYMBOLS["wPartyCount"]] = 6
+    for i in range(6):
+        mem[SYMBOLS["wPartySpecies"] + i] = 0xB0
+    mem[SYMBOLS["wPartySpecies"] + 6] = 0xFF
     result = probe(mem)
     json.dumps(result)
-    assert result["state"]["party"] and len(result["state"]["party"]) == 6
+    assert result["valid"] is True
+    assert len(result["state"]["party"]) == 6
+    assert result["state"]["badge_count"] == 8
 
 
 def test_display_keys_are_exact():
@@ -175,8 +202,83 @@ def test_display_keys_are_exact():
 
 def test_probe_needs_only_wram_addresses():
     mem = {addr: 0 for addr in range(0xC000, 0xE000)}
+    assert probe(mem)["valid"] is False  # zeroed RAM is the title screen: no KeyError
+    baseline = _mem()
+    for addr in [
+        SYMBOLS["wStatusFlags6"],
+        SYMBOLS["wPartySpecies"],
+        SYMBOLS["wPlayerName"],
+        SYMBOLS["wPlayerName"] + 1,
+    ]:
+        mem[addr] = baseline[addr]
     result = probe(mem)
     assert result["position"] == [0, 0, 0]
+
+
+def test_power_on_ram_is_not_a_game_state():
+    mem = {addr: 0xFF for addr in range(0xC000, 0xE000)}
+    result = probe(mem)
+    assert result == {"valid": False, "display": NOT_STARTED_DISPLAY}
+    json.dumps(result)
+    assert in_game(mem) is False
+
+
+def test_baseline_is_a_game_state():
+    assert in_game(_mem()) is True
+    assert probe(_mem())["valid"] is True
+
+
+@pytest.mark.parametrize(
+    ("edit"),
+    [
+        lambda m: m.update({SYMBOLS["wStatusFlags6"]: 0}),  # timer off
+        lambda m: m.update({SYMBOLS["wStatusFlags6"]: 0xFE}),  # other status bits only
+        lambda m: m.update({SYMBOLS["wCurMap"]: 248}),  # unknown map
+        lambda m: m.update(  # party of seven
+            {
+                SYMBOLS["wPartyCount"]: 7,
+                **{SYMBOLS["wPartySpecies"] + i: 0xB0 for i in range(7)},
+                SYMBOLS["wPartySpecies"] + 7: 0xFF,
+            }
+        ),
+        lambda m: m.update(  # species not terminated
+            {
+                SYMBOLS["wPartyCount"]: 1,
+                SYMBOLS["wPartySpecies"]: 0xB0,
+                SYMBOLS["wPartySpecies"] + 1: 0x00,
+            }
+        ),
+        lambda m: m.update(  # unknown species
+            {
+                SYMBOLS["wPartyCount"]: 1,
+                SYMBOLS["wPartySpecies"]: 0x00,
+                SYMBOLS["wPartySpecies"] + 1: 0xFF,
+            }
+        ),
+        lambda m: m.update({SYMBOLS["wPlayerName"] + 1: 0x80}),  # name not terminated
+        lambda m: m.update({SYMBOLS["wPlayerName"]: 0x50}),  # empty name
+    ],
+)
+def test_each_check_rejects(edit):
+    mem = _mem()
+    edit(mem)
+    assert in_game(mem) is False
+
+
+def test_all_badges_is_still_a_game_state():
+    mem = _mem()
+    mem[SYMBOLS["wObtainedBadges"]] = 0xFF
+    assert in_game(mem) is True
+
+
+def test_intro_state_is_not_a_game_state():
+    # New-game intro: the map is already set, but the timer bit is not.
+    mem = _mem()
+    mem[SYMBOLS["wStatusFlags6"]] = 0
+    mem[SYMBOLS["wCurMap"]] = 38
+    mem[SYMBOLS["wXCoord"]] = 3
+    mem[SYMBOLS["wYCoord"]] = 6
+    assert probe(mem)["valid"] is False
 
 
 # --- ROM tests (real save states) ----------------------------------------------------
@@ -206,6 +308,7 @@ def _gz(path: Path) -> bytes:
 @pytest.mark.rom
 def test_rom_integration_start_state(tmp_path):
     result = probe(_memory_at(_gz(INTEGRATION_DIR / "start.state"), tmp_path))
+    assert result["valid"] is True
     assert result["position"][0] == 38
     assert result["state"]["party"] == []
     assert result["state"]["money"] == 3000
@@ -217,6 +320,7 @@ def test_rom_integration_start_state(tmp_path):
 def test_rom_oaks_lab_starter(tmp_path):
     result = probe(_memory_at(_gz(DATA / "oaks-lab-starter.state.gz"), tmp_path))
     state = result["state"]
+    assert result["valid"] is True
     assert result["position"] == [40, 4, 1]
     assert result["area"] == {"id": "40", "label": "Oaks Lab"}
     assert len(state["party"]) == 1
@@ -240,8 +344,43 @@ def test_rom_oaks_lab_starter(tmp_path):
 def test_rom_pallet_town(tmp_path):
     result = probe(_memory_at(_gz(DATA / "pallet-town.state.gz"), tmp_path))
     state = result["state"]
+    assert result["valid"] is True
     assert result["position"] == [0, 18, 4]
     assert state["party"][0]["species"] == "Charmander"
     assert state["party"][0]["level"] == 6
     assert state["money"] == 3175
     assert state["play_clock_s"] // 3600 == 11
+
+
+@pytest.mark.rom
+def test_rom_power_on_to_new_game_intro_is_never_a_game_state(tmp_path):
+    from pimlo.memory import REGIONS, snapshot_memory
+
+    emulator = pytest.importorskip("pimlo.emulator")
+    settings = load_settings()
+    if not settings.rom_path.exists():
+        pytest.skip(f"ROM not found at {settings.rom_path}")
+    emu = emulator.RetroEmulator(
+        settings.game, INTEGRATION_DIR, settings.rom_path, tmp_path / "work"
+    )
+    seen_maps: list[int] = []
+    try:
+        for f in range(1500):
+            if f % 8 == 0:
+                mem = snapshot_memory(emu.read_memory, REGIONS["GameBoy"])
+                assert probe(mem)["valid"] is False, f"frame {f} passed as a game state"
+                seen_maps.append(mem[SYMBOLS["wCurMap"]])
+            pressed = frozenset()
+            if f > 600 and f % 40 == 0:
+                pressed = (
+                    frozenset({"START"})
+                    if f < 1200 and f % 80 == 0
+                    else frozenset({"A"})
+                )
+            emu.step(pressed)
+    finally:
+        emu.close()
+    assert seen_maps[0] == 255, f"power-on map was {seen_maps[0]}, expected 0xFF RAM"
+    assert 38 in seen_maps, (
+        f"intro never reached map 38; seen maps: {sorted(set(seen_maps))}"
+    )

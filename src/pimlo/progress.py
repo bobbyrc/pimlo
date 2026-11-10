@@ -1,6 +1,8 @@
 """Generic progress collector: play time, turns, presses and (when the game supplies a probe)
 game progress, written per run for the admin page, the overlay and the benchmark. Knows nothing
 about any game: the game's probe module is named by its integration folder, read as data.
+Two guards drop bad probe reads: an invalid result records nothing, and a sudden burst of
+first-time milestones is ignored until it repeats for SUSPECT_CONFIRM_PROBES probes in a row.
 Nothing here is ever given to the model."""
 
 import dataclasses
@@ -22,6 +24,9 @@ VERSION = 2
 PROBE_EVERY_FRAMES = 8
 WRITE_EVERY_S = 10.0
 SAMPLE_EVERY_S = 60.0
+MAX_NEW_MILESTONES = 3  # more first-reached milestones than this in one probe is suspect
+SUSPECT_CONFIRM_PROBES = 40  # a suspect burst is accepted after this many probes in a row (~5 s)
+SUSPECT_KIND = "progress_suspect"
 # Data names (progress format v2 and event kinds). Old names (look -> turn) are read-only
 # compatibility for runs written before the rename.
 F_TURNS = "turns"
@@ -218,6 +223,7 @@ class ProgressCollector:
         self.last_sample = float("-inf")
         self.prev_position = None
         self.prev_phase = None
+        self.suspect_streak = 0
         self.failing = {"progress": False, "history": False}
         saved = _load_saved(self.run_dir)
         if saved is None:  # bootstrap from the event log (R4: emulated time estimated)
@@ -264,6 +270,22 @@ class ProgressCollector:
     # -- internals ------------------------------------------------------------------------
     def _apply_probe(self, r: dict) -> bool:
         """Apply one probe result; returns True when a milestone was reached for the first time."""
+        if r.get("valid", True) is False:
+            self.state = {}
+            self.display = list(r.get("display", []))
+            self.prev_position = None
+            self.prev_phase = None
+            self.suspect_streak = 0
+            return False
+        new_ids = list(dict.fromkeys(rid for rid in r.get("reached", [])
+                                     if rid not in self.milestones))
+        if len(new_ids) > MAX_NEW_MILESTONES:
+            self.suspect_streak += 1
+            if self.suspect_streak == 1:
+                self._sample(suspect=new_ids)
+            if self.suspect_streak < SUSPECT_CONFIRM_PROBES:
+                return False
+        self.suspect_streak = 0
         if self.steps is None:
             self.steps = 0
         self.state = r.get("state", {})
@@ -338,13 +360,17 @@ class ProgressCollector:
         else:
             self.failing["progress"] = False
 
-    def _sample(self) -> None:
-        """Appends one line to progress.jsonl. Readers skip a partial last line."""
-        self.last_sample = self.clock()
+    def _sample(self, suspect: list[str] | None = None) -> None:
+        """Appends one line to progress.jsonl. Readers skip a partial last line. A suspect line is a
+        normal sample plus kind and suspect keys, and does not move the sampling cadence."""
+        if suspect is None:
+            self.last_sample = self.clock()
         try:
-            line = json.dumps(self._sample_line(), default=str)
+            line = self._sample_line()
+            if suspect is not None:
+                line.update(kind=SUSPECT_KIND, suspect=list(suspect))
             with open(self.run_dir / HISTORY_FILE, "a", encoding="utf-8") as f:
-                f.write(line + "\n")
+                f.write(json.dumps(line, default=str) + "\n")
         except OSError as e:
             self._failed("history", e)
         else:
