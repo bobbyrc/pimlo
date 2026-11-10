@@ -270,6 +270,18 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   service waits 12 s before SIGKILL so the streamer can reap ffmpeg first.
 - **Threads at exit:** turns run on daemon threads and the planner deadline timer is a daemon;
   non-daemon threads held the process open for up to 180 s.
+- **LM Studio model residency** (2026-11-10): pimlo never loads or unloads models. A request naming a model that
+  is not loaded makes LM Studio load it "just in time" (JIT), and its setting `unloadPreviousJITModelOnLoad` (on)
+  unloads the previously JIT-loaded model. With the slow and escalation models both JIT-loaded, each escalation
+  unloaded one and reloaded the other (next slow turn 32-35 s instead of 7.7 s), and a JIT load picks its
+  own GPU offload (how is not known): Ornith got 12 GPU layers while both Bonsai models were resident (40 tok/s,
+  7.6 s median turn) and all layers when loaded explicitly with `--gpu max` next to gemma (76 tok/s, 2.6 s).
+  Keep the slow and escalation models loaded explicitly
+  (`lms load`, no TTL) with full offload, unload models no role uses, and keep their per-model default configs;
+  commands in `deploy/aspen/README.md`. LM Studio logs no line for a JIT unload: check `lms ps` (an explicit load
+  shows no TTL) and llama-server's `--n-gpu-layers` (never print its full command line: it has `--api-key`).
+  aspen's memory pressure and swap alert through `deploy/aspen/aspen-memwatch.sh`
+  (`docs/measurements/2026-11-aspen-memory.md`).
 - **LM Studio logs** every request with the screenshot inline (~100 MB/day); pruned after 7 days by
   `deploy/aspen/com.bcraig.lmstudio-log-cleanup.plist`.
 - **Movement summary** (`motion.py`): phase correlation between every 4th changed frame, no window. The game scrolls 1 px per frame and 1 px shifts read as zero, and a Hann window weighted the screen centre where a still player sprite sits (both read most movement as zero). A blank frame between comparisons or a correlation peak below 0.1 counts as "the screen changed completely". Accuracy and limits: docs/measurements/2026-11-dead-reckoning.md.
@@ -345,3 +357,4 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | What each press did on a screen | `src/pimlo/affordances.py`, `runs/<id>/affordances.json`, `docs/measurements/2026-11-affordances.md` |
 | Notebook belief vs screen evidence | `docs/measurements/2026-11-evidence-over-belief.md`, `docs/measurements/evidence_replay.py` |
 | Image scale, repeat presses | `docs/measurements/2026-11-move-and-see.md` |
+| Which models aspen keeps loaded, GPU offload, memory alerts | `deploy/aspen/README.md`, `docs/measurements/2026-11-aspen-memory.md` |
