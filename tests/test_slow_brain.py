@@ -149,19 +149,19 @@ def test_prompt_turns_exact_format():
               notebook=["add lesson: x", "vote l3 +1"])
     u = _turn(1, thought="wait", buttons=["START"], expect="", screen_changed=None, notebook=[])
     text, _ = build_prompt(inp(recent_turns=[t, u]))
-    assert "Your recent turns (oldest first):\n" in text
-    assert ("- thought: turn at it | pressed: A, B+UP | expected: menu opens | screen changed after: yes"
-            " | notebook: add lesson: x; vote l3 +1\n"
-            "- thought: wait | pressed: START | expected: - | screen changed after: not yet | notebook: -") in text
+    assert "Your recent turns (oldest first; they show earlier screens, not this one):\n" in text
+    assert ("- pressed: A, B+UP | expected: menu opens | screen changed after: yes | notebook: add lesson: x; vote l3 +1\n"
+            "- pressed: START | expected: - | screen changed after: not yet | notebook: -") in text
+    assert "turn at it" not in text and "thought:" not in text
 
 
 def test_prompt_turns_last_six_and_truncated():
     turns = [_turn(i, thought="t" * 200, expect="e" * 200) for i in range(8)]
     text, _ = build_prompt(inp(recent_turns=turns))
-    section = text.split("Your recent turns (oldest first):\n")[1].split("\n\n")[0]
+    section = text.split("Your recent turns (oldest first; they show earlier screens, not this one):\n")[1].split("\n\n")[0]
     lines = section.split("\n")
     assert len(lines) == 6
-    assert lines[0].startswith("- thought: " + "t" * 160 + " | ") and "t" * 161 not in lines[0]
+    assert lines[0].startswith("- pressed: ") and "t" * 10 not in section
     assert ("expected: " + "e" * 120 + " |") in lines[0] and "e" * 121 not in lines[0]
 
 
