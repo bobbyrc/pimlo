@@ -85,6 +85,8 @@ class Bot:
         # turn state
         self._turn_future: Future | None = None
         self._turn_escalated = False
+        self._early: queue.SimpleQueue | None = None  # presses a running turn hands over before its reply ends
+        self._early_started = False  # the running turn's early presses are already in the queue
         self._discard_turn = False  # a turn that was in flight at pause is dropped when it finishes
         self._last_turn_t = -1e18
         self._idle_from: int | None = None  # obs.frame_no when the press queue was first seen empty
@@ -244,6 +246,7 @@ class Bot:
         if self.stuck.tripped():
             self._stuck_pending = True
             self._event("stuck")
+        self._track_running_turn(obs)
         if self._turn_future is not None and self._turn_future.done():
             self._finish_turn(obs)
         if self._turn_future is None and self._want_turn(obs, t):
@@ -405,6 +408,28 @@ class Bot:
             self._idle_from = obs.frame_no
         return obs.frame_no - self._idle_from >= SETTLE_FRAMES
 
+    def _track_running_turn(self, obs) -> None:
+        if self._turn_future is None:
+            return
+        self._start_early_presses()
+        self._settled(obs)  # keep the settle clock running, so presses started early settle while the reply finishes
+
+    def _start_early_presses(self) -> None:
+        """Presses a running turn handed over before its reply finished: start them now, once."""
+        if self._early is None:
+            return
+        while True:
+            try:
+                presses = self._early.get_nowait()
+            except queue.Empty:
+                return
+            if self._early_started or self._discard_turn or self._paused or not presses:
+                continue
+            self.loop.clear_queue()  # the answer replaces whatever was queued from an older screen
+            self.loop.submit(presses, "slow")
+            self._idle_from = None
+            self._early_started = True
+
     def _want_turn(self, obs, t: float) -> bool:
         if time.monotonic() < self._retry_at:  # backoff after a failed turn holds even for turn_now
             return False
@@ -429,6 +454,7 @@ class Bot:
         self._operator_inflight = new
         escalate = stuck_escalate or bool(new)  # operator turns get the stronger model too
         self._turn_escalated = escalate
+        self._early, self._early_started = queue.SimpleQueue(), False
         if escalate:
             self._event("escalate", **({"reason": "operator"} if new else {}))
         s = getattr(self.slow_brain, "settings", None)
@@ -463,6 +489,7 @@ class Bot:
             operator_history=[(e["from"], e["text"]) for e in history],
             operator_latest=latest,
             run_dir=self.run_dir,
+            on_presses=self._early.put,
         )
         self._last_turn_sig, self._prev_turn_memory = self._last_sig, memory
         self._recent.append(memory)
@@ -471,6 +498,7 @@ class Bot:
 
     def _finish_turn(self, obs) -> None:
         fut, self._turn_future = self._turn_future, None
+        early_started, self._early, self._early_started = self._early_started, None, False
         inflight, self._operator_inflight = self._operator_inflight, []
         if self._discard_turn:  # paused while this turn ran: its presses describe an old screen
             self._discard_turn = False
@@ -500,7 +528,7 @@ class Bot:
                 self._event_quiet("notebook_save_failed", error=repr(e))
         self._feedback = d.problems + errors
         self._reads = d.reads
-        if d.presses:
+        if d.presses and not early_started:
             self.loop.clear_queue()  # the answer replaces whatever was queued from an older screen
             self.loop.submit(d.presses, "slow")
             self._idle_from = None

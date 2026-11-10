@@ -1,10 +1,12 @@
 import json
 import os
+import queue
 import subprocess
 import sys
 import textwrap
 import threading
 import time
+from concurrent.futures import Future
 from types import SimpleNamespace
 from pathlib import Path
 
@@ -1086,3 +1088,113 @@ def test_turns_without_presses_do_not_wait_again(tmp_path):
     # turn 1 starts on the startup timer and turn 2 waits one settle; after that no-press turns follow at once
     gaps = [b - a for a, b in zip(frames[1:], frames[2:])]
     assert gaps and max(gaps) < SETTLE_FRAMES, frames
+
+
+class EarlyBrain(FakeBrain):
+    """Hands its presses over early, then waits until the emulator has actually run them."""
+
+    def __init__(self, emu, presses):
+        super().__init__(presses)
+        self.emu, self.seen = emu, []
+
+    def take_turn(self, inp, escalate):
+        self.calls.append(escalate)
+        if inp.on_presses is not None:
+            inp.on_presses(list(self.presses))
+        want, before = self.presses[0].buttons, len(self.emu.steps)
+        end = time.monotonic() + 2
+        while time.monotonic() < end and want not in self.emu.steps[before:]:  # presses from older turns don't count
+            time.sleep(0.005)
+        self.seen.append(want in self.emu.steps[before:])
+        return SlowDecision("t", list(self.presses), [], [], [], "m", 0.0, None, None)
+
+
+def test_early_presses_run_before_the_reply_finishes(tmp_path):
+    emu = FakeEmu()
+    brain = EarlyBrain(emu, [Press(frozenset({"UP"}), 3, 0)])
+    bot = Bot(emu, brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(brain.seen) >= 3)
+    bot.stop()
+    t.join(5)
+    assert brain.seen[0] is True
+    slow = [e for e in bot.loop.pressed_log() if e[1] == "slow"]
+    assert len(brain.seen) <= len(slow) <= len(brain.calls)
+
+
+def test_early_presses_dropped_when_turn_is_discarded(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    bot._early = queue.SimpleQueue()
+    bot._discard_turn = True
+    bot._early.put([A])
+    bot._start_early_presses()
+    assert bot.loop.pending() == 0 and bot._early_started is False
+
+
+def test_early_presses_dropped_when_paused(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    bot._early = queue.SimpleQueue()
+    bot._paused = True
+    bot._early.put([A])
+    bot._start_early_presses()
+    assert bot.loop.pending() == 0 and bot._early_started is False
+
+
+def test_early_presses_submitted_only_once(tmp_path):
+    ref = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    ref.loop.submit([A], "slow")
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    bot._early = queue.SimpleQueue()
+    bot._early.put([A])
+    bot._early.put([A])
+    bot._start_early_presses()
+    assert bot.loop.pending() == ref.loop.pending() == 1
+
+
+def test_finish_turn_does_not_resubmit_early_presses(tmp_path):
+    def finish(early_started):
+        bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+        fut = Future()
+        fut.set_result(SlowDecision("t", [A], [], [], [], "m", 0.0, None, None))
+        bot._turn_future, bot._early_started = fut, early_started
+        bot._finish_turn(SimpleNamespace(frame_no=0))
+        return bot.loop.pending()
+
+    assert finish(True) == 0
+    assert finish(False) > 0
+
+
+def test_settle_clock_runs_while_the_reply_is_still_streaming(tmp_path):
+    bot = _bot_with_queue(tmp_path, [0])
+    bot._turn_future = Future()
+    bot._track_running_turn(_obs(100))
+    bot._turn_future = None
+    assert bot._want_turn(_obs(100 + SETTLE_FRAMES), 0.0) is True
+
+
+class EarlyNoWaitBrain(RecordingBrain):
+    def take_turn(self, inp, escalate):
+        self.inputs = getattr(self, "inputs", []) + [inp]
+        self.calls.append(escalate)
+        if inp.on_presses is not None:
+            inp.on_presses(list(self.presses))
+        time.sleep(0.05)
+        return SlowDecision("t", list(self.presses), [], [], [], "m", 0.0, None, None)
+
+
+def test_early_presses_are_settled_before_the_next_turn(tmp_path):
+    brain = EarlyNoWaitBrain([Press(frozenset({"A"}), 4, 0)])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=True)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 5, timeout=10)
+    bot.stop()
+    t.join(5)
+    checked = 0
+    for frame_no, _source, press in bot.loop.pressed_log():
+        later = [inp for inp in brain.inputs if inp.obs.frame_no > frame_no]
+        if not later:
+            continue
+        last_held = frame_no + press.hold
+        assert later[0].obs.frame_no - last_held >= SETTLE_FRAMES - 1
+        checked += 1
+    assert checked >= 2
