@@ -6,9 +6,7 @@ Knows nothing about any game.
 
 import time
 from dataclasses import dataclass
-from pathlib import Path
 
-from pimlo import prompts
 from pimlo.buttons import Press
 from pimlo.fast_brain import TemplateError, decide
 from pimlo.laya_client import LayaBudgetError
@@ -24,10 +22,8 @@ class FastOutcome:
 
 
 class FastLoop:
-    def __init__(self, decider, min_p: float = 0.6, no_change_limit: int = 8, hold: int = 16, wait: int = 4,
-                 data_dir: Path | None = None):
+    def __init__(self, decider, min_p: float = 0.6, no_change_limit: int = 8, hold: int = 16, wait: int = 4):
         self.decider = decider
-        self.data_dir = data_dir  # where prompt overrides live; None = defaults
         self.min_p = min_p
         self.no_change_limit = no_change_limit
         self.hold = hold
@@ -71,10 +67,4 @@ class FastLoop:
     def _bad_question(self, notebook: Notebook, msg: str) -> FastOutcome:
         notebook.fast = None
         self._streak, self._pressed = 0, False
-        notebook.apply(
-            [{"op": "add", "kind": "lesson",
-              "text": prompts.fill(prompts.effective_texts(self.data_dir)[0]["fast_failed_lesson"], {"error": msg}),
-              "evidence": "fast loop hand-back"}],
-            time.time(),
-        )
         return FastOutcome(None, {}, f"bad question: {msg}", 0.0)

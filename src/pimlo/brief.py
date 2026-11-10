@@ -6,9 +6,6 @@ The text never names a console: other games run on other systems.
 
 from pimlo.notebook import READABLE
 
-# Quoted by the rules reminder when an overridden brief has no RULES heading to take the paragraph from.
-RULES_FALLBACK = "the RULES section of your instructions"
-
 # The sentence the affordance switch (run setting affordances) adds to the EVIDENCE section and removes again.
 _AFFORDANCE_SENTENCE = (
     'The line "On this screen before" counts what each set of presses you sent from this same screen led to '
@@ -18,11 +15,6 @@ _AFFORDANCE_SENTENCE = (
     "untried, because its effect cannot be told apart from theirs. "
     "It only reports what happened before; it is not advice, and a press can act differently another time, "
     "for example when it came too early."
-)
-_CONTRADICTION_SENTENCE = (
-    "When a notebook entry names a button that, pressed alone on this screen, did nothing at least 5 times and "
-    "never anything else, the entry is shown with a note like (on this screen: B → nothing changed 6×): what the "
-    "entry says about that button does not hold on this screen."
 )
 
 # The sentence the movement switch (run setting movement_summary) adds to the EVIDENCE section and removes again.
@@ -51,14 +43,6 @@ _REMOVED_SENTENCE = (
     "or dropped), newest first. They are gone: add one again only if this screen shows it holds."
 )
 
-# The sentence the forced-explore switch (run setting forced_explore) adds under CONTROLS and removes again.
-_EXPLORE_SENTENCE = (
-    "When you stay on the same screen for 4 turns in a row, the harness adds one short tap of a button you have "
-    "not pressed on its own during that time, after your presses. It does this again every 4 turns until every "
-    "button has been pressed on its own there. Your recent turns show when it did and which button. It tests that "
-    "button for you; it is not advice."
-)
-
 # The sentence the repeat switch (run setting repeat_presses) adds under CONTROLS and removes again.
 _REPEAT_SENTENCE = (
     'A press can also repeat: {"buttons": ["RIGHT"], "repeat": 8} runs that press up to 8 times in a row (repeat is 1-16). '
@@ -79,13 +63,13 @@ Find out what you control: press one direction and watch what moves, or what the
 A press is {"buttons": ["A"], "hold": 8, "wait": 4}. Buttons listed together are pressed at the same time. A game may act on only one of several buttons pressed together: before you rely on a combination, compare it with each of its buttons pressed alone. The game runs at {fps} frames per second: hold is how many frames the buttons stay down (1-60; about 8 is a tap, longer keeps something going), and wait is how many frames to pause before the next press (0-120). Both are optional: hold defaults to 8 and wait to 0. To do nothing this turn, send a press with only "wait", like {"wait": 30}.
 Send up to 12 presses per turn in "presses"; they run in order. {"routine": "name"} in place of a press runs a routine you saved. Your next screen is taken about half a second after your last press ends.
 Thinking is slow and pressing is fast: each turn costs you several seconds, while a tap takes a fraction of a second. Once you know what a press does, you can send in one turn all the presses you are sure of, for example several steps in a direction you have already tested, or several presses to go through text. Keep to one press per turn while you are still testing what a press does.
-""" + _REPEAT_SENTENCE + "\n" + _EXPLORE_SENTENCE + """
+""" + _REPEAT_SENTENCE + """
 The game may ignore presses while it is busy, for example while something on screen is still moving or changing. A press that seemed to do nothing may simply have come too early.
 
 EVIDENCE
 Much of what changes on screen is the game running, not your presses: things move and animate on their own. "Screen changed: yes" only means some pixels differ; it does not show that your presses did what you wanted. In the same way, many memory bytes change whenever anything moves or animates, so a long list of changed bytes is normal and is not a sign of a special effect.
 Judge a turn by your "expect": did the screen show what you said it would? That, not "something changed", is your evidence.
-""" + _AFFORDANCE_SENTENCE + "\n" + _CONTRADICTION_SENTENCE + "\n" + _MOTION_SENTENCE + "\n" + _FACTS_SENTENCE + """
+""" + _AFFORDANCE_SENTENCE + "\n" + _MOTION_SENTENCE + "\n" + _FACTS_SENTENCE + """
 To test an idea, change one thing at a time and repeat it. Then do the opposite, or leave the change out: if the result is the same either way, the idea was wrong. Before you believe that the speed, timing or order of a sequence matters, try the same buttons slowly, one press per turn; if that works too, the speed did not matter.
 
 NOTEBOOK
@@ -132,10 +116,6 @@ AFFORDANCE_TEXT: tuple[tuple[str, str], ...] = (
     ("\n" + _AFFORDANCE_SENTENCE, ""),
 )
 
-# The brief's sentence about contradiction marks, and its replacement for when the owner turns them off
-# (run setting contradiction_marks).
-CONTRADICTION_TEXT: tuple[tuple[str, str], ...] = (("\n" + _CONTRADICTION_SENTENCE, ""),)
-
 # The brief's mentions of the movement line, each with its replacement for when the owner turns it off
 # (run setting movement_summary).
 MOTION_TEXT: tuple[tuple[str, str], ...] = (
@@ -152,9 +132,8 @@ FACTS_TEXT: tuple[tuple[str, str], ...] = (
     (" a few facts read from the game's memory,", ""),
     ("\n" + _FACTS_SENTENCE, ""),
 )
-# The brief's sentences about forced exploration and button labels, each with its replacement for when the
-# owner turns that switch off (run settings forced_explore, button_labels_note).
-EXPLORE_TEXT: tuple[tuple[str, str], ...] = (("\n" + _EXPLORE_SENTENCE, ""),)
+# The brief's sentence about button labels, with its replacement for when the owner turns it off
+# (run setting button_labels_note).
 LABELS_TEXT: tuple[tuple[str, str], ...] = (("\n" + _LABELS_SENTENCE, ""),)
 REMOVED_TEXT: tuple[tuple[str, str], ...] = (("\n" + _REMOVED_SENTENCE, ""),)
 
@@ -193,13 +172,6 @@ def without_repeat(brief: str) -> str:
     return brief
 
 
-def without_contradiction_marks(brief: str) -> str:
-    """The brief without the contradiction-mark sentence (CONTRADICTION_TEXT), for when the switch is off."""
-    for on, off in CONTRADICTION_TEXT:
-        brief = brief.replace(on, off)
-    return brief
-
-
 def without_movement_summary(brief: str) -> str:
     """The brief without the movement line's mentions (MOTION_TEXT), for when the switch is off."""
     for on, off in MOTION_TEXT:
@@ -210,13 +182,6 @@ def without_movement_summary(brief: str) -> str:
 def without_game_facts(brief: str) -> str:
     """The brief without the game-facts mentions (FACTS_TEXT), for when every facts_* switch is off."""
     for on, off in FACTS_TEXT:
-        brief = brief.replace(on, off)
-    return brief
-
-
-def without_forced_explore(brief: str) -> str:
-    """The brief without the forced-explore sentence (EXPLORE_TEXT), for when the switch is off."""
-    for on, off in EXPLORE_TEXT:
         brief = brief.replace(on, off)
     return brief
 
@@ -233,20 +198,6 @@ def without_show_removed(brief: str) -> str:
     for on, off in REMOVED_TEXT:
         brief = brief.replace(on, off)
     return brief
-
-
-def rules_section(brief: str) -> str:
-    """The paragraph under the brief's RULES heading, joined into one line; "" when the brief has no such heading."""
-    lines = brief.splitlines()
-    starts = [i for i, line in enumerate(lines) if line.strip() == "RULES"]
-    if not starts:
-        return ""
-    out = []
-    for line in lines[starts[0] + 1:]:
-        if not line.strip():
-            break
-        out.append(line.strip())
-    return " ".join(out)
 
 
 def fast_brief(buttons: tuple[str, ...]) -> str:

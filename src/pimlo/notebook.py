@@ -9,7 +9,7 @@ import json
 import math
 import os
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -182,25 +182,6 @@ def _evidence(op: dict) -> str:
     if not isinstance(v, str):
         raise ValueError("evidence must be a string")
     return v
-
-
-def named_buttons(text: str, buttons: Sequence[str] = BUTTONS) -> list[str]:
-    """The buttons an entry's text names, in `buttons` order. A name of two or more letters counts as a whole
-    uppercase word ("SELECT", not "selected"). A one-letter name ("A", "B") counts only next to a press word, so
-    the article 'A' does not: right after press/pressed/pressing/presses/tap/tapping/hold/holding/then (whole words,
-    case-insensitive, optional spaces) or '+', or right before the word 'button' or 'press', '+' or the word 'then'.
-    Text in quotes is on-screen text and names nothing."""
-    text = _QUOTED.sub(" ", text)
-    found = []
-    for b in buttons:
-        if len(b) == 1:
-            rx = (rf"(?:(?<![A-Za-z])(?i:press(?:ed|ing|es)?|tap(?:ping)?|hold(?:ing)?|then)|\+)\s*{b}(?![A-Za-z])"
-                  rf"|(?<![A-Za-z]){b}\s*(?:(?i:button|press)(?![A-Za-z])|\+|(?i:then)\b)")
-        else:
-            rx = rf"(?<![A-Za-z]){b}(?![A-Za-z])"
-        if re.search(rx, text):
-            found.append(b)
-    return found
 
 
 def _clean_entry(text: str, evidence: str) -> tuple[str, str | None]:
@@ -458,14 +439,13 @@ class Notebook:
         else:
             raise ValueError(f"unknown op {kind!r}")
 
-    def _full(self, with_entries: bool = True, marks: Mapping[str, str] | None = None) -> str:
+    def _full(self, with_entries: bool = True) -> str:
         lines = [f"Goal: {self.goal or '(none)'}"]
         for k in KINDS:
             es = [e for e in self.entries.values() if with_entries and e.kind == k]
             if es:
                 lines.append(f"{k.capitalize()}s:")
-                lines += [f"{e.id} [{e.votes}] {e.text} ({e.evidence})"
-                          + (f" {marks[e.id]}" if marks and e.id in marks else "") for e in es]
+                lines += [f"{e.id} [{e.votes}] {e.text} ({e.evidence})" for e in es]
         if self.routines:
             lines.append("Routines:")
             for n, ps in self.routines.items():
@@ -476,9 +456,8 @@ class Notebook:
             lines.append(f"Fast question: {self.fast.question} " + json.dumps(self.fast.options))
         return "\n".join(lines)
 
-    def render(self, marks: Mapping[str, str] | None = None) -> str:
-        extra = sum(len(m) + 1 for i, m in marks.items() if i in self.entries) if marks else 0
-        return self._full(marks=marks)[: self.cap_chars + extra]  # truncation is only a backstop; enforce_cap drops entries
+    def render(self) -> str:
+        return self._full()[: self.cap_chars]  # truncation is only a backstop; enforce_cap drops entries
 
     def removed_lines(self, n: int = REMOVED_SHOWN) -> str:
         """The newest n removed entries, newest first, one line each, for the show_removed switch; "" when none.

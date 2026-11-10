@@ -13,7 +13,8 @@ from pimlo.games.pokemon_red.progress import (
     in_game,
     probe,
 )
-from pimlo.games.pokemon_red.tables import EVENT_FLAGS, SYMBOLS
+from pimlo.games.pokemon_red.progress import _facts as build_facts
+from pimlo.games.pokemon_red.tables import EVENT_FLAGS, SPECIES_NAMES, SYMBOLS
 
 DATA = Path(__file__).parent / "states"
 ALL_IDS = [entry["id"] for entry in CATALOG]
@@ -282,7 +283,20 @@ def test_intro_state_is_not_a_game_state():
 
 
 def _facts(result):
-    return {f["key"]: f["value"] for f in result["facts"]}
+    return {f["key"]: f for f in result["facts"]}
+
+
+def _strings(node):
+    """Every (field name, str value) pair in a nested facts structure."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if isinstance(value, str):
+                yield key, value
+            else:
+                yield from _strings(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _strings(item)
 
 
 def _set_party_charmander(mem) -> None:
@@ -294,129 +308,135 @@ def _set_party_charmander(mem) -> None:
     mem[SYMBOLS["wPartyMon1MaxHP"]], mem[SYMBOLS["wPartyMon1MaxHP"] + 1] = 0x00, 0x16  # 22
 
 
+def _set_sprite(mem, x: int, y: int) -> None:
+    mem[SYMBOLS["wSpritePlayerStateData1XPixels"]] = x
+    mem[SYMBOLS["wSpritePlayerStateData1YPixels"]] = y
+
+
 def test_location_fact_and_xy():
     mem = _mem()
     mem[SYMBOLS["wXCoord"]] = 18
     mem[SYMBOLS["wYCoord"]] = 4
     result = probe(mem)
-    assert _facts(result)["location"] == (
-        "Pallet Town, map x 18, map y 4 (one step right adds 1 to map x, one step down adds 1 to map y)"
-    )
+    assert _facts(result)["location"] == {
+        "key": "location", "area": 0, "name": "Pallet Town", "x": 18, "y": 4,
+    }
     assert result["xy"] == [18, 4]
 
 
 def test_fact_keys_and_order_with_sprite_on_screen():
     mem = _mem()
-    mem[SYMBOLS["wSpritePlayerStateData1XPixels"]] = 64
-    mem[SYMBOLS["wSpritePlayerStateData1YPixels"]] = 60
+    _set_sprite(mem, 64, 60)
     result = probe(mem)
     assert [f["key"] for f in result["facts"]] == [
         "location",
         "player_marker",
         "party",
-        "money",
-        "badges",
+        "counters",
         "battle",
     ]
-    for fact in result["facts"]:
-        assert set(fact) == {"key", "label", "value"}
-        assert all(isinstance(fact[k], str) for k in fact)
+
+
+def test_no_record_carries_a_sentence():
+    mem = _mem()
+    _set_sprite(mem, 64, 60)
+    mem[SYMBOLS["wSpritePlayerStateData1FacingDirection"]] = 0xC
+    _set_party_charmander(mem)
+    mem[SYMBOLS["wObtainedBadges"]] = 0b0000_0011
+    base = SYMBOLS["wPlayerMoney"]
+    mem[base], mem[base + 1], mem[base + 2] = 0x01, 0x23, 0x45
+    for fact in probe(mem)["facts"]:
+        for field, value in _strings(fact):
+            assert field in {"key", "name", "facing"}, (fact, field, value)
+    counters = _facts(probe(mem))["counters"]["counters"]
+    assert [c["name"] for c in counters] == ["money", "badges"]
 
 
 def test_player_marker_grid_cell_and_facing():
     mem = _mem()
-    mem[SYMBOLS["wSpritePlayerStateData1XPixels"]] = 64
-    mem[SYMBOLS["wSpritePlayerStateData1YPixels"]] = 60
-    tail = ("; the view follows you, so this cell stays the same as you walk and your steps show "
-            "in map x and y")
-    assert _facts(probe(mem))["player_marker"] == (
-        "the figure in grid column 4, row 4, facing down" + tail
-    )
+    _set_sprite(mem, 64, 60)
+    assert _facts(probe(mem))["player_marker"] == {
+        "key": "player_marker", "col": 4, "row": 4, "facing": "down",
+    }
     mem[SYMBOLS["wSpritePlayerStateData1FacingDirection"]] = 0x8
-    assert _facts(probe(mem))["player_marker"] == (
-        "the figure in grid column 4, row 4, facing left" + tail
-    )
+    assert _facts(probe(mem))["player_marker"] == {
+        "key": "player_marker", "col": 4, "row": 4, "facing": "left",
+    }
     mem[SYMBOLS["wSpritePlayerStateData1FacingDirection"]] = 0x5
-    assert _facts(probe(mem))["player_marker"] == "the figure in grid column 4, row 4" + tail
-
-
-def test_fact_labels_and_lengths():
-    mem = _mem()
-    mem[SYMBOLS["wSpritePlayerStateData1XPixels"]] = 64
-    mem[SYMBOLS["wSpritePlayerStateData1YPixels"]] = 60
-    mem[SYMBOLS["wSpritePlayerStateData1FacingDirection"]] = 0xC  # right
-    facts = {f["key"]: f for f in probe(mem)["facts"]}
-    assert facts["location"]["label"] == "Position on the map"
-    assert facts["player_marker"]["label"] == "You in the picture"
-    assert facts["party"]["label"] == "Party"
-    for fact in facts.values():
-        assert len(fact["value"]) <= 160  # game_facts.MAX_VALUE: clean() never clips these
-    assert "(" not in facts["player_marker"]["value"]  # must not read like a coordinate pair
+    assert _facts(probe(mem))["player_marker"] == {"key": "player_marker", "col": 4, "row": 4}
 
 
 def test_player_marker_absent_when_sprite_not_drawn():
     mem = _mem()
     mem[SYMBOLS["wSpritePlayerStateData1ImageIndex"]] = 0xFF
-    mem[SYMBOLS["wSpritePlayerStateData1XPixels"]] = 64
-    mem[SYMBOLS["wSpritePlayerStateData1YPixels"]] = 60
+    _set_sprite(mem, 64, 60)
     assert "player_marker" not in _facts(probe(mem))
 
 
 def test_player_marker_absent_in_battle():
     mem = _mem()
-    mem[SYMBOLS["wSpritePlayerStateData1XPixels"]] = 64
-    mem[SYMBOLS["wSpritePlayerStateData1YPixels"]] = 60
+    _set_sprite(mem, 64, 60)
     mem[SYMBOLS["wIsInBattle"]] = 1
-    facts = _facts(probe(mem))
+    result = probe(mem)
+    facts = _facts(result)
     assert "player_marker" not in facts
-    assert facts["battle"] == "in a wild battle"
+    assert facts["battle"] == {"key": "battle", "active": True}
+    assert [f["key"] for f in result["facts"]] == ["location", "party", "counters", "battle"]
 
 
 def test_player_marker_absent_off_the_grid():
     mem = _mem()
-    mem[SYMBOLS["wSpritePlayerStateData1XPixels"]] = 200  # cell 13, past 10 columns
-    mem[SYMBOLS["wSpritePlayerStateData1YPixels"]] = 60
+    _set_sprite(mem, 200, 60)  # cell 13, past 10 columns
     assert "player_marker" not in _facts(probe(mem))
 
 
 def test_party_fact_none_and_one_member():
-    assert _facts(probe(_mem()))["party"] == "none"
+    assert _facts(probe(_mem()))["party"] == {"key": "party", "members": []}
     mem = _mem()
     _set_party_charmander(mem)
-    assert _facts(probe(mem))["party"] == (
-        "1 in party; lead Charmander level 6, HP 20/22"
-    )
+    assert _facts(probe(mem))["party"] == {
+        "key": "party",
+        "members": [{"id": 0xB0, "name": "Charmander", "level": 6, "hp": 20, "max_hp": 22}],
+    }
 
 
-def test_money_and_badges_facts():
+def test_party_member_without_known_species_has_no_name():
+    unknown = max(SPECIES_NAMES) + 1
+    facts = _facts(_facts_for_party([{"id": unknown, "level": 3, "hp": 9, "max_hp": 9}]))
+    assert facts["party"]["members"] == [{"id": unknown, "level": 3, "hp": 9, "max_hp": 9}]
+
+
+def _facts_for_party(party):
+    """Facts builder called directly, for party entries a real game state cannot hold."""
+    ids = [m.pop("id") for m in party]
+    return {"facts": build_facts(_mem(), 0, "Pallet Town", 0, 0, party, ids, 0, 0, "overworld")}
+
+
+def test_money_and_badges_counters():
     mem = _mem()
     base = SYMBOLS["wPlayerMoney"]
     mem[base], mem[base + 1], mem[base + 2] = 0x01, 0x23, 0x45
     mem[SYMBOLS["wObtainedBadges"]] = 0b0000_0011
-    facts = _facts(probe(mem))
-    assert facts["money"] == "12345"
-    assert facts["badges"] == "2"
+    assert _facts(probe(mem))["counters"] == {
+        "key": "counters",
+        "counters": [{"name": "money", "value": 12345}, {"name": "badges", "value": 2}],
+    }
 
 
 @pytest.mark.parametrize(
-    ("value", "text"),
+    ("value", "active"),
     [
-        (0, "not in a battle"),
-        (1, "in a wild battle"),
-        (2, "in a trainer battle"),
-        (0xFF, "just lost a battle"),
+        (0, False),
+        (1, True),
+        (2, True),
+        (0xFF, False),
+        (7, False),  # unknown phase reads as not in battle
     ],
 )
-def test_battle_fact_text(value, text):
+def test_battle_fact_active(value, active):
     mem = _mem()
     mem[SYMBOLS["wIsInBattle"]] = value
-    assert _facts(probe(mem))["battle"] == text
-
-
-def test_battle_fact_absent_for_unknown_phase():
-    mem = _mem()
-    mem[SYMBOLS["wIsInBattle"]] = 7
-    assert "battle" not in _facts(probe(mem))
+    assert _facts(probe(mem))["battle"] == {"key": "battle", "active": active}
 
 
 def test_invalid_probe_has_no_facts_or_xy():

@@ -5,9 +5,8 @@ import numpy as np
 import pytest
 
 from pimlo import prompts, slow_brain
-from pimlo.bot import EXPLORE_EVERY
-from pimlo.brief import (fast_brief, fast_user, player_brief, without_button_labels_note, without_contradiction_marks,
-                         without_forced_explore, without_movement_summary, without_show_removed)
+from pimlo.brief import (fast_brief, fast_user, player_brief, without_button_labels_note, without_movement_summary,
+                         without_show_removed)
 from pimlo.buttons import Press
 from pimlo.config import Settings
 from pimlo.notebook import BUTTONS, MAX_PRESSES, READABLE, Notebook, readable
@@ -127,8 +126,7 @@ def test_slow_brain_system_prompt(tmp_path):
     assert slow_brain.SYSTEM == player_brief(BUTTONS, FPS)
     rec = Recorder()
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_turn_input(), False)
-    assert rec.systems == [without_show_removed(without_button_labels_note(without_forced_explore(
-        without_movement_summary(without_contradiction_marks(slow_brain.SYSTEM)))))]  # switch off by default
+    assert rec.systems == [without_show_removed(without_button_labels_note(without_movement_summary(slow_brain.SYSTEM)))]  # switch off by default
     rec = Recorder()
     SlowBrain(rec, Settings(data_dir=tmp_path), system="X").take_turn(_turn_input(), False)
     assert rec.systems == ["X"]
@@ -245,7 +243,6 @@ def test_brief_with_memory_diffs_on_is_unchanged():
         assert on in text
 
 
-
 def test_brief_with_affordances_on_has_the_sentence():
     from pimlo.brief import _AFFORDANCE_SENTENCE
     text = player_brief(BUTTONS, FPS)
@@ -282,69 +279,10 @@ def test_affordance_sentence_is_game_agnostic():
         assert word not in low
 
 
-def test_rules_section_is_the_rules_paragraph_on_one_line():
-    from pimlo.brief import PLAYER, rules_section
-    text = rules_section(PLAYER)
-    assert text.startswith("Whenever the game asks for a name")
-    assert "\n" not in text
-    assert text.endswith("do something different.")
-
-
-def test_rules_section_without_heading_is_empty():
-    from pimlo.brief import rules_section
-    assert rules_section("no heading here") == ""
-
-
-def test_rules_section_joins_lines_up_to_the_blank_line():
-    from pimlo.brief import rules_section
-    assert rules_section("X\n\nRULES\nline one\nline two\n\nafter") == "line one line two"
-
-
-def test_rules_section_matches_heading_with_trailing_spaces():
-    from pimlo.brief import rules_section
-    assert rules_section("intro\n\nRULES  \nbe kind\n\nend") == "be kind"
-
-
-def test_rules_section_handles_crlf_line_endings():
-    from pimlo.brief import rules_section
-    assert rules_section("intro\r\n\r\nRULES\r\nbe kind\r\nalso this\r\n\r\nend") == "be kind also this"
-
-
 def test_brief_has_notebook_hygiene_on_the_add_line():
     from pimlo.brief import PLAYER
     assert PLAYER.count(HYGIENE.strip()) == 1
     assert HYGIENE.strip() in player_brief(BUTTONS, FPS)
-
-
-def test_brief_with_contradiction_marks_has_the_sentence():
-    from pimlo.brief import _CONTRADICTION_SENTENCE
-    text = player_brief(BUTTONS, FPS)
-    assert _CONTRADICTION_SENTENCE in text
-    assert "(on this screen: B → nothing changed 6×)" in text
-    assert text.split("\n").count(_CONTRADICTION_SENTENCE) == 1  # its own line in EVIDENCE
-
-
-def test_brief_without_contradiction_marks():
-    from pimlo.brief import _CONTRADICTION_SENTENCE, without_contradiction_marks
-    base = player_brief(BUTTONS, FPS)
-    off = without_contradiction_marks(base)
-    assert _CONTRADICTION_SENTENCE not in off
-    assert "nothing changed 6×" not in off
-    assert "To test an idea" in off
-    for w in GAME_WORDS:
-        assert w not in off.lower()
-
-
-def test_brief_without_affordances_and_contradiction_marks_in_either_order():
-    from pimlo.brief import _AFFORDANCE_SENTENCE, _CONTRADICTION_SENTENCE
-    from pimlo.brief import without_affordances, without_contradiction_marks
-    base = player_brief(BUTTONS, FPS)
-    both = without_contradiction_marks(without_affordances(base))
-    assert both == without_affordances(without_contradiction_marks(base))
-    for s in (_AFFORDANCE_SENTENCE, _CONTRADICTION_SENTENCE, "On this screen before"):
-        assert s not in both
-    assert "\n\n\n" not in both and ", ," not in both and "  " not in both
-    assert "Judge a turn by your" in both and "\nTo test an idea" in both
 
 
 def test_brief_with_repeat_presses_on_has_the_sentence_once():
@@ -371,7 +309,7 @@ def test_brief_without_repeat_presses():
 
 def test_brief_without_movement_summary():
     from pimlo.brief import MOTION_TEXT, PLAYER, _MOTION_SENTENCE
-    from pimlo.brief import without_affordances, without_contradiction_marks, without_memory_diffs
+    from pimlo.brief import without_affordances, without_memory_diffs
     base = player_brief(BUTTONS, FPS)
     for on, _ in MOTION_TEXT:
         assert on in PLAYER and PLAYER.count(on) == 1
@@ -386,23 +324,10 @@ def test_brief_without_movement_summary():
         assert w not in off.lower()
     assert "Game Boy" not in off and "Pokémon" not in off
     # commutes with the other switches, in either order
-    others = (without_affordances, without_memory_diffs, without_contradiction_marks)
+    others = (without_affordances, without_memory_diffs)
     for other in others:
         assert without_movement_summary(other(base)) == other(without_movement_summary(base))
     assert ", ," not in off and "  " not in off and "\n\n\n" not in off
-
-
-def test_brief_without_forced_explore_removes_only_its_sentence():
-    from pimlo.brief import _EXPLORE_SENTENCE
-    base = player_brief(BUTTONS, FPS)
-    assert base.count("\n" + _EXPLORE_SENTENCE) == 1
-    off = without_forced_explore(base)
-    assert off == base.replace("\n" + _EXPLORE_SENTENCE, "")
-    assert len(base) - len(off) == len("\n" + _EXPLORE_SENTENCE)
-    assert f"{EXPLORE_EVERY} turns in a row" in _EXPLORE_SENTENCE
-    assert "Button names are only labels" in off
-    for w in GAME_WORDS:
-        assert w not in _EXPLORE_SENTENCE.lower()
 
 
 def test_brief_without_button_labels_note_removes_only_its_sentence():

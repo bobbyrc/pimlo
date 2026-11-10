@@ -46,8 +46,6 @@ _SPRITE_FACING = SYMBOLS["wSpritePlayerStateData1FacingDirection"]
 _GRID_PX = 16  # the harness draws its screenshot grid every 16 pixels (pimlo.screen.grid_png)
 _GRID_COLS, _GRID_ROWS = 10, 9  # 160 x 144 screen
 _FACING = {0x0: "down", 0x4: "up", 0x8: "left", 0xC: "right"}
-_BATTLE_TEXT = {"overworld": "not in a battle", "wild_battle": "in a wild battle",
-                "trainer_battle": "in a trainer battle", "blacked_out": "just lost a battle"}
 # BIT_GAME_TIMER_COUNTING: set by SpecialEnterMap on entering the overworld
 _GAME_TIMER_BIT = 0
 _NAME_LENGTH = 11
@@ -213,31 +211,34 @@ def probe(memory: Mapping[int, int]) -> dict:
     return _read(memory)
 
 
-def _facts(memory: Mapping[int, int], map_name: str, x: int, y: int, party: list[dict], money: int,
-           badge_count: int, phase: str) -> list[dict]:
-    """Plain facts about the current state for the turn prompt (owner ruling 2026-11-10), each shown only
-    while its run setting facts_<key> is on. Facts only: never advice, milestones or what to do next."""
-    facts = [{"key": "location", "label": "Position on the map",
-              "value": f"{map_name}, map x {x}, map y {y} (one step right adds 1 to map x, one step down adds 1 to map y)"}]
+def _facts(memory: Mapping[int, int], map_id: int, map_name: str, x: int, y: int, party: list[dict],
+           party_ids: list[int], money: int, badge_count: int, phase: str) -> list[dict]:
+    """Typed facts about the current state for the turn prompt (owner ruling 2026-11-10). Values only,
+    never sentences: pimlo.game_facts writes all model-visible text from them, and shows each record only
+    while its run setting facts_<key> is on (names only while facts_names is on)."""
+    facts = [{"key": "location", "area": map_id, "name": map_name, "x": x, "y": y}]
     col = (memory[_SPRITE_X] + _GRID_PX // 2) // _GRID_PX  # the cell holding the sprite's centre
     row = (memory[_SPRITE_Y] + _GRID_PX // 2) // _GRID_PX
     if (memory[_SPRITE_IMAGE] != 0xFF and phase == "overworld"
             and 0 <= col < _GRID_COLS and 0 <= row < _GRID_ROWS):
+        marker = {"key": "player_marker", "col": col, "row": row}
         facing = _FACING.get(memory[_SPRITE_FACING])
-        value = (f"the figure in grid column {col}, row {row}" + (f", facing {facing}" if facing else "")
-                 + "; the view follows you, so this cell stays the same as you walk and your steps show in map x and y")
-        facts.append({"key": "player_marker", "label": "You in the picture", "value": value})
-    if party:
-        lead = party[0]
-        party_text = (f"{len(party)} in party; lead {lead['species']} level {lead['level']}, "
-                      f"HP {lead['hp']}/{lead['max_hp']}")
-    else:
-        party_text = "none"
-    facts.append({"key": "party", "label": "Party", "value": party_text})
-    facts.append({"key": "money", "label": "Money", "value": str(money)})
-    facts.append({"key": "badges", "label": "Badges", "value": str(badge_count)})
-    if phase in _BATTLE_TEXT:
-        facts.append({"key": "battle", "label": "Battle", "value": _BATTLE_TEXT[phase]})
+        if facing:
+            marker["facing"] = facing
+        facts.append(marker)
+    members = []
+    for species_id, m in zip(party_ids, party):
+        member = {"id": species_id}
+        if species_id in SPECIES_NAMES:
+            member["name"] = SPECIES_NAMES[species_id]
+        member.update(level=m["level"], hp=m["hp"], max_hp=m["max_hp"])
+        members.append(member)
+    facts.append({"key": "party", "members": members})
+    facts.append({"key": "counters", "counters": [
+        {"name": "money", "value": money},
+        {"name": "badges", "value": badge_count},
+    ]})
+    facts.append({"key": "battle", "active": phase in ("wild_battle", "trainer_battle")})
     return facts
 
 
@@ -250,8 +251,10 @@ def _read(memory: Mapping[int, int]) -> dict:
     badges = [name for bit, name in enumerate(_BADGE_NAMES) if raw_badges >> bit & 1]
 
     party = []
+    party_ids = []
     for i in range(min(memory[_PARTY_COUNT], _PARTY_MAX)):
         species_id = memory[_PARTY_SPECIES + i]
+        party_ids.append(species_id)
         party.append(
             {
                 "species": SPECIES_NAMES.get(species_id, f"#{species_id}"),
@@ -328,6 +331,6 @@ def _read(memory: Mapping[int, int]) -> dict:
         "area": {"id": str(map_id), "label": map_name},
         "phase": phase,
         "reached": reached,
-        "facts": _facts(memory, map_name, x, y, party, money, len(badges), phase),
+        "facts": _facts(memory, map_id, map_name, x, y, party, party_ids, money, len(badges), phase),
         "xy": [x, y],
     }

@@ -5,9 +5,9 @@ import pytest
 from pimlo import run_settings
 from pimlo.run_settings import DEFAULTS, load, save
 
-DEFAULT = {"memory_diffs": True, "affordances": True, "rules_reminder": False, "goal_staleness": True,
-           "repeat_presses": True, "contradiction_marks": False, "affordance_untried_first": False,
-           "movement_summary": False, "forced_explore": False, "button_labels_note": False,
+DEFAULT = {"memory_diffs": True, "affordances": True, "goal_staleness": True,
+           "repeat_presses": True,
+           "movement_summary": False, "button_labels_note": False,
            "show_removed": False, "halve_keeps_start": False,
            "facts_location": True, "facts_party": True, "facts_player_marker": True, "facts_dwell": True,
            "facts_money": False, "facts_badges": False, "facts_battle": False}
@@ -26,13 +26,20 @@ def test_save_persists_and_returns_all_settings(tmp_path):
     assert load(tmp_path) == DEFAULT
 
 
-def test_forced_explore_and_button_labels_default_off_and_round_trip(tmp_path):
-    assert DEFAULTS["forced_explore"] is False and DEFAULTS["button_labels_note"] is False
-    assert save(tmp_path, "forced_explore", True) == {**DEFAULT, "forced_explore": True}
-    assert save(tmp_path, "button_labels_note", True) == {**DEFAULT, "forced_explore": True, "button_labels_note": True}
-    assert load(tmp_path) == {**DEFAULT, "forced_explore": True, "button_labels_note": True}
-    assert json.loads((tmp_path / "settings.json").read_text())["forced_explore"] is True
-    assert save(tmp_path, "forced_explore", False)["forced_explore"] is False
+def test_button_labels_note_default_off_and_round_trip(tmp_path):
+    assert DEFAULTS["button_labels_note"] is False
+    assert save(tmp_path, "button_labels_note", True) == {**DEFAULT, "button_labels_note": True}
+    assert load(tmp_path) == {**DEFAULT, "button_labels_note": True}
+    assert json.loads((tmp_path / "settings.json").read_text())["button_labels_note"] is True
+    assert save(tmp_path, "button_labels_note", False) == DEFAULT
+
+
+def test_old_settings_with_deleted_keys_load(tmp_path):
+    old = {"rules_reminder": True, "contradiction_marks": True, "affordance_untried_first": True, "forced_explore": True, "memory_diffs": False}
+    (tmp_path / "settings.json").write_text(json.dumps(old))
+    got = load(tmp_path)
+    assert got == {**DEFAULTS, "memory_diffs": False}
+    assert not set(old) - {"memory_diffs"} & set(got)
 
 
 def test_affordances_round_trips_and_leaves_memory_diffs_alone(tmp_path):
@@ -79,29 +86,11 @@ def test_load_returns_fresh_dict(tmp_path):
     assert run_settings.FILE == "settings.json"
 
 
-def test_rules_reminder_round_trips_and_leaves_the_others_alone(tmp_path):
-    assert DEFAULTS["rules_reminder"] is False  # default off: no effect in the naming-turn replay
-    assert save(tmp_path, "rules_reminder", True) == {**DEFAULT, "rules_reminder": True}
-    assert load(tmp_path) == {**DEFAULT, "rules_reminder": True}
-    assert json.loads((tmp_path / "settings.json").read_text()) == {**DEFAULT, "rules_reminder": True}
-    assert save(tmp_path, "rules_reminder", False) == DEFAULT
-
-
 def test_goal_staleness_round_trips_and_leaves_the_others_alone(tmp_path):
     assert save(tmp_path, "goal_staleness", False) == {**DEFAULT, "goal_staleness": False}
     assert load(tmp_path) == {**DEFAULT, "goal_staleness": False}
     assert json.loads((tmp_path / "settings.json").read_text()) == {**DEFAULT, "goal_staleness": False}
     assert save(tmp_path, "goal_staleness", True) == DEFAULT
-
-
-def test_contradiction_marks_and_untried_first_default_off_and_round_trip(tmp_path):
-    assert DEFAULTS["contradiction_marks"] is False and DEFAULTS["affordance_untried_first"] is False
-    assert save(tmp_path, "contradiction_marks", True) == {**DEFAULT, "contradiction_marks": True}
-    assert save(tmp_path, "affordance_untried_first", True) == {**DEFAULT, "contradiction_marks": True,
-                                                               "affordance_untried_first": True}
-    assert load(tmp_path) == {**DEFAULT, "contradiction_marks": True, "affordance_untried_first": True}
-    assert json.loads((tmp_path / "settings.json").read_text()) == {**DEFAULT, "contradiction_marks": True,
-                                                                   "affordance_untried_first": True}
 
 
 def test_repeat_presses_defaults_on_and_round_trips(tmp_path):

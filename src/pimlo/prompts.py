@@ -67,10 +67,6 @@ REGISTRY: tuple[_Spec, ...] = (
           ("pressed", "expected", "changed", "notebook"),
           "- pressed: {pressed} | expected: {expected} | screen changed after: {changed} "
           "| notebook: {notebook}"),
-    _Spec("turn_explore", "Harness tap",
-          "Added to a recent turn line when the harness tapped one button after that turn's presses (forced_explore switch).",
-          ("button",),
-          "(then the harness pressed {button} once, because you had stayed on this screen without pressing {button} on its own)"),
     _Spec("turn_presses", "Press counts",
           "How often each button was pressed over the recent turns, and how long the goal has been held.",
           ("turns", "counts", "goal_turns"),
@@ -115,28 +111,12 @@ REGISTRY: tuple[_Spec, ...] = (
           "Added to the view movement line when the whole screen last changed at once after the goal was set and before the recent turns.",
           ("ago", "net", "walked"),
           "Since the screen last changed completely {ago} ago: {net}, {walked} walked."),
-    _Spec("turn_rules_reminder", "New screen rules reminder",
-          "Shown on turns whose screen is new: the RULES paragraph of the player brief, quoted.",
-          ("rules",),
-          "Choices on a new screen can be permanent, and your mistakes stand. Before you choose anything here, "
-          "follow your rules: {rules}"),
     _Spec("turn_affordances", "On this screen before",
           "Shown when this turn's screen has recorded press sets: what each led to here earlier in the run, "
           "and the buttons not pressed on their own here yet.",
           ("actions", "untried"),
           "On this screen before (what each set of presses you sent from here led to, this run): {actions}. "
           "Buttons not pressed on their own on this screen yet: {untried}."),
-    _Spec("turn_affordances_untried_first", "On this screen before (untried first)",
-          "Replaces the \"On this screen before\" line when the affordance_untried_first switch is on: the buttons not "
-          "pressed on their own here yet come first, and press sets that only ever changed nothing are counted, not named.",
-          ("untried", "actions", "nothing"),
-          "On this screen before (this run): buttons not pressed on their own here yet: {untried}. What your other presses from here "
-          "led to: {actions}. Press sets you sent from here that changed nothing: {nothing}."),
-    _Spec("turn_contradiction_mark", "Contradiction mark",
-          "Appended to a notebook entry that names a button which, pressed alone on this screen, did nothing at least "
-          "5 times and never anything else (contradiction_marks switch).",
-          ("button", "count"),
-          "(on this screen: {button} → nothing changed {count}×)"),
     _Spec("turn_stuck", "Stuck line", "Shown when the stuck flag is set.",
           (), "You seem stuck: what you have been doing is not working. Check the one or two notebook entries you relied on in "
           "your recent turns: if one of them led you here, vote it -1 or edit it, and leave every other entry as it is. "
@@ -160,9 +140,6 @@ REGISTRY: tuple[_Spec, ...] = (
     _Spec("turn_closing", "Closing request", "The last line of every slow turn: what to answer.",
           (),
           "Choose up to 12 button presses (or run a saved routine), update your notebook, and optionally ask to read memory next time. Vote on an entry only when this screen shows whether what you expected happened. The image is the current screen with a faint grid every 16 pixels. Base your \"thought\" on this screen: what it shows now, not what your recent turns saw."),
-    _Spec("fast_failed_lesson", "Fast question failed lesson",
-          "Notebook lesson the fast loop adds when a fast question breaks.",
-          ("error",), "fast question failed: {error}"),
 )
 _BY_ID = {s.id: s for s in REGISTRY}
 

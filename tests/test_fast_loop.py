@@ -1,4 +1,3 @@
-from pimlo import prompts
 from pimlo.buttons import Press
 from pimlo.fast_brain import FastQuestion
 from pimlo.fast_loop import FastLoop
@@ -97,9 +96,7 @@ def test_bad_question_cleared_and_handed_back():
     n.named = {}  # {hp} now references a removed name
     out = FastLoop(FakeDecider([0.9, 0.1])).step(n, {})
     assert out.press is None and out.handback.startswith("bad question: ")
-    assert n.fast is None
-    (lesson,) = [e for e in n.entries.values() if e.kind == "lesson"]
-    assert lesson.text and lesson.evidence
+    assert n.fast is None and n.entries == {}  # no notebook lesson for a bad question
 
 
 def test_missing_memory_value_is_bad_question():
@@ -129,9 +126,9 @@ def test_budget_error_is_bad_question():
     assert n.fast is None
 
 
-def test_bad_question_lesson_uses_override_text(tmp_path):
-    prompts.set_prompt(tmp_path, "fast_failed_lesson", "broke: {error}")
+def test_bad_question_clears_the_question_and_adds_no_lesson():
     n = notebook()
-    FastLoop(FakeDecider([0.9, 0.1]), data_dir=tmp_path).step(n, {})  # hp address not in memory
-    (lesson,) = [e for e in n.entries.values() if e.kind == "lesson"]
-    assert lesson.text.startswith("broke: ")
+    before = dict(n.entries)
+    out = FastLoop(FakeDecider([0.9, 0.1])).step(n, {})  # hp address not in memory
+    assert n.fast is None and n.entries == before
+    assert out.press is None and out.handback.startswith("bad question: ")

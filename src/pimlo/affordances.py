@@ -16,7 +16,6 @@ MAX_SCREENS = 5000  # past this, the least recently used screens are forgotten
 MAX_ACTIONS = 16  # per screen; past this, its least recently used press set is forgotten
 MAX_KEY_PRESSES = 4  # a press set longer than this is cut to its first 4 presses
 SHOW_ACTIONS = 8  # press sets shown in the prompt line, most recent first
-MARK_MIN = 5  # a button that did nothing this many times on a screen, and nothing else ever, contradicts an entry naming it
 OUTCOMES = ("new", "other", "changed", "nothing")
 OUTCOME_WORDS = {
     "new": "a new screen",
@@ -239,35 +238,3 @@ def prompt_line(stats: Sequence[ActionStats], buttons: Sequence[str], template: 
     return prompts.fill(template, {"actions": actions, "untried": _untried(stats, buttons)})
 
 
-def _worked(s: ActionStats) -> bool:
-    return bool(s.counts["new"] or s.counts["other"] or s.counts["changed"])
-
-
-def prompt_line_untried_first(stats: Sequence[ActionStats], buttons: Sequence[str], template: str) -> str | None:
-    """The affordance line worded so the press sets that only ever did nothing are counted, not named
-    (naming a button can prime a small model to press it again). None when stats is empty.
-    untried = as in prompt_line (_untried). worked = the stats (given order) with any "new", "other" or
-    "changed" count; actions = "; ".join over the first SHOW_ACTIONS of them, formatted exactly as in
-    prompt_line (all non-zero outcomes, including "nothing changed"), or "none". nothing = str(number of
-    stats, over ALL stats, whose only non-zero outcome is "nothing")."""
-    if not stats:
-        return None
-    worked = [s for s in stats if _worked(s)]
-    actions = "; ".join(_action_text(s) for s in worked[:SHOW_ACTIONS]) or "none"
-    nothing = sum(1 for s in stats if s.counts["nothing"] and not _worked(s))
-    return prompts.fill(template, {"untried": _untried(stats, buttons), "actions": actions,
-                                   "nothing": str(nothing)})
-
-
-def contradicted(stats: Sequence[ActionStats], buttons: Sequence[str], n: int = MARK_MIN) -> dict[str, int]:
-    """Buttons whose single-button press set on this screen (a stat whose key is exactly the button name,
-    e.g. "SELECT") led to "nothing" at least n times and never to "new", "other" or "changed":
-    {button: its nothing count}, with keys in `buttons` order. Combination keys ("A+B", "A then B") never
-    count."""
-    by_key = {s.key: s for s in stats}
-    out: dict[str, int] = {}
-    for b in buttons:
-        s = by_key.get(b)
-        if s is not None and s.counts["nothing"] >= n and not _worked(s):
-            out[b] = s.counts["nothing"]
-    return out

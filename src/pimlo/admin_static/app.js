@@ -853,13 +853,9 @@
   const RUN_SETTINGS = [
     { name: "memory_diffs", label: "Memory changes", helper: "Memory changes shown to pimlo each turn" },
     { name: "affordances", label: "Button effects", helper: "What each button did on this screen before, shown to pimlo" },
-    { name: "rules_reminder", label: "Rules on new screens", helper: "On a screen pimlo has never seen, its rules are quoted before it chooses" },
     { name: "goal_staleness", label: "Stale goal nudge", helper: "After 3 stuck spells under one goal, pimlo is asked to pick a different goal" },
     { name: "repeat_presses", label: "Repeat presses", helper: "pimlo may repeat a press up to 16 times; repeats stop when the screen stops changing" },
-    { name: "contradiction_marks", label: "Contradiction marks", helper: "Notebook entries naming a button that did nothing on this screen 5+ times get a note saying so" },
-    { name: "affordance_untried_first", label: "Untried buttons first", helper: "The button-effects line leads with untried buttons and counts, without naming, the presses that did nothing" },
     { name: "movement_summary", label: "Movement summary", helper: "The turn prompt says how far the view scrolled, in grid cells, over the last 10 turns and since the goal was set" },
-    { name: "forced_explore", label: "Forced exploration (owner review)", helper: "After every 4th turn on one screen, the harness taps one button pimlo has not pressed on its own there; it can make choices pimlo did not intend" },
     { name: "button_labels_note", label: "Button names are labels", helper: "The brief says button names are only labels, so each button should be tested" },
     { name: "show_removed", label: "Recently removed entries", helper: "Under the notebook, pimlo sees the last 5 entries that left it, how and when" },
     { name: "halve_keeps_start", label: "Halving keeps 2 votes", helper: "A stuck halving never lowers a notebook entry below the 2 votes it started with" },
