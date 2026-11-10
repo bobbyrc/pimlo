@@ -2,8 +2,8 @@
 
 Reports play time, milestones reached, areas, stuck trips per hour, escalations, turn failures,
 turn latency, the share of turns that press nothing, notebook size and vote totals, and how often
-a thought or a notebook entry copies an earlier one. Reads progress.json, events.jsonl and
-notebook.json from RUN_DIR; a missing or damaged file counts as empty. --jsonl appends the
+a thought or a notebook entry copies an earlier one. Reads progress.json, progress.jsonl,
+events.jsonl and notebook.json from RUN_DIR; a missing or damaged file counts as empty. --jsonl appends the
 snapshot to a file you name and never writes into RUN_DIR.
 
 Usage:
@@ -59,6 +59,27 @@ def _events(path):
     return out
 
 
+def _tiles(path):  # distinct (map_id, x, y) over progress.jsonl lines; ints only
+    seen = set()
+    try:
+        f = open(path, encoding="utf-8", errors="replace")
+    except OSError:
+        return 0
+    with f:
+        for line in f:
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            st = e.get("state") if isinstance(e, dict) else None
+            if not isinstance(st, dict):
+                continue
+            k = (st.get("map_id"), st.get("x"), st.get("y"))
+            if all(type(v) is int for v in k):
+                seen.add(k)
+    return len(seen)
+
+
 def _kind(e):
     k = e.get("kind")
     return REN.get(k, k) if isinstance(k, str) else None
@@ -107,6 +128,11 @@ def snapshot(run_dir, label=None):
 
     escalations = sum(_kind(e) == "escalate" for e in events)
     turn_failures = sum(_kind(e) == "turn_failed" for e in events)
+    timeouts = sum(
+        _kind(e) == "turn_failed"
+        and any(w in str(e.get("error") or "").lower() for w in ("timed out", "timeout"))
+        for e in events
+    )
 
     lat = [e["latency_s"] for e in turns if _num(e.get("latency_s"))]
     latency_median_s = round(statistics.median(lat), 1) if lat else None
@@ -162,12 +188,16 @@ def snapshot(run_dir, label=None):
         "steps": totals.get("steps"),
         "milestones": milestones,
         "areas": sum(isinstance(a.get("reached"), dict) for a in _dicts(prog.get("areas"))),
+        "tiles": _tiles(os.path.join(run_dir, "progress.jsonl")),
         "location": "; ".join(f"{d.get('label')}: {d.get('value')}" for d in _dicts(prog.get("display"))),
         "hours": hours,
         "stuck_per_h": stuck_per_h,
         "escalations_per_h": rate(escalations),
         "escalations": escalations,
         "turn_failures": turn_failures,
+        "turn_failures_per_h": rate(turn_failures),
+        "timeouts": timeouts,
+        "timeouts_per_h": rate(timeouts),
         "latency_median_s": latency_median_s,
         "latency_p90_s": latency_p90_s,
         "no_press_share": no_press_share,
@@ -197,9 +227,10 @@ def render(snap):
     return "\n".join([
         f"### {snap['label']} at {snap['play']} play (turns {_v(snap['turns'])})",
         f"- milestones: {ms}",
-        f"- areas {snap['areas']}, steps {_v(snap['steps'])}, location: {snap['location']}",
+        f"- areas {snap['areas']}, tiles {snap['tiles']}, steps {_v(snap['steps'])}, location: {snap['location']}",
         f"- stuck/h: {stuck}; escalations/h {snap['escalations_per_h']:.1f} ({snap['escalations']}); "
-        f"turn failures {snap['turn_failures']}",
+        f"turn failures {snap['turn_failures']} ({snap['turn_failures_per_h']:.1f}/h), "
+        f"timeouts {snap['timeouts']} ({snap['timeouts_per_h']:.1f}/h)",
         f"- latency median {_s(snap['latency_median_s'])} p90 {_s(snap['latency_p90_s'])}; "
         f"no-press {_pct(snap['no_press_share'])}; entries {snap['entries']}, "
         f"mean votes {_v(snap['mean_votes'])}; near-copy thoughts {_pct(snap['thought_near_copy'])}, "
@@ -234,11 +265,17 @@ def selftest():
                   for i, (th, b, lat) in enumerate(turns)]
         events += [{"t": 10.0, "kind": "stuck", "reason": "repeat"},
                    {"t": 11.0, "kind": "stuck", "reason": "goal"},
-                   {"t": 12.0, "kind": "escalate"}]
+                   {"t": 12.0, "kind": "escalate"},
+                   {"t": 13.0, "kind": "turn_failed", "error": "planner: timed out after 180s"},
+                   {"t": 14.0, "kind": "turn_failed", "error": "HTTP 500"}]
         with open(os.path.join(d, "events.jsonl"), "w", encoding="utf-8") as f:
             for e in events:
                 f.write(json.dumps(e) + "\n")
             f.write("not json\n")
+        with open(os.path.join(d, "progress.jsonl"), "w", encoding="utf-8") as f:
+            for line in ({"state": {"map_id": 1, "x": 2, "y": 3}}, {"state": {"map_id": 1, "x": 2, "y": 3}},
+                         {"state": {"map_id": 1, "x": 2, "y": 4}}, {"t": 1.0}):
+                f.write(json.dumps(line) + "\n")
         _write(os.path.join(d, "notebook.json"), {"entries": [
             {"id": "l1", "kind": "lesson", "text": "Press A at the door to open it", "votes": 4},
             {"id": "l2", "kind": "lesson", "text": "Press A at the door to open it now", "votes": 2},
@@ -257,6 +294,10 @@ def selftest():
         assert s["mean_votes"] == 4.0, s["mean_votes"]
         assert s["thought_near_copy"] == round(1 / 3, 3), s["thought_near_copy"]
         assert s["notebook_near_copy"] == round(2 / 3, 3), s["notebook_near_copy"]
+        assert s["tiles"] == 2, s["tiles"]
+        assert s["turn_failures"] == 2, s["turn_failures"]
+        assert s["timeouts"] == 1, s["timeouts"]
+        assert s["timeouts_per_h"] == 0.5, s["timeouts_per_h"]
         render(s)
     print("selftest ok")
 
