@@ -554,3 +554,22 @@ def test_rom_power_on_to_new_game_intro_is_never_a_game_state(tmp_path):
     assert 38 in seen_maps, (
         f"intro never reached map 38; seen maps: {sorted(set(seen_maps))}"
     )
+
+
+def test_starter_dex_page_is_not_a_second_pokemon():
+    mem = _mem()
+    mem[SYMBOLS["wCurMap"]] = 40  # Oak's lab
+    mem[SYMBOLS["wPokedexOwned"]] = 0b01001011  # StarterDex: 4 starters owned, no starter yet
+    r = probe(mem)
+    assert r["state"]["dex_owned"] == 4
+    assert "second_mon" not in r["reached"]
+
+
+def test_second_pokemon_after_the_starter():
+    mem = _mem()
+    _set_event(mem, "EVENT_GOT_STARTER")
+    mem[SYMBOLS["wPokedexOwned"]] = 0b00001001  # 2 owned
+    assert "second_mon" in probe(mem)["reached"]
+
+    mem[SYMBOLS["wPokedexOwned"]] = 0b00001000  # 1 owned
+    assert "second_mon" not in probe(mem)["reached"]

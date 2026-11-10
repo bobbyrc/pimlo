@@ -18,6 +18,7 @@ from pimlo.games.pokemon_red.progress import (
 )
 from pimlo.games.pokemon_red.tables import EVENT_FLAGS, SYMBOLS
 from pimlo.progress import (
+    CONFIRM_PROBES,
     MAX_NEW_MILESTONES,
     PROBE_EVERY_FRAMES,
     SUSPECT_CONFIRM_PROBES,
@@ -28,6 +29,7 @@ from pimlo.progress import (
 
 STATES = Path(__file__).parent / "states"
 FIXTURE = Path(__file__).parent / "fixtures" / "night1_boot_progress.jsonl"
+FIXTURE_STARTER_DEX = Path(__file__).parent / "fixtures" / "gemma_starter_dex_progress.jsonl"
 
 
 class Clock:
@@ -79,6 +81,23 @@ def _in_game():
     return mem
 
 
+def _ram_from_sample(state, owned_byte, got_starter):
+    """RAM that reads back as a progress.jsonl sample: map, position, dex and, optionally, a starter."""
+    mem = _in_game()
+    mem[SYMBOLS["wCurMap"]] = state["map_id"]
+    mem[SYMBOLS["wXCoord"]] = state["x"]
+    mem[SYMBOLS["wYCoord"]] = state["y"]
+    mem[SYMBOLS["wPokedexOwned"]] = owned_byte
+    if got_starter:
+        flag = EVENT_FLAGS["EVENT_GOT_STARTER"]
+        mem[SYMBOLS["wEventFlags"] + flag // 8] |= 1 << (flag % 8)
+        mem[SYMBOLS["wPartyCount"]] = 1
+        mem[SYMBOLS["wPartySpecies"]] = 0xB0  # Charmander
+        mem[SYMBOLS["wPartySpecies"] + 1] = 0xFF
+        mem[SYMBOLS["wPokedexSeen"]] = owned_byte
+    return mem
+
+
 def _history(tmp_path):
     path = tmp_path / "progress.jsonl"
     if not path.exists():
@@ -123,7 +142,7 @@ def test_boot_sequence_records_nothing_until_the_game_starts(tmp_path):
     mem[SYMBOLS["wPartySpecies"]] = 0xB0  # Charmander
     mem[SYMBOLS["wPartySpecies"] + 1] = 0xFF
     mem[SYMBOLS["wCurMap"]] = 40  # Oak's lab
-    frame = _feed(c, frame, mem, 1)
+    frame = _feed(c, frame, mem, CONFIRM_PROBES)
     assert _reached(c) == {"got_starter"}
     assert _area_ids(c) == ["38", "40"]
 
@@ -252,3 +271,44 @@ def test_rom_power_on_then_saved_games(tmp_path):
 
     c.flush()
     assert not any(line.get("kind") == SUSPECT_KIND for line in _history(run_dir))
+
+
+def test_gemma_starter_dex_replay_records_no_second_pokemon(tmp_path):
+    lines = [json.loads(line) for line in FIXTURE_STARTER_DEX.read_text(encoding="utf-8").splitlines()]
+    assert [line["state"]["dex_owned"] for line in lines] == [0, 4, 1]
+    assert [len(line["state"]["party"]) for line in lines] == [0, 0, 1]
+
+    before = _ram_from_sample(lines[0]["state"], 0, False)
+    dex_page = _ram_from_sample(lines[1]["state"], 0b01001011, False)
+    after = _ram_from_sample(lines[2]["state"], 0b00001000, True)
+    assert probe(before)["state"]["dex_owned"] == 0
+    assert probe(dex_page)["state"]["dex_owned"] == 4
+    assert probe(after)["state"]["dex_owned"] == 1
+    assert probe(after)["state"]["party"][0]["species"] == "Charmander"
+
+    c = _collector(tmp_path, Clock())
+    frame = _feed(c, 0, before, 5)
+    frame = _feed(c, frame, dex_page, 200)  # the dex page can stay up for seconds
+    _feed(c, frame, after, 5)
+    assert "second_mon" not in _reached(c)
+    assert "got_starter" in _reached(c)
+
+    c.flush()
+    doc = json.loads((tmp_path / "progress.json").read_text(encoding="utf-8"))
+    second = next(m for m in doc["milestones"] if m["id"] == "second_mon")
+    assert second["reached"] is None
+
+
+def test_single_transient_read_is_not_stamped(tmp_path):
+    bad = _in_game()
+    flag = EVENT_FLAGS["EVENT_BEAT_BROCK"]
+    bad[SYMBOLS["wEventFlags"] + flag // 8] |= 1 << (flag % 8)
+
+    c = _collector(tmp_path, Clock())
+    frame = _feed(c, 0, _in_game(), 3)
+    frame = _feed(c, frame, bad, 1)
+    frame = _feed(c, frame, _in_game(), 3)
+    assert "brock" not in _reached(c)
+
+    _feed(c, frame, bad, CONFIRM_PROBES)
+    assert "brock" in _reached(c)
