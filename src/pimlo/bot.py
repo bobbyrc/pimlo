@@ -1,7 +1,7 @@
 """Bot orchestrator: game thread + slow turns on a worker thread + fast presses between them.
 
 Time-based settings (turn_every_s, snapshot_every_s, duration) are measured in game time
-(frames / FPS) so a fast-mode run behaves like a real-time one; backoff is wall time.
+(frames / the console's frame rate) so a fast-mode run behaves like a real-time one; backoff is wall time.
 Knows nothing about any game.
 """
 
@@ -26,7 +26,8 @@ import numpy as np
 
 from pimlo.affordances import Affordances, action_key, outcome, pressed_buttons
 from pimlo.screen import grid_png
-from pimlo.runtime import FPS, GameLoop, GameLoopError
+from pimlo.runtime import GameLoop, GameLoopError
+from pimlo.runs import find_game, game_roots
 from pimlo.history import HistoryArchive
 from pimlo.screens import ScreenMemory, fingerprint
 from pimlo import run_settings
@@ -39,7 +40,6 @@ from pimlo.slow_brain import PRESS_HISTORY_TURNS, TurnInput, Turn, serve_reads
 from pimlo.stuck import StuckFlag
 
 KEEP_SNAPSHOTS = 3
-SETTLE_FRAMES = 30  # every turn (unless the fast loop is active) waits this many frames so its screenshot shows what the presses did (games take 5-25 frames to react; docs/measurements/2026-11-av-sync.md)
 EVENTS_MAX_BYTES = 50_000_000
 BACKOFF_START_S, BACKOFF_MAX_S = 5.0, 60.0
 OPERATOR_FILE, OPERATOR_LOAD = "operator.jsonl", 50  # the operator chat log, and how much of it is loaded
@@ -73,6 +73,7 @@ class Bot:
                  frame_sink: Callable[[np.ndarray], None] | None = None,
                  audio_sink: Callable[[np.ndarray], None] | None = None,
                  progress_probe=None):
+        self.platform = emu.platform  # the console's buttons, timing, grid and memory map, from the running core
         self.slow_brain, self.fast_loop = slow_brain, fast_loop
         self.run_dir = Path(run_dir)
         root = getattr(getattr(slow_brain, "settings", None), "history_dir", None)
@@ -80,10 +81,10 @@ class Bot:
         self._turn_frame = None  # the frame a running turn's prompt was built from, for the archive
         self.progress = ProgressCollector(
             self.run_dir, progress_probe,
-            on_error=lambda msg: self._event_quiet("progress_failed", error=msg))
+            on_error=lambda msg: self._event_quiet("progress_failed", error=msg), fps=self.platform.fps)
         self.turn_every_s, self.snapshot_every_s = turn_every_s, snapshot_every_s
         self.loop = GameLoop(emu, realtime=realtime, audio_sink=audio_sink)
-        self.notebook = Notebook()
+        self.notebook = Notebook(platform=self.platform)
         self.stuck = stuck or StuckFlag()
         self.frame_sink = frame_sink
         self._cmds: queue.SimpleQueue = queue.SimpleQueue()
@@ -163,7 +164,7 @@ class Bot:
             last_snapshot_t = self._now()
             while not self._stop.is_set():
                 obs = self.loop.latest()
-                t = obs.frame_no / FPS
+                t = obs.frame_no / self.platform.fps
                 if duration_s is not None and t >= duration_s:
                     break
                 self._tick(obs, t)
@@ -193,7 +194,7 @@ class Bot:
 
     # -- internals ------------------------------------------------------------------------
     def _now(self) -> float:
-        return self.loop.latest().frame_no / FPS
+        return self.loop.latest().frame_no / self.platform.fps
 
     def _event(self, kind: str, **fields) -> None:
         path = self.run_dir / "events.jsonl"
@@ -233,7 +234,7 @@ class Bot:
         nb = self.run_dir / "notebook.json"
         if nb.exists():
             try:
-                self.notebook = Notebook.load(nb)
+                self.notebook = Notebook.load(nb, self.platform)
             except Exception as e:
                 os.replace(nb, nb.with_name(f"notebook.json.bad-{int(time.time())}"))
                 self._event("notebook_load_failed", error=repr(e))
@@ -431,7 +432,7 @@ class Bot:
         return [dataclasses.replace(p, repeat=1) if p.repeat != 1 else p for p in presses]
 
     def _settled(self, obs) -> bool:
-        """True once the press queue has been empty for SETTLE_FRAMES frames. Counting from the
+        """True once the press queue has been empty for the platform's settle frames (half a second: games take 5-25 frames to show a press; docs/measurements/2026-11-av-sync.md). Counting from the
         frame the bot first saw it empty also covers the game thread popping the last frame
         before stepping it."""
         if self.loop.pending():
@@ -439,7 +440,7 @@ class Bot:
             return False
         if self._idle_from is None:
             self._idle_from = obs.frame_no
-        return obs.frame_no - self._idle_from >= SETTLE_FRAMES
+        return obs.frame_no - self._idle_from >= self.platform.settle_frames
 
     def _track_running_turn(self, obs) -> None:
         if self._turn_future is None:
@@ -514,7 +515,7 @@ class Bot:
         try:
             png = self.run_dir / "turn.png"
             tmp = png.with_name("turn.tmp.png")
-            tmp.write_bytes(grid_png(obs.frame))
+            tmp.write_bytes(grid_png(obs.frame, every=self.platform.grid_px))
             os.replace(tmp, png)
         except Exception as e:  # the debug image must not stop the turn
             self._event_quiet("turn_png_failed", error=repr(e))
@@ -535,13 +536,14 @@ class Bot:
             self.dwell.add(t, *spot)
         inp = TurnInput(
             obs=obs,
+            platform=self.platform,
             previous_memory=self._prev_turn_memory,
             recent_memory=list(self._recent),
             notebook=copy.deepcopy(self.notebook),  # the fast loop may edit ours while the turn runs
             actions=list(self._actions),
             screen_changed=screen_changed,
             stuck=stuck,
-            read_results=serve_reads(memory, self._reads),
+            read_results=serve_reads(memory, self._reads, self.platform.address_digits),
             feedback=self._feedback,
             recent_turns=list(self._turns),
             operator_new=[e["text"] for e in new],
@@ -655,7 +657,15 @@ class Bot:
 
 
 def _integration_dir(s, integration_dir: Path | None) -> Path:
-    return integration_dir or Path(__file__).parent / "games" / "pokemon_red" / "integration" / s.game
+    """The game's integration folder: the one given, else the folder named after s.game in the integration roots."""
+    if integration_dir is not None:
+        return integration_dir
+    game = find_game(s.game, s.rom_path.parent)
+    if game is None:
+        from pimlo.emulator import RomError
+
+        raise RomError(f"no integration folder named {s.game!r} in {[str(r) for r in game_roots()]}")
+    return game.integration_dir
 
 
 def build_parts(s, no_laya: bool, integration_dir: Path | None = None):
@@ -670,7 +680,7 @@ def build_parts(s, no_laya: bool, integration_dir: Path | None = None):
     if not no_laya:
         from pimlo.fast_loop import FastLoop
         from pimlo.laya_client import Decider
-        fast_loop = FastLoop(Decider(s.laya_bundle))
+        fast_loop = FastLoop(Decider(s.laya_bundle), emu.platform)
     return emu, SlowBrain(client, s), fast_loop
 
 

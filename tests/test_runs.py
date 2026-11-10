@@ -7,7 +7,7 @@ import os
 import pytest
 
 from pimlo import runs
-from pimlo.runs import RunStore, list_games
+from pimlo.runs import RunStore, find_game, game_roots, list_games
 
 
 def make_integration(root, game_id, sha=None):
@@ -404,3 +404,15 @@ def test_current_is_none_when_pointer_names_missing_run(tmp_path):
     store.runs_dir.mkdir(parents=True)
     (store.runs_dir / "current").write_text("gone-20260101-000000")
     assert store.current() is None
+
+
+def test_find_game_uses_the_integration_roots(tmp_path, monkeypatch):
+    monkeypatch.setattr(runs, "game_roots", lambda: [tmp_path / "root"])
+    make_integration(tmp_path / "root" / "x", "Foo-Genesis", sha="ab" * 20)
+    assert find_game("Foo-Genesis", tmp_path / "roms").integration_dir == tmp_path / "root" / "x" / "Foo-Genesis"
+    assert find_game("Nope-Genesis", tmp_path / "roms") is None
+
+
+def test_game_roots_include_bundled_data():
+    assert game_roots()[1].name == "data"
+    assert (game_roots()[1] / "stable" / "Airstriker-Genesis-v0" / "rom.sha").exists()

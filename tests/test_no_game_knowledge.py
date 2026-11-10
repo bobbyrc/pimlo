@@ -55,9 +55,6 @@ def test_no_game_words_in_model_text(name):
     path = SRC / name
     hits = []
     for lineno, line in enumerate(path.read_text().splitlines(), 1):
-        # REGIONS["GameBoy"] is the platform table, owned by the platform-profile refactor
-        if name == "notebook.py" and "GameBoy" in line:
-            continue
         found = sorted({m.group(1).lower() for m in pattern.finditer(line)})
         for word in found:
             hits.append(f"{name}:{lineno}: {word}: {line.strip()}")
@@ -71,14 +68,12 @@ CONSOLE_NAMES = re.compile(
 )
 # Where a console may be named: game data, the core adapter's memory-map table, deployment config.
 CONSOLE_OK = {"games", "emulator.py", "config.py"}
-# Still carry compatibility names until the Platform is wired through them (phase B removes these).
-PHASE_B = {"memory.py", "notebook.py", "runtime.py", "experiments"}
 TEXT_SUFFIXES = {".py", ".js", ".html", ".css", ".txt", ".md", ".json"}
 
 CONSOLE_FILES = sorted(
     p for p in SRC.rglob("*")
     if p.is_file() and p.suffix in TEXT_SUFFIXES and "__pycache__" not in p.parts
-    and p.relative_to(SRC).parts[0] not in CONSOLE_OK | PHASE_B
+    and p.relative_to(SRC).parts[0] not in CONSOLE_OK
 )
 
 

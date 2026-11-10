@@ -18,13 +18,12 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-import pimlo
 from pimlo import admin, bot as botmod, prompts, run_settings
 from pimlo.audiobus import AudioBus
 from pimlo.config import load_settings
 from pimlo.framebus import FrameBus
 from pimlo.progress import load_probe
-from pimlo.runs import Game, RunStore, list_games
+from pimlo.runs import Game, RunStore, game_roots, list_games
 from pimlo.runtime import GameLoopError
 
 log = logging.getLogger("pimlo.service")
@@ -45,9 +44,7 @@ def STREAMER_CMD(run_dir: Path, encoder: str) -> list[str]:
 
 
 def _games(s):
-    import stable_retro
-    roots = [Path(pimlo.__file__).parent / "games", Path(stable_retro.__file__).parent / "data"]
-    return list_games(s.rom_path.parent, roots)  # PIMLO_ROM_PATH names the ROM, its folder is searched
+    return list_games(s.rom_path.parent, game_roots())  # PIMLO_ROM_PATH names the ROM, its folder is searched
 
 
 def _unplayable(games: dict[str, Game], game_id: str) -> str | None:

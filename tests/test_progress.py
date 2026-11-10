@@ -10,7 +10,6 @@ from pimlo.progress import (CONFIRM_PROBES, PROBE_EVERY_FRAMES, SUSPECT_CONFIRM_
                             SUSPECT_KIND, V1_NAMES, WRITE_EVERY_S, Counts, Probe, ProgressCollector,
                             count_events, event_kind, load_probe, read_events, upgrade_progress,
                             upgrade_sample)
-from pimlo.runtime import FPS
 
 DATA = Path(__file__).parent / "data"
 
@@ -100,7 +99,7 @@ def test_load_probe_imports_the_declared_module(tmp_path, monkeypatch):
 
 def test_first_observe_writes_all_keys(tmp_path):
     box = {"r": {}}
-    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock())
+    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock(), fps=59.7275)
     assert not (tmp_path / "progress.json").exists()  # the constructor writes nothing
     c.observe(1, {})
     doc = read_doc(tmp_path)
@@ -111,7 +110,7 @@ def test_first_observe_writes_all_keys(tmp_path):
 
 def test_no_rewrite_before_write_interval_unless_milestone(tmp_path):
     clock, box = Clock(), {"r": {}}
-    c = ProgressCollector(tmp_path, probe_of(box), clock=clock)
+    c = ProgressCollector(tmp_path, probe_of(box), clock=clock, fps=59.7275)
     c.observe(1, {})
     assert read_doc(tmp_path)["updated"] == 0.0
     clock.advance(1)
@@ -130,7 +129,7 @@ def test_no_rewrite_before_write_interval_unless_milestone(tmp_path):
 
 def test_milestone_record_has_totals_at_that_moment(tmp_path):
     clock, box = Clock(), {"r": {}}
-    c = ProgressCollector(tmp_path, probe_of(box), clock=clock)
+    c = ProgressCollector(tmp_path, probe_of(box), clock=clock, fps=59.7275)
     c.on_event("start", {})
     c.on_event("turn", {"presses": 2})
     c.on_event("turn", {"presses": 0})
@@ -149,7 +148,7 @@ def test_milestone_record_has_totals_at_that_moment(tmp_path):
 
 def test_steps_count_position_changes_but_not_the_first_observation(tmp_path):
     clock, box = Clock(), {"r": {}}
-    c = ProgressCollector(tmp_path, probe_of(box), clock=clock)
+    c = ProgressCollector(tmp_path, probe_of(box), clock=clock, fps=59.7275)
     for frame, pos in [(8, [0, 0, 0]), (16, [0, 1, 0]), (24, [0, 1, 0]), (32, [0, 1, 1])]:
         box["r"] = {"position": pos}
         c.observe(frame, {})
@@ -158,7 +157,7 @@ def test_steps_count_position_changes_but_not_the_first_observation(tmp_path):
 
 
 def test_steps_stay_null_without_a_probe(tmp_path):
-    c = ProgressCollector(tmp_path, None, clock=Clock())
+    c = ProgressCollector(tmp_path, None, clock=Clock(), fps=59.7275)
     c.observe(8, {})
     c.flush()
     doc = read_doc(tmp_path)
@@ -167,7 +166,7 @@ def test_steps_stay_null_without_a_probe(tmp_path):
 
 def test_phases_count_transitions_only(tmp_path):
     clock, box = Clock(), {"r": {}}
-    c = ProgressCollector(tmp_path, probe_of(box), clock=clock)
+    c = ProgressCollector(tmp_path, probe_of(box), clock=clock, fps=59.7275)
     for i, phase in enumerate(["overworld", "overworld", "wild_battle", "overworld"], 1):
         box["r"] = {"phase": phase}
         c.observe(i * PROBE_EVERY_FRAMES, {})
@@ -177,7 +176,7 @@ def test_phases_count_transitions_only(tmp_path):
 
 def test_areas_in_first_visit_order_without_duplicates(tmp_path):
     clock, box = Clock(), {"r": {}}
-    c = ProgressCollector(tmp_path, probe_of(box), clock=clock)
+    c = ProgressCollector(tmp_path, probe_of(box), clock=clock, fps=59.7275)
     frame = PROBE_EVERY_FRAMES
     for area in ["1", "2", "1", "3"]:
         box["r"] = {"area": {"id": area, "label": f"Area {area}"}}
@@ -195,7 +194,7 @@ def test_probe_error_is_reported_once_and_play_totals_continue(tmp_path):
         raise ValueError("boom")
 
     c = ProgressCollector(tmp_path, Probe(fn=boom, catalog=CAT), on_error=errors.append,
-                          clock=Clock())
+                          clock=Clock(), fps=59.7275)
     c.on_event("turn", {"presses": 1})
     c.observe(PROBE_EVERY_FRAMES, {})
     c.observe(3 * PROBE_EVERY_FRAMES, {})
@@ -209,7 +208,7 @@ def test_probe_error_is_reported_once_and_play_totals_continue(tmp_path):
 
 def test_restore_keeps_milestones_areas_steps_and_adds_new_counts(tmp_path):
     clock, box = Clock(), {"r": {}}
-    c1 = ProgressCollector(tmp_path, probe_of(box), clock=clock)
+    c1 = ProgressCollector(tmp_path, probe_of(box), clock=clock, fps=59.7275)
     c1.on_event("start", {})
     clock.advance(100)
     c1.on_event("turn", {"presses": 4})
@@ -221,7 +220,7 @@ def test_restore_keeps_milestones_areas_steps_and_adds_new_counts(tmp_path):
     c1.flush()
 
     clock.t = 200.0  # a new process
-    c2 = ProgressCollector(tmp_path, probe_of({"r": {"position": [5, 5, 5]}}), clock=clock)
+    c2 = ProgressCollector(tmp_path, probe_of({"r": {"position": [5, 5, 5]}}), clock=clock, fps=59.7275)
     c2.on_event("start", {})
     clock.advance(50)
     c2.observe(16, {})  # the first position of this process is not a step
@@ -238,10 +237,10 @@ def test_restore_keeps_milestones_areas_steps_and_adds_new_counts(tmp_path):
 
 def test_restore_without_probe_keeps_reached_milestones(tmp_path):
     clock, box = Clock(), {"r": {"reached": ["first_badge"]}}
-    first = ProgressCollector(tmp_path, probe_of(box), clock=clock)
+    first = ProgressCollector(tmp_path, probe_of(box), clock=clock, fps=59.7275)
     observe_each(first, PROBE_EVERY_FRAMES, CONFIRM_PROBES)
     first.flush()
-    c = ProgressCollector(tmp_path, None, clock=clock)
+    c = ProgressCollector(tmp_path, None, clock=clock, fps=59.7275)
     c.flush()
     m = read_doc(tmp_path)["milestones"]
     assert m[0]["id"] == "first_badge" and m[0]["reached"] is not None
@@ -253,26 +252,36 @@ def test_bootstrap_from_events_when_no_progress_file(tmp_path):
         {"t": 1050.0, "kind": "turn", "presses": 2},
         {"t": 1100.0, "kind": "turn", "presses": 1},
     ])
-    c = ProgressCollector(tmp_path, None, clock=Clock(1100.0))
+    c = ProgressCollector(tmp_path, None, clock=Clock(1100.0), fps=59.7275)
     c.flush()
     t = read_doc(tmp_path)["totals"]
     assert t["turns"] == 2 and t["presses"] == 3
     assert t["emulated_estimated"] is True
-    assert t["frames"] == round(100.0 * FPS)
+    assert t["frames"] == round(100.0 * 59.7275)
+
+
+def test_frames_estimate_uses_platform_fps(tmp_path):
+    write_events(tmp_path / "events.jsonl", [
+        {"t": 1000.0, "kind": "start"},
+        {"t": 1100.0, "kind": "turn", "presses": 1},
+    ])
+    c = ProgressCollector(tmp_path, None, clock=Clock(1100.0), fps=50.0)
+    c.flush()
+    assert read_doc(tmp_path)["totals"]["frames"] == 5000
 
 
 def test_corrupt_progress_file_is_treated_as_missing(tmp_path):
     write_events(tmp_path / "events.jsonl", [{"t": 1.0, "kind": "start"},
                                              {"t": 2.0, "kind": "turn", "presses": 0}])
     (tmp_path / "progress.json").write_text("{not json")
-    c = ProgressCollector(tmp_path, None, clock=Clock(2.0))
+    c = ProgressCollector(tmp_path, None, clock=Clock(2.0), fps=59.7275)
     c.flush()
     assert read_doc(tmp_path)["totals"]["turns"] == 1
 
 
 def test_history_lines_are_appended_and_parse(tmp_path):
     (tmp_path / "progress.jsonl").write_text('{"t": 0, "earlier": true}\n')  # an earlier run's line
-    c = ProgressCollector(tmp_path, None, clock=Clock())
+    c = ProgressCollector(tmp_path, None, clock=Clock(), fps=59.7275)
     c.flush()
     c.flush()
     lines = (tmp_path / "progress.jsonl").read_text().splitlines()
@@ -292,7 +301,7 @@ def test_write_failure_never_raises_and_reports_once(tmp_path, monkeypatch):
 
     monkeypatch.setattr(os, "replace", no_replace)
     (tmp_path / "progress.jsonl").mkdir()  # appending to a directory fails with an OSError
-    c = ProgressCollector(tmp_path, None, on_error=errors.append, clock=Clock())
+    c = ProgressCollector(tmp_path, None, on_error=errors.append, clock=Clock(), fps=59.7275)
     c.observe(8, {})
     c.flush()
     assert len(errors) == 2  # one for progress.json, one for progress.jsonl
@@ -300,7 +309,7 @@ def test_write_failure_never_raises_and_reports_once(tmp_path, monkeypatch):
 
 
 def test_on_event_tolerates_odd_fields(tmp_path):
-    c = ProgressCollector(tmp_path, None, clock=Clock())
+    c = ProgressCollector(tmp_path, None, clock=Clock(), fps=59.7275)
     c.on_event("turn", {"presses": None})
     c.on_event("turn", {"presses": "3"})
     c.on_event("turn", {"presses": True})
@@ -314,7 +323,7 @@ def _assert_broken_declaration_keeps_totals(tmp_path):
     p = load_probe(tmp_path)
     assert p is not None and p.catalog == []  # a failing probe, not a crash
     errors = []
-    c = ProgressCollector(tmp_path, p, on_error=errors.append, clock=Clock())
+    c = ProgressCollector(tmp_path, p, on_error=errors.append, clock=Clock(), fps=59.7275)
     c.on_event("turn", {"presses": 1})
     c.observe(PROBE_EVERY_FRAMES, {})
     doc = read_doc(tmp_path)
@@ -357,7 +366,7 @@ def test_non_iterable_catalog_gives_failing_probe(tmp_path, monkeypatch):
     (tmp_path / "progress_probe.json").write_text('{"module": "bad_catalog_probe_mod"}')
     monkeypatch.syspath_prepend(str(tmp_path))
     p = load_probe(tmp_path)
-    c = ProgressCollector(tmp_path, p, clock=Clock())
+    c = ProgressCollector(tmp_path, p, clock=Clock(), fps=59.7275)
     c.observe(PROBE_EVERY_FRAMES, {})
     assert "failed to load" in read_doc(tmp_path)["probe_error"]
 
@@ -372,7 +381,7 @@ def test_catalog_kept_after_probe_is_disabled(tmp_path):
         return {}
 
     c = ProgressCollector(tmp_path, Probe(fn=flaky, catalog=CAT),
-                          on_error=lambda msg: None, clock=Clock())
+                          on_error=lambda msg: None, clock=Clock(), fps=59.7275)
     c.observe(PROBE_EVERY_FRAMES, {})
     c.observe(2 * PROBE_EVERY_FRAMES, {})  # raises here; the probe is disabled
     c.flush()
@@ -402,7 +411,7 @@ def test_count_events_mixed_fixture(tmp_path):
 
 def test_collector_bootstraps_from_mixed_events(tmp_path):
     shutil.copy(DATA / "events_mixed.jsonl", tmp_path / "events.jsonl")
-    ProgressCollector(tmp_path, None, clock=Clock(2007.0)).flush()
+    ProgressCollector(tmp_path, None, clock=Clock(2007.0), fps=59.7275).flush()
     doc = read_doc(tmp_path)
     assert doc["version"] == 2
     assert doc["totals"]["turns"] == 3 and doc["totals"]["turn_failures"] == 2
@@ -449,7 +458,7 @@ def test_collector_upgrades_live_v1_file(tmp_path):
     old = json.loads(before)
     catalog = [{"id": m["id"], "label": m["label"], "kind": m["kind"]} for m in old["milestones"]]
     probe = Probe(fn=lambda memory: {}, catalog=catalog)
-    c = ProgressCollector(tmp_path, probe, clock=lambda: old["updated"] + 5)
+    c = ProgressCollector(tmp_path, probe, clock=lambda: old["updated"] + 5, fps=59.7275)
     c.flush()
     new = read_doc(tmp_path)
 
@@ -496,7 +505,7 @@ def test_collector_ignores_unknown_version(tmp_path):
     write_events(tmp_path / "events.jsonl", [{"t": 1.0, "kind": "start"},
                                              {"t": 2.0, "kind": "turn", "presses": 0}])
     (tmp_path / "progress.json").write_text(json.dumps({"version": 3}))
-    c = ProgressCollector(tmp_path, None, clock=Clock(2.0))
+    c = ProgressCollector(tmp_path, None, clock=Clock(2.0), fps=59.7275)
     c.flush()
     assert read_doc(tmp_path)["totals"]["turns"] == 1
 
@@ -515,7 +524,7 @@ def history(run_dir):
 def test_invalid_probe_records_nothing_game_specific(tmp_path):
     box = {"r": {"valid": False, "display": [{"key": "status", "label": "Status",
                                               "value": "not started"}]}}
-    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock())
+    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock(), fps=59.7275)
     observe_each(c, PROBE_EVERY_FRAMES, 3)
     c.flush()
     doc = read_doc(tmp_path)
@@ -526,7 +535,7 @@ def test_invalid_probe_records_nothing_game_specific(tmp_path):
 
 def test_invalid_then_valid_counts_no_step_or_phase_from_the_gap(tmp_path):
     box = {"r": {}}
-    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock())
+    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock(), fps=59.7275)
     box["r"] = {"position": [1, 1, 1], "phase": "a"}
     c.observe(PROBE_EVERY_FRAMES, {})
     box["r"] = {"valid": False, "display": []}
@@ -545,7 +554,7 @@ def test_invalid_then_valid_counts_no_step_or_phase_from_the_gap(tmp_path):
 
 def test_totals_keep_counting_while_invalid(tmp_path):
     box = {"r": {"valid": False, "display": []}}
-    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock())
+    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock(), fps=59.7275)
     c.observe(PROBE_EVERY_FRAMES, {})
     c.on_event("turn", {"presses": 2})
     c.flush()
@@ -556,7 +565,7 @@ def test_totals_keep_counting_while_invalid(tmp_path):
 def test_burst_of_milestones_is_ignored_and_logged_once(tmp_path):
     box = {"r": {"reached": ["m0", "m1", "m2", "m3", "m4"], "area": {"id": "x", "label": "X"},
                  "position": [5, 5, 5]}}
-    c = ProgressCollector(tmp_path, probe_of(box, CAT6), clock=Clock())
+    c = ProgressCollector(tmp_path, probe_of(box, CAT6), clock=Clock(), fps=59.7275)
     observe_each(c, PROBE_EVERY_FRAMES, 3)
     c.flush()
     doc = read_doc(tmp_path)
@@ -569,7 +578,7 @@ def test_burst_of_milestones_is_ignored_and_logged_once(tmp_path):
 
 def test_burst_confirmed_by_consecutive_probes_is_accepted(tmp_path):
     box = {"r": {"reached": ["m0", "m1", "m2", "m3", "m4"]}}
-    c = ProgressCollector(tmp_path, probe_of(box, CAT6), clock=Clock())
+    c = ProgressCollector(tmp_path, probe_of(box, CAT6), clock=Clock(), fps=59.7275)
     next_frame = observe_each(c, PROBE_EVERY_FRAMES, SUSPECT_CONFIRM_PROBES - 1)
     assert c.milestones == {}
     observe_each(c, next_frame, 1)
@@ -578,7 +587,7 @@ def test_burst_confirmed_by_consecutive_probes_is_accepted(tmp_path):
 
 def test_burst_interrupted_restarts_the_count(tmp_path):
     box = {"r": {"reached": ["m0", "m1", "m2", "m3", "m4"]}}
-    c = ProgressCollector(tmp_path, probe_of(box, CAT6), clock=Clock())
+    c = ProgressCollector(tmp_path, probe_of(box, CAT6), clock=Clock(), fps=59.7275)
     frame = observe_each(c, PROBE_EVERY_FRAMES, SUSPECT_CONFIRM_PROBES - 1)
     box["r"] = {}
     frame = observe_each(c, frame, 1)
@@ -591,7 +600,7 @@ def test_burst_interrupted_restarts_the_count(tmp_path):
 
 def test_up_to_max_new_milestones_at_once_is_normal(tmp_path):
     box = {"r": {"reached": ["m0", "m1", "m2"]}}
-    c = ProgressCollector(tmp_path, probe_of(box, CAT6), clock=Clock())
+    c = ProgressCollector(tmp_path, probe_of(box, CAT6), clock=Clock(), fps=59.7275)
     observe_each(c, PROBE_EVERY_FRAMES, CONFIRM_PROBES)
     assert set(c.milestones) == {"m0", "m1", "m2"}
     assert not [x for x in history(tmp_path) if x.get("kind") == SUSPECT_KIND]
@@ -599,7 +608,7 @@ def test_up_to_max_new_milestones_at_once_is_normal(tmp_path):
 
 def test_suspect_line_does_not_shift_sample_cadence(tmp_path):
     clock, box = Clock(), {"r": {}}
-    c = ProgressCollector(tmp_path, probe_of(box, CAT6), clock=clock)
+    c = ProgressCollector(tmp_path, probe_of(box, CAT6), clock=clock, fps=59.7275)
     c.observe(PROBE_EVERY_FRAMES, {})
     before = c.last_sample
     clock.advance(5)
@@ -611,7 +620,7 @@ def test_suspect_line_does_not_shift_sample_cadence(tmp_path):
 
 def test_missing_valid_key_means_valid(tmp_path):
     box = {"r": {"reached": ["m0"]}}
-    c = ProgressCollector(tmp_path, probe_of(box, CAT6), clock=Clock())
+    c = ProgressCollector(tmp_path, probe_of(box, CAT6), clock=Clock(), fps=59.7275)
     observe_each(c, PROBE_EVERY_FRAMES, CONFIRM_PROBES)
     assert set(c.milestones) == {"m0"}
 
@@ -619,7 +628,7 @@ def test_missing_valid_key_means_valid(tmp_path):
 def test_facts_and_spot_come_from_the_latest_valid_probe(tmp_path):
     fact = {"key": "location", "label": "Location", "value": "A"}
     box = {"r": {"facts": [fact], "area": {"id": "3", "label": "x"}, "xy": [5, 6]}}
-    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock())
+    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock(), fps=59.7275)
     assert c.facts == [] and c.spot is None
     c.observe(0, {})
     assert c.facts == [fact]
@@ -631,7 +640,7 @@ def test_facts_and_spot_come_from_the_latest_valid_probe(tmp_path):
 
 def test_valid_probe_without_facts_or_xy_gives_none(tmp_path):
     box = {"r": {"area": {"id": "3", "label": "x"}}}
-    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock())
+    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock(), fps=59.7275)
     c.observe(0, {})
     assert c.facts == [] and c.spot is None
 
@@ -645,7 +654,7 @@ def test_probe_that_raises_clears_facts_and_spot(tmp_path):
             raise RuntimeError("boom")
         return {"facts": [fact], "area": {"id": "3", "label": "x"}, "xy": [5, 6]}
 
-    c = ProgressCollector(tmp_path, Probe(fn=fn, catalog=CAT), on_error=lambda tb: None, clock=Clock())
+    c = ProgressCollector(tmp_path, Probe(fn=fn, catalog=CAT), on_error=lambda tb: None, clock=Clock(), fps=59.7275)
     c.observe(0, {})
     assert c.facts == [fact] and c.spot == ("3", 5, 6)
     state["fail"] = True
@@ -655,7 +664,7 @@ def test_probe_that_raises_clears_facts_and_spot(tmp_path):
 
 def test_single_probe_milestone_is_not_stamped(tmp_path):
     box = {"r": {}}
-    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock())
+    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock(), fps=59.7275)
     frame = PROBE_EVERY_FRAMES
     for result in [{}, {"reached": ["rival"]}, {}, {}]:
         box["r"] = result
@@ -667,7 +676,7 @@ def test_single_probe_milestone_is_not_stamped(tmp_path):
 
 def test_milestone_streak_broken_restarts(tmp_path):
     box = {"r": {"reached": ["rival"]}}
-    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock())
+    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock(), fps=59.7275)
     frame = observe_each(c, PROBE_EVERY_FRAMES, CONFIRM_PROBES - 1)
     box["r"] = {}
     frame = observe_each(c, frame, 1)
@@ -680,7 +689,7 @@ def test_milestone_streak_broken_restarts(tmp_path):
 
 def test_milestone_stamped_with_first_probe_of_streak(tmp_path):
     clock, box = Clock(), {"r": {}}
-    c = ProgressCollector(tmp_path, probe_of(box), clock=clock)
+    c = ProgressCollector(tmp_path, probe_of(box), clock=clock, fps=59.7275)
     c.on_event("start", {})
     clock.advance(7)
     c.on_event("turn", {"presses": 2})
@@ -698,7 +707,7 @@ def test_milestone_stamped_with_first_probe_of_streak(tmp_path):
 
 def test_invalid_probe_breaks_the_streak(tmp_path):
     box = {"r": {"reached": ["rival"]}}
-    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock())
+    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock(), fps=59.7275)
     frame = observe_each(c, PROBE_EVERY_FRAMES, CONFIRM_PROBES - 1)
     box["r"] = {"valid": False, "display": []}
     frame = observe_each(c, frame, 1)
@@ -709,7 +718,7 @@ def test_invalid_probe_breaks_the_streak(tmp_path):
 
 def test_single_probe_area_is_not_recorded(tmp_path):
     box = {"r": {}}
-    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock())
+    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock(), fps=59.7275)
     box["r"] = {"area": {"id": "1", "label": "One"}}
     frame = observe_each(c, PROBE_EVERY_FRAMES, CONFIRM_PROBES)
     box["r"] = {"area": {"id": "2", "label": "Two"}}
@@ -722,7 +731,7 @@ def test_single_probe_area_is_not_recorded(tmp_path):
 
 def test_area_stamped_with_first_probe_of_streak(tmp_path):
     clock, box = Clock(4.0), {"r": {"area": {"id": "5", "label": "Five"}}}
-    c = ProgressCollector(tmp_path, probe_of(box), clock=clock)
+    c = ProgressCollector(tmp_path, probe_of(box), clock=clock, fps=59.7275)
     frame = PROBE_EVERY_FRAMES
     for _ in range(CONFIRM_PROBES):
         frame = observe_each(c, frame, 1)

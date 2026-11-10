@@ -1454,7 +1454,7 @@
         sel.appendChild(option(g.id, g.id));
         usable.push(g.id);
       } else {
-        const o = option(g.id, g.id + " — console not supported yet");
+        const o = option(g.id, g.id + " — no emulator core for this game");
         o.disabled = true;
         sel.appendChild(o);
       }

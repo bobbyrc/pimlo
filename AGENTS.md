@@ -129,8 +129,17 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   as `Ruling Rn: what — why — cost if wrong`. Keep `tasks/todo.md` current and add to
   `tasks/lessons.md` after any correction from the owner.
 - Measurements and experiment results go in `docs/measurements/` with the exact command to rerun.
-- **Grid size:** the brief and closing line say "a faint grid every {grid_px} pixels", filled from
-  `brief.GRID_PX` (16). Temporary: the platform-profile refactor will derive it from the platform.
+- **Console facts come from the Platform** (`src/pimlo/platform.py`): the loaded stable-retro core
+  supplies the buttons, frame rate, screen size and readable memory (`emulator.MEMORY_MAPS` narrows a
+  core's map where it maps more than the game's RAM: work and high RAM on the current console).
+  Everything console-dependent is derived from it and filled into the brief (`brief.platform_values`),
+  the turn prompt and the reply schema (`slow_brain.schema(platform.buttons)`) every turn: the grid
+  every `grid_px` pixels (about 10 cells across, a multiple of 8: 16 at 160 px wide, 32 at 320), the
+  address width (`address_digits`), and every timing, chosen in seconds and converted with the core's
+  fps, rounded up: settle 0.5 s, repeat settle 0.26 s, hold up to 1 s, wait up to 2 s, a tap 0.13 s
+  (30, 16, 60, 120 and 8 frames at 59.73 fps). With no known memory map the brief says memory reads
+  are not available and read and name ops are refused. Product code never names a console
+  (`tests/test_no_game_knowledge.py`).
 
 ## Gotchas (each one cost time)
 
@@ -159,9 +168,15 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 - **Local Network privacy (macOS):** a detached or launchd-started Homebrew Python on apple gets
   `[Errno 65] No route to host` to LAN addresses. Apple's `/usr/bin/curl` is exempt, so testing
   with curl lies. Use aspen's Tailscale address, or a root LaunchDaemon (exempt).
-- **stable-retro:** the PyPI wheel has no Game Boy core (pinned source build). There is no console
-  reset that keeps cartridge RAM (`env.reset()` restores the initial state and wipes the save).
-  The bundled `start.state` is gzip-compressed.
+- **stable-retro:** the PyPI wheel has no Game Boy core (pinned source build). The pinned build has
+  cores for Game Boy/Color, NES, SNES, Genesis/Master System/Game Gear, 32X, GBA, Atari 2600, PC
+  Engine, Saturn and DS on hyperion and apple. A game is supported when its system has a core
+  (`emulator.core_system`), and ROMs are matched by stable-retro's own SHA-1 (`groom_rom`: an iNES
+  header is skipped). Integration folders are found by name in `runs.game_roots()` (pimlo's
+  `games/`, then stable-retro's bundled data); the free Genesis homebrew `Airstriker-Genesis-v0`
+  ships there and is used in tests. There is no console reset that keeps cartridge RAM
+  (`env.reset()` restores the initial state and wipes the save). The bundled `start.state` is
+  gzip-compressed.
 - **Laya:** the ANE bundle has a 96-token budget per call; the client raises `LayaBudgetError` on
   truncation. Batched yes/no per option works (18–19/20); multiple-choice styles are near chance.
   The bot's fast question needs ≥ 2 non-empty options and at least one `{named_byte}` slot.
@@ -207,16 +222,18 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 - **Frame bus:** never truncate `frame.bin` while a reader has it mapped (SIGBUS). The writer only
   grows the file and zeroes the header.
 - **Turn screenshot settle:** every turn waits until the press queue has been empty for
-  `SETTLE_FRAMES` (30) game frames, whatever started it (stuck flag, timer, operator, hand-back);
-  only while the notebook holds a fast question do those triggers skip it. Games take 5-25 frames to
-  show a press, so a screenshot taken at once showed the pre-press screen and the bot saw each menu
-  toggle a turn late.
-- **Repeat presses** (`buttons.REPEAT_SETTLE`, 16): each repetition waits at least 16 idle frames
-  before the exact frame check, whatever its own wait. Checked at once, a step still animating hid
-  119 of 122 walls; with the settle, indoors caught every wall and outdoors 165 of 260 (animated
-  tiles; a miss only costs time). The press is logged once (stuck flag counts it as one press; the
-  affordance key is the plain label). Exact equality never gave a false stop in 222 moves
-  (`docs/measurements/2026-11-move-and-see.md`).
+  `Platform.settle_frames` (0.5 s; 30 frames at 59.73 fps), whatever started it (stuck flag, timer,
+  operator, hand-back); only while the notebook holds a fast question do those triggers skip it.
+  Games take 5-25 frames to show a press, so a screenshot taken at once showed the pre-press screen
+  and the bot saw each menu toggle a turn late. Waiting until the screen stops changing instead would
+  fire before the press shows.
+- **Repeat presses** (`Platform.repeat_settle`, 0.26 s; 16 frames at 59.73 fps): each repetition
+  waits at least that many idle frames before the exact frame check, whatever its own wait. Checked
+  at once, a step still animating hid 119 of 122 walls; with the settle, indoors caught every wall and
+  outdoors 165 of 260 (animated tiles; a miss only costs time). The press is logged once (stuck flag
+  counts it as one press; the affordance key is the plain label). Exact equality never gave a false
+  stop in 222 moves (`docs/measurements/2026-11-move-and-see.md`). On a game that animates everywhere
+  the screen never repeats exactly, so repeats run to their limit (at most 16).
 - **Stuck flag progress and goal age** (owner-approved 2026-11-09): progress is a turn screen not
   seen before by fingerprint (`screens.py`: difference hash, same screen within 4 bits, kept in
   `runs/<id>/screens.json`), or a change in a named byte. A near-blank fingerprint (at most 4 bits
@@ -289,7 +306,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   `deploy/aspen/com.bcraig.lmstudio-log-cleanup.plist`.
 - **Movement summary** (`motion.py`): phase correlation between every 4th changed frame, no window. The game scrolls 1 px per frame and 1 px shifts read as zero, and a Hann window weighted the screen centre where a still player sprite sits (both read most movement as zero). A blank frame between comparisons or a correlation peak below 0.1 counts as "the screen changed completely". Accuracy and limits: docs/measurements/2026-11-dead-reckoning.md.
 - **Worktree subagents** can't write files outside their worktree; have them return reports inline.
-- **Hex addresses:** the brief shows addresses only as the placeholder `XXXX` (4 hex digits) — a concrete example, `C0F3`, leaked into the bot's world model as an object name ("robot at C0F3", 2026-11-10); `parse_address` must accept hex with or
+- **Hex addresses:** the brief shows addresses only as the placeholder `{hex_address}`, one X per hex digit of `Platform.address_digits` (`XXXX` for 16-bit addresses) — a concrete example, `C0F3`, leaked into the bot's world model as an object name ("robot at C0F3", 2026-11-10); `parse_address` must accept hex with or
   without `0x`. Python's `int(s, 0)` rejects bare hex, which silently broke every memory read and
   `name` op until it was fixed.
 - **Runs:** each run's data lives in `~/.local/share/pimlo/runs/<id>/`; `runs/current` names the
@@ -348,6 +365,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | Need | Look at |
 |---|---|
 | What the bot sees and may do | `src/pimlo/brief.py`, `slow_brain.py` (`build_prompt`, `SCHEMA`) |
+| Console facts (buttons, fps, screen, memory map, timings) | `src/pimlo/platform.py`, `emulator.py` (`MEMORY_MAPS`, `core_system`) |
 | Every prompt text, overrides, what the model got last | `src/pimlo/prompts.py` (registry; overrides in `<data_dir>/prompts/<id>.txt`, read every turn), `runs/<id>/last_prompt.json` |
 | Why a decision was made | the spec ("Decided by the owner"), plan "Rulings", `tasks/lessons.md` |
 | What's left | `tasks/todo.md` |

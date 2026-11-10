@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from pimlo.experiments.fast_vision import SCHEMA, SYSTEM, build_user, scale_png
+from pimlo.experiments.fast_vision import SCHEMA, SYSTEM, build_user, scale_png, steer_system
+from pimlo.platform import Platform
 
 
 def test_prompt_exact_and_no_game_words():
@@ -22,6 +23,13 @@ def test_schema_enum():
     enum = SCHEMA["properties"]["button"]["enum"]
     assert enum[-1] == "NONE" and len(enum) == 9
     assert SCHEMA["required"] == ["button"]
+
+
+def test_steer_system_is_filled_from_the_platform():
+    platform = Platform(("UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START", "SELECT"), 59.7275, 160, 144,
+                        ((0xC000, 0x2000), (0xFF80, 0x7F)))
+    text = steer_system(platform)
+    assert "A fast helper" in text and "{tap}" not in text and "{grid_px}" not in text
 
 
 def test_scale_png_nearest():

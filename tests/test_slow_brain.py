@@ -8,18 +8,23 @@ import pytest
 from pimlo import prompts, run_settings
 from pimlo.config import Settings
 from pimlo.motion import MotionSummary
-from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
+from pimlo.notebook import MAX_PRESSES, Notebook
+from pimlo.brief import player_brief
+from pimlo.platform import Platform
 from pimlo.planner_client import PlannerError, PlanResult, ReplyCutOff
 from pimlo.buttons import Press
-from pimlo.slow_brain import (CUT_OFF_TAIL_CHARS, MAX_REPLY_TOKENS, SCHEMA, SYSTEM, SlowDecision, TurnInput, SlowBrain,
-                             Turn, _PressWatcher, _is_no_reply, _press_counts, _top_level_fields, build_prompt, build_sections, normalise_keys, parse, serve_reads)
+from pimlo.slow_brain import (CUT_OFF_TAIL_CHARS, MAX_REPLY_TOKENS, SlowDecision, TurnInput, SlowBrain,
+                             Turn, _PressWatcher, _is_no_reply, _press_counts, _top_level_fields, build_prompt, build_sections, normalise_keys, parse, schema, serve_reads)
+
+GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 59.7275, 160, 144,
+              ((0xC000, 0x2000), (0xFF80, 0x7F)))
 
 GAME_WORDS = re.compile(r"\b(pok[eé]mon|gym|trainer|route|badge|oak|pallet|red|blue|town|battle)\b", re.I)
 
 
 def inp(**kw):
     obs = SimpleNamespace(frame=np.zeros((144, 160, 3), np.uint8), memory={0xC000: 1})
-    d = dict(obs=obs, previous_memory={0xC000: 0}, recent_memory=[], notebook=Notebook(),
+    d = dict(platform=GB, obs=obs, previous_memory={0xC000: 0}, recent_memory=[], notebook=Notebook(platform=GB),
              actions=[f"act{i}" for i in range(12)], screen_changed=True, stuck=True,
              read_results="C000: 01", feedback=["bad"])
     d.update(kw)
@@ -35,7 +40,7 @@ def test_prompt_sections_and_no_game_words():
               "Choose up to 12 button presses"):
         assert h in text
     assert "act1\n" not in text and "act2\n" in text and text.index("act2") < text.index("act11")  # max 10, newest last
-    assert not GAME_WORDS.search(SYSTEM + text)
+    assert not GAME_WORDS.search(player_brief(GB) + text)
     text2, _ = build_prompt(inp(stuck=False, actions=[], read_results="", feedback=[], previous_memory=None))
     assert "stuck" not in text2 and "last actions" not in text2 and "Problems" not in text2
     assert "Screen changed since your last turn: yes" in text2
@@ -48,7 +53,7 @@ def test_parse_drops_invalid_items_and_reports_them():
         {"buttons": ["A"], "hold": 0, "wait": 4},
         {"routine": "nope"}],
         "read": [{"start": "0xC000", "length": 4096}]}
-    d = parse(data, Notebook(), BUTTONS)
+    d = parse(data, Notebook(platform=GB), GB)
     assert len(d.presses) == 1 and d.reads == [] and len(d.problems) == 4
 
 
@@ -59,28 +64,28 @@ def test_parse_drops_invalid_items_and_reports_them():
     ([1], "JSON object"),
 ])
 def test_parse_non_list_fields_do_not_raise(data, key):
-    d = parse(data, Notebook(), BUTTONS)
+    d = parse(data, Notebook(platform=GB), GB)
     assert d.presses == [] and d.reads == [] and d.ops == []
     assert any(key in p for p in d.problems)
 
 
 def test_parse_caps_presses_at_max():
     press = {"buttons": ["A"], "hold": 4, "wait": 4}
-    d = parse({"presses": [press] * (MAX_PRESSES + 3)}, Notebook(), BUTTONS)
+    d = parse({"presses": [press] * (MAX_PRESSES + 3)}, Notebook(platform=GB), GB)
     assert len(d.presses) == MAX_PRESSES
     assert any("too many presses" in p for p in d.problems)
 
 
 def test_parse_accepts_press_without_wait():
-    d = parse({"presses": [{"buttons": ["RIGHT"], "hold": 8}]}, Notebook(), BUTTONS)
+    d = parse({"presses": [{"buttons": ["RIGHT"], "hold": 8}]}, Notebook(platform=GB), GB)
     assert d.problems == [] and d.presses[0].wait == 0
 
 
 def test_routine_expands():
-    nb = Notebook()
+    nb = Notebook(platform=GB)
     assert nb.apply([{"op": "routine", "name": "go", "presses": [
         {"buttons": ["UP"], "hold": 2, "wait": 1}, {"buttons": ["A"], "hold": 2, "wait": 1}]}], 0) == []
-    d = parse({"thought": "", "presses": [{"routine": "go"}]}, nb, BUTTONS)
+    d = parse({"thought": "", "presses": [{"routine": "go"}]}, nb, GB)
     assert len(d.presses) == 2 and d.problems == []
 
 
@@ -131,24 +136,24 @@ def test_reasoning_always_off(tmp_path):
 
 
 def test_serve_reads_unmapped():
-    assert serve_reads({0xC000: 0xAB, 0xC001: 1}, [(0xC000, 3)]) == "C000: AB 01 unmapped"
+    assert serve_reads({0xC000: 0xAB, 0xC001: 1}, [(0xC000, 3)], 4) == "C000: AB 01 unmapped"
 
 
 def test_schema_has_optional_expect():
-    assert SCHEMA["properties"]["expect"] == {"type": "string"}
-    assert "expect" not in SCHEMA["required"]
+    assert schema(GB.buttons)["properties"]["expect"] == {"type": "string"}
+    assert "expect" not in schema(GB.buttons)["required"]
 
 
 def test_parse_reads_expect():
-    assert parse({"thought": "", "presses": [], "expect": "menu opens"}, Notebook(), BUTTONS).expect == "menu opens"
-    assert parse({"thought": "", "presses": []}, Notebook(), BUTTONS).expect == ""
+    assert parse({"thought": "", "presses": [], "expect": "menu opens"}, Notebook(platform=GB), GB).expect == "menu opens"
+    assert parse({"thought": "", "presses": []}, Notebook(platform=GB), GB).expect == ""
     for bad in (5, None, ["x"]):
-        d = parse({"thought": "", "presses": [], "expect": bad}, Notebook(), BUTTONS)
+        d = parse({"thought": "", "presses": [], "expect": bad}, Notebook(platform=GB), GB)
         assert d.expect == "" and d.problems == []
 
 
 def test_parse_read_of_unmapped_address_names_readable_ranges():
-    d = parse({"thought": "", "presses": [], "read": [{"start": "0000", "length": 16}]}, Notebook(), BUTTONS)
+    d = parse({"thought": "", "presses": [], "read": [{"start": "0000", "length": 16}]}, Notebook(platform=GB), GB)
     assert d.reads == [] and any("readable: " in p for p in d.problems)
 
 
@@ -217,10 +222,10 @@ def test_operator_history_section_comes_after_new_message():
 
 
 def test_parse_reply_string_or_empty():
-    assert parse({"thought": "t", "presses": [], "reply": "on it"}, Notebook(), BUTTONS).reply == "on it"
-    assert parse({"thought": "t", "presses": []}, Notebook(), BUTTONS).reply == ""
-    assert parse({"thought": "t", "presses": [], "reply": 5}, Notebook(), BUTTONS).reply == ""
-    assert "reply" in SCHEMA["properties"] and "reply" not in SCHEMA["required"]
+    assert parse({"thought": "t", "presses": [], "reply": "on it"}, Notebook(platform=GB), GB).reply == "on it"
+    assert parse({"thought": "t", "presses": []}, Notebook(platform=GB), GB).reply == ""
+    assert parse({"thought": "t", "presses": [], "reply": 5}, Notebook(platform=GB), GB).reply == ""
+    assert "reply" in schema(GB.buttons)["properties"] and "reply" not in schema(GB.buttons)["required"]
 
 
 def test_operator_turn_requires_reply_and_schema_unchanged(tmp_path):
@@ -229,8 +234,8 @@ def test_operator_turn_requires_reply_and_schema_unchanged(tmp_path):
     b.take_turn(inp(operator_new=["hi"]), False)
     b.take_turn(inp(), False)
     assert f.schemas[0]["required"] == ["thought", "presses", "reply"]
-    assert f.schemas[1] is SCHEMA
-    assert SCHEMA["required"] == ["thought", "presses"]
+    assert f.schemas[1] == schema(GB.buttons)
+    assert schema(GB.buttons)["required"] == ["thought", "presses"]
 
 
 LATEST_HEAD = "Your operator's latest instruction (keep following it until they say otherwise):\n"
@@ -267,18 +272,18 @@ def test_press_counts_singles_with_zeros_then_combinations():
     turns = [_turn(0, buttons=["RIGHT", "RIGHT", "A"]), _turn(1, buttons=["RIGHT+UP", "DOWN+LEFT"]),
              _turn(2, buttons=["RIGHT+UP"])]
     expected = "RIGHT 2, A 1, B 0, SELECT 0, START 0, UP 0, DOWN 0, LEFT 0; together: RIGHT+UP 2, DOWN+LEFT 1"
-    assert _press_counts(turns) == expected
-    assert _press_counts(turns + [_turn(3, buttons=["", "A"])]) == expected.replace("RIGHT 2, A 1", "A 2, RIGHT 2")
+    assert _press_counts(turns, GB.buttons) == expected
+    assert _press_counts(turns + [_turn(3, buttons=["", "A"])], GB.buttons) == expected.replace("RIGHT 2, A 1", "A 2, RIGHT 2")
 
 
 def test_press_counts_repeat_suffix_counts_once():
     turns = [_turn(0, buttons=["LEFT x8"]), _turn(1, buttons=["LEFT+UP x4", "LEFT"])]
-    assert _press_counts(turns) == (
+    assert _press_counts(turns, GB.buttons) == (
         "LEFT 2, A 0, B 0, SELECT 0, START 0, UP 0, DOWN 0, RIGHT 0; together: LEFT+UP 1")
 
 
 def test_press_counts_line_uses_all_turns_and_goal_streak():
-    nb = Notebook()
+    nb = Notebook(platform=GB)
     nb.apply([{"op": "goal", "text": "g"}], 1.0)
     turns = [_turn(i, buttons=["A"], goal="old") for i in range(6)] + [_turn(i, buttons=["B"], goal="g") for i in range(4)]
     text, _ = build_prompt(inp(recent_turns=turns, notebook=nb))
@@ -330,7 +335,7 @@ OPERATOR_HEAD_SECTION = 'New message from your operator (the person running this
 
 
 def test_build_sections_split_into_three_groups_and_join_to_the_prompt():
-    nb = Notebook()
+    nb = Notebook(platform=GB)
     nb.apply([{"op": "goal", "text": "g"}], 1.0)
     make = lambda: inp(operator_new=["go left"], operator_history=[("operator", "old")], notebook=nb,
                        recent_turns=[_turn(0)])
@@ -439,12 +444,12 @@ def test_presses_are_handed_over_before_the_reply_finishes(tmp_path):
     d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(
         inp(on_presses=on_presses), False)
     assert len(handed) == 1 and fed_at[0] < PRESS_REPLY.index('"expect"')
-    assert handed[0] == parse(json.loads(PRESS_REPLY), Notebook(), BUTTONS).presses
+    assert handed[0] == parse(json.loads(PRESS_REPLY), Notebook(platform=GB), GB).presses
     assert d.presses == handed[0]
 
 
 def test_schema_accepts_wait_only_presses_and_rejects_empty_ones():
-    items = SCHEMA["properties"]["presses"]["items"]
+    items = schema(GB.buttons)["properties"]["presses"]["items"]
     def accepted(p): return any(set(b["required"]) <= p.keys() for b in items["anyOf"])
     assert not accepted({}) and not accepted({"hold": 8})
     assert accepted({"wait": 30}) and accepted({"buttons": ["A"], "hold": 8}) and accepted({"routine": "x"})
@@ -452,12 +457,12 @@ def test_schema_accepts_wait_only_presses_and_rejects_empty_ones():
 
 
 def test_parse_rejects_empty_press_with_feedback():
-    d = parse({"thought": "t", "presses": [{}]}, Notebook(), BUTTONS)
+    d = parse({"thought": "t", "presses": [{}]}, Notebook(platform=GB), GB)
     assert d.presses == [] and any('to do nothing, send {"wait": 30}' in p for p in d.problems)
 
 
 def test_parse_keeps_wait_only_press():
-    d = parse({"thought": "t", "presses": [{"wait": 30}, {"buttons": ["A"]}]}, Notebook(), BUTTONS)
+    d = parse({"thought": "t", "presses": [{"wait": 30}, {"buttons": ["A"]}]}, Notebook(platform=GB), GB)
     assert d.presses == [Press(frozenset(), 0, 30), Press(frozenset({"A"}), 8, 0)] and d.problems == []
 
 
@@ -657,7 +662,7 @@ def _new_screen():
 
 
 def _goal_notebook(goal="find the exit"):
-    notebook = Notebook()
+    notebook = Notebook(platform=GB)
     notebook.apply([{"op": "goal", "text": goal}], 1.0)
     return notebook
 
@@ -776,10 +781,10 @@ def test_turn_line_without_repeats_is_unchanged():
 
 
 def test_schema_press_allows_repeat_and_it_is_optional():
-    press = SCHEMA["properties"]["presses"]["items"]["anyOf"][0]
+    press = schema(GB.buttons)["properties"]["presses"]["items"]["anyOf"][0]
     assert press["properties"]["repeat"] == {"type": "integer"}
     assert "repeat" not in press["required"]
-    assert SCHEMA["properties"]["presses"]["items"]["anyOf"][1]["properties"].get("repeat") is None
+    assert schema(GB.buttons)["properties"]["presses"]["items"]["anyOf"][1]["properties"].get("repeat") is None
 
 
 def test_take_turn_repeat_presses_switch_strips_the_sentence(tmp_path):
@@ -797,10 +802,10 @@ def test_take_turn_repeat_presses_switch_strips_the_sentence(tmp_path):
 
     rec = SystemRecorder()
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path), False)  # default on
-    assert _REPEAT_SENTENCE in rec.systems[-1]
+    assert player_brief(GB, _REPEAT_SENTENCE) in rec.systems[-1]
     run_settings.save(tmp_path, "repeat_presses", False)
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path), False)
-    assert _REPEAT_SENTENCE not in rec.systems[-1] and '"repeat"' not in rec.systems[-1]
+    assert player_brief(GB, _REPEAT_SENTENCE) not in rec.systems[-1] and '"repeat"' not in rec.systems[-1]
 
 
 OP = [{"op": "goal", "text": "g"}]
@@ -817,7 +822,7 @@ def test_parse_accepts_misspelled_key_names(key, canon, value):
     data = {"thought": "t", "presses": []}
     data.pop(canon, None)
     data[key] = value
-    d = parse(data, Notebook(), BUTTONS)
+    d = parse(data, Notebook(platform=GB), GB)
     assert not any("unknown field" in p for p in d.problems)
     assert {"notebook": d.ops, "expect": d.expect, "thought": d.thought, "presses": d.presses, "read": d.reads,
             "reply": d.reply}[canon] == value
@@ -825,13 +830,13 @@ def test_parse_accepts_misspelled_key_names(key, canon, value):
 
 def test_parse_misspelled_notebook_and_expect_are_read():
     d = parse({"thought": "t", "presses": [], "notebook-op": [{"op": "goal", "text": "g"}], "expect ": "e"},
-              Notebook(), BUTTONS)
+              Notebook(platform=GB), GB)
     assert d.ops == [{"op": "goal", "text": "g"}] and d.expect == "e"
     assert not any("unknown field" in p for p in d.problems)
 
 
 def test_repaired_key_is_reported_as_read_as():
-    d = parse({"thought": "t", "presses": [], "expected": "e"}, Notebook(), BUTTONS)
+    d = parse({"thought": "t", "presses": [], "expected": "e"}, Notebook(platform=GB), GB)
     assert d.expect == "e" and d.problems == ["field 'expected' read as 'expect'"]
 
 
@@ -843,24 +848,24 @@ def test_repair_reads_near_misses_and_refuses_unrelated_keys():
 
 
 def test_parse_reports_unrelated_key_as_unknown():
-    d = parse({"thought": "t", "presses": [], "xyz": 1}, Notebook(), BUTTONS)
+    d = parse({"thought": "t", "presses": [], "xyz": 1}, Notebook(platform=GB), GB)
     assert d.problems == ["unknown field 'xyz' ignored; use: thought, presses, expect, notebook, read, reply"]
 
 
 def test_parse_reports_unknown_key_once():
-    d = parse({"thought": "t", "presses": [], "mood": "happy"}, Notebook(), BUTTONS)
+    d = parse({"thought": "t", "presses": [], "mood": "happy"}, Notebook(platform=GB), GB)
     assert d.problems == ["unknown field 'mood' ignored; use: thought, presses, expect, notebook, read, reply"]
 
 
 def test_parse_exact_key_wins_over_alias():
     d = parse({"thought": "t", "presses": [], "notebook": [{"op": "goal", "text": "a"}],
-               "notebook_op": [{"op": "goal", "text": "b"}]}, Notebook(), BUTTONS)
+               "notebook_op": [{"op": "goal", "text": "b"}]}, Notebook(platform=GB), GB)
     assert d.ops == [{"op": "goal", "text": "a"}]
     assert len(d.problems) == 1 and "'notebook_op'" in d.problems[0]
 
 
 def test_parse_non_dict_reply_reports_and_does_not_raise():
-    d = parse(["x"], Notebook(), BUTTONS)
+    d = parse(["x"], Notebook(platform=GB), GB)
     assert d.problems == ["reply was not a JSON object"] and d.presses == []
 
 
@@ -871,21 +876,21 @@ def test_normalise_keys_skips_non_string_keys_as_unknown():
 
 
 def test_schema_is_closed_everywhere_it_matters():
-    press_items = SCHEMA["properties"]["presses"]["items"]["anyOf"]
-    assert SCHEMA["additionalProperties"] is False
+    press_items = schema(GB.buttons)["properties"]["presses"]["items"]["anyOf"]
+    assert schema(GB.buttons)["additionalProperties"] is False
     assert all(p["additionalProperties"] is False for p in press_items)
-    assert SCHEMA["properties"]["read"]["items"]["additionalProperties"] is False
-    ops = {b["properties"]["op"]["enum"][0]: b for b in SCHEMA["properties"]["notebook"]["items"]["anyOf"]}
+    assert schema(GB.buttons)["properties"]["read"]["items"]["additionalProperties"] is False
+    ops = {b["properties"]["op"]["enum"][0]: b for b in schema(GB.buttons)["properties"]["notebook"]["items"]["anyOf"]}
     assert set(ops) == {"add", "vote", "edit", "merge", "forget", "goal", "routine", "name", "fast", "clear_fast"}
     assert all(b["additionalProperties"] is False and b["required"][0] == "op" for b in ops.values())
     assert ops["fast"]["properties"]["options"] == {"type": "object", "additionalProperties": {"type": "string"}}
-    assert ops["routine"]["properties"]["presses"]["items"] == SCHEMA["properties"]["presses"]["items"]
+    assert ops["routine"]["properties"]["presses"]["items"] == schema(GB.buttons)["properties"]["presses"]["items"]
 
 
 def _in_schema_order(op: dict) -> dict:
     """The op as a grammar-constrained model writes it: it writes keys in its natural order (the fixture's), but the
     grammar only allows keys in schema property order, so a key that comes after a later-ordered key is lost."""
-    branch = next(b for b in SCHEMA["properties"]["notebook"]["items"]["anyOf"]
+    branch = next(b for b in schema(GB.buttons)["properties"]["notebook"]["items"]["anyOf"]
                   if b["properties"]["op"]["enum"] == [op["op"]])
     order, out, last = list(branch["properties"]), {}, -1
     for k, v in op.items():
@@ -896,7 +901,7 @@ def _in_schema_order(op: dict) -> dict:
 
 def test_every_notebook_op_survives_its_schema_order():
     # ARM3: the flat op schema put "name" before "text", so edits came out as {"op":"edit","id":"p1","name":...}
-    nb = Notebook()
+    nb = Notebook(platform=GB)
     ops = [
         {"op": "add", "kind": "place", "text": "door at the top left", "evidence": "walked there"},
         {"op": "add", "kind": "lesson", "text": "UP moves the cursor up", "evidence": "tried twice"},
@@ -920,13 +925,13 @@ def test_every_notebook_op_survives_its_schema_order():
 
 def test_watcher_starts_on_misspelled_presses_key():
     got = []
-    w = _PressWatcher(Notebook(), got.append)
+    w = _PressWatcher(Notebook(platform=GB), GB, got.append)
     w.feed('{"thought": "x", "Presses": [{"buttons": ["A"]}], ')
     assert len(got) == 1 and len(got[0]) == 1
 
 
 def _notebook_with_forgotten_entry():
-    notebook = Notebook()
+    notebook = Notebook(platform=GB)
     notebook.apply([{"op": "add", "kind": "lesson", "text": "walls block the way"}], 1.0)
     notebook.apply([{"op": "forget", "id": "l1"}], 2.0)
     return notebook

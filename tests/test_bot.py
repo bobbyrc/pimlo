@@ -15,12 +15,13 @@ import numpy as np
 import pytest
 
 from pimlo.affordances import Affordances
-from pimlo.bot import SETTLE_FRAMES, Bot, _fmt
+from pimlo.bot import Bot, _fmt
 from pimlo import run_settings
 from pimlo.buttons import Press, repeat_note
 from pimlo.fast_brain import FastQuestion
 from pimlo.fast_loop import FastOutcome
 from pimlo.motion import MotionSummary, MotionTracker, Odometer
+from pimlo.platform import Platform
 from pimlo.runtime import GameLoopError
 from pimlo.screens import fingerprint
 from pimlo.slow_brain import PRESS_HISTORY_TURNS, SlowDecision
@@ -31,6 +32,7 @@ A = Press(frozenset({"A"}), 1, 0)
 
 class FakeEmu:
     buttons = ("A", "B", "UP")
+    platform = Platform(("A", "B", "UP"), 60.0, 160, 144, ((0xC000, 0x2000), (0xFF80, 0x7F)))
 
     def __init__(self, die_after=None):
         self.steps = []
@@ -53,6 +55,9 @@ class FakeEmu:
 
     def restore(self, blob):
         self.restored = blob
+
+
+SETTLE_FRAMES = FakeEmu.platform.settle_frames  # 30 at 60 fps
 
 
 class FakeBrain:
@@ -1127,7 +1132,8 @@ def test_operator_escalation_does_not_halve_votes(tmp_path):
 
 def test_progress_never_reaches_the_model(tmp_path):
     from pimlo.progress import Probe
-    from pimlo.slow_brain import SYSTEM, build_prompt
+    from pimlo.prompts import get_text
+    from pimlo.slow_brain import build_prompt
     sentinel = "SENTINEL-PROGRESS"
     catalog = [{"id": f"{sentinel}-badge", "label": f"{sentinel} badge", "kind": "badge"}]
     probe = Probe(fn=lambda memory: {
@@ -1145,7 +1151,7 @@ def test_progress_never_reaches_the_model(tmp_path):
     for inp in brain.inputs:
         assert sentinel not in repr(inp)
         assert sentinel not in build_prompt(inp)[0]
-    assert sentinel not in SYSTEM
+    assert sentinel not in get_text(tmp_path, "player_brief")  # the system prompt every slow turn sends
 
 
 def test_game_facts_reach_the_turn_input(tmp_path):
@@ -1207,7 +1213,7 @@ def test_model_image_is_raw_game_frame(tmp_path):
     t.join(5)
     inp = brain.inputs[0]
     assert np.array_equal(inp.obs.frame, emu.pattern)
-    assert build_prompt(inp)[1] == grid_png(emu.pattern)
+    assert build_prompt(inp)[1] == grid_png(emu.pattern, every=16)
 
 
 def test_progress_file_written_without_probe(tmp_path):
@@ -1267,6 +1273,43 @@ def _bot_with_queue(tmp_path, pending):
 
 def _obs(frame_no):
     return SimpleNamespace(frame_no=frame_no)
+
+
+class FakeEmu50(FakeEmu):
+    platform = Platform(FakeEmu.buttons, 50.0, 160, 144, FakeEmu.platform.regions)
+
+
+def test_settle_follows_platform_fps(tmp_path):
+    pending = [0]
+    bot = Bot(FakeEmu50(), FakeBrain(), None, tmp_path, realtime=False)
+    bot.loop = SimpleNamespace(pending=lambda: pending[0])
+    bot._last_turn_t = 0.0
+    assert bot._want_turn(_obs(100), 0.0) is False  # first idle frame starts the clock
+    assert bot._want_turn(_obs(124), 0.0) is False  # 24 idle frames: half a second at 50 fps is 25
+    assert bot._want_turn(_obs(125), 0.0) is True
+
+
+def test_integration_dir_found_through_the_game_list(tmp_path, monkeypatch):
+    from pimlo import bot as botmod
+    from pimlo.emulator import RomError
+    from pimlo.bot import _integration_dir
+
+    seen = {}
+
+    def fake_find(game_id, roms_dir):
+        seen.update(game_id=game_id, roms_dir=roms_dir)
+        return SimpleNamespace(integration_dir=tmp_path / "x")
+
+    monkeypatch.setattr(botmod, "find_game", fake_find)
+    s = SimpleNamespace(game="G-Genesis", rom_path=tmp_path / "r.md")
+    assert _integration_dir(s, None) == tmp_path / "x"
+    assert seen == {"game_id": "G-Genesis", "roms_dir": tmp_path}
+
+    monkeypatch.setattr(botmod, "find_game", lambda game_id, roms_dir: None)
+    with pytest.raises(RomError):
+        _integration_dir(s, None)
+
+    assert _integration_dir(s, tmp_path / "explicit") == tmp_path / "explicit"
 
 
 def test_queue_empty_turn_waits_settle_frames(tmp_path):

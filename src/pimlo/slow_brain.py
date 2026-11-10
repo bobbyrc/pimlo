@@ -17,14 +17,13 @@ from pimlo import game_facts, prompts, run_settings
 from pimlo.screens import Visit, prompt_line
 from pimlo.motion import MotionSummary, prompt_line as motion_line
 from pimlo.affordances import ActionStats, prompt_line as affordance_line
-from pimlo.brief import (GRID_PX, player_brief, without_affordances, without_button_labels_note, without_game_facts,
+from pimlo.brief import (player_brief, without_affordances, without_button_labels_note, without_game_facts,
                          without_memory_diffs, without_movement_summary, without_repeat, without_show_removed)
 from pimlo.buttons import Press
 from pimlo.game_facts import DwellSummary
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
-from pimlo.notebook import BUTTONS, MAX_PRESSES, READABLE, Notebook, _press, parse_address
+from pimlo.notebook import MAX_PRESSES, Notebook, _press, parse_address
 from pimlo.planner_client import PlannerClient, PlannerError, ReplyCutOff
-from pimlo.runtime import FPS
 from pimlo.screen import grid_png
 
 MAX_READ_BYTES = 2048
@@ -35,18 +34,20 @@ PRESS_HISTORY_TURNS = 50  # recent turns kept for the press counts line
 GOAL_STALE_TRIPS = 3  # stuck trips under one goal topic before the turn prompt states how long the goal has held (docs: fires at turn 35-126 in every live fixation stretch, later in productive goals)
 MAX_OPERATOR_HISTORY = 8
 MAX_HISTORY_CHARS = 300
-SYSTEM = player_brief(BUTTONS, FPS)
 KEYS = ("thought", "presses", "expect", "notebook", "read", "reply")
-_PRESS_ITEM = {"anyOf": [
-    {"type": "object", "properties": {
-        "buttons": {"type": "array", "items": {"type": "string", "enum": ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START", "SELECT"]}},
-        "hold": {"type": "integer"},
-        "wait": {"type": "integer"},
-        "repeat": {"type": "integer"},
-    }, "required": ["buttons"], "additionalProperties": False},
-    {"type": "object", "properties": {"wait": {"type": "integer"}}, "required": ["wait"], "additionalProperties": False},
-    {"type": "object", "properties": {"routine": {"type": "string"}}, "required": ["routine"], "additionalProperties": False},
-]}
+def _press_item(buttons: tuple[str, ...]) -> dict:
+    return {"anyOf": [
+        {"type": "object", "properties": {
+            "buttons": {"type": "array", "items": {"type": "string", "enum": list(buttons)}},
+            "hold": {"type": "integer"},
+            "wait": {"type": "integer"},
+            "repeat": {"type": "integer"},
+        }, "required": ["buttons"], "additionalProperties": False},
+        {"type": "object", "properties": {"wait": {"type": "integer"}}, "required": ["wait"], "additionalProperties": False},
+        {"type": "object", "properties": {"routine": {"type": "string"}}, "required": ["routine"], "additionalProperties": False},
+    ]}
+
+
 _S, _I = {"type": "string"}, {"type": "integer"}
 
 
@@ -58,48 +59,52 @@ def _op(op: str, required: tuple[str, ...], **props) -> dict:
 
 # One closed schema per op: a single flat object fixed the key order for every op (op, kind, text, evidence,
 # id, ...), so a constrained edit that had written "id" could no longer write "text" (85 of 98 edits refused).
-_NOTEBOOK_OP = {"anyOf": [
-    _op("add", ("kind", "text"), kind=_S, text=_S, evidence=_S),
-    _op("vote", ("id", "delta"), id=_S, delta=_I),
-    _op("edit", ("id", "text"), id=_S, text=_S, evidence=_S),
-    _op("merge", ("ids", "text"), ids={"type": "array", "items": _S}, text=_S, evidence=_S),
-    _op("forget", ("id",), id=_S),
-    _op("goal", ("text",), text=_S),
-    _op("routine", ("name", "presses"), name=_S, presses={"type": "array", "items": _PRESS_ITEM}),
-    _op("name", ("name", "address"), name=_S, address=_S),
-    _op("fast", ("question", "options"), question=_S,
-        options={"type": "object", "additionalProperties": _S}),  # button -> text
-    _op("clear_fast", ()),
-]}
+def _notebook_op(buttons: tuple[str, ...]) -> dict:
+    return {"anyOf": [
+        _op("add", ("kind", "text"), kind=_S, text=_S, evidence=_S),
+        _op("vote", ("id", "delta"), id=_S, delta=_I),
+        _op("edit", ("id", "text"), id=_S, text=_S, evidence=_S),
+        _op("merge", ("ids", "text"), ids={"type": "array", "items": _S}, text=_S, evidence=_S),
+        _op("forget", ("id",), id=_S),
+        _op("goal", ("text",), text=_S),
+        _op("routine", ("name", "presses"), name=_S, presses={"type": "array", "items": _press_item(buttons)}),
+        _op("name", ("name", "address"), name=_S, address=_S),
+        _op("fast", ("question", "options"), question=_S,
+            options={"type": "object", "additionalProperties": _S}),  # button -> text
+        _op("clear_fast", ()),
+    ]}
 
-SCHEMA = {
-    "type": "object",
-    "properties": {
-        "thought": {"type": "string"},
-        "expect": {"type": "string"},
-        "presses": {
-            "type": "array",
-            "maxItems": 12,
-            # each press needs buttons, a wait or a routine, so {} can't be sent; empty buttons stay allowed
-            # (minItems 1 made the model invent a button when it meant to wait)
-            "items": _PRESS_ITEM,
-        },
-        "notebook": {"type": "array", "items": _NOTEBOOK_OP},
-        "read": {
-            "type": "array",
-            "maxItems": 4,
-            "items": {
-                "type": "object",
-                "properties": {"start": {"type": "string"}, "length": {"type": "integer"}},
-                "required": ["start", "length"],
-                "additionalProperties": False,
+
+def schema(buttons: tuple[str, ...]) -> dict:
+    """The reply schema; the button enum is the running console's buttons."""
+    return {
+        "type": "object",
+        "properties": {
+            "thought": {"type": "string"},
+            "expect": {"type": "string"},
+            "presses": {
+                "type": "array",
+                "maxItems": 12,
+                # each press needs buttons, a wait or a routine, so {} can't be sent; empty buttons stay allowed
+                # (minItems 1 made the model invent a button when it meant to wait)
+                "items": _press_item(buttons),
             },
+            "notebook": {"type": "array", "items": _notebook_op(buttons)},
+            "read": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                    "type": "object",
+                    "properties": {"start": {"type": "string"}, "length": {"type": "integer"}},
+                    "required": ["start", "length"],
+                    "additionalProperties": False,
+                },
+            },
+            "reply": {"type": "string"},
         },
-        "reply": {"type": "string"},
-    },
-    "required": ["thought", "presses"],
-    "additionalProperties": False,
-}
+        "required": ["thought", "presses"],
+        "additionalProperties": False,
+    }
 
 
 @dataclass(frozen=True)
@@ -124,6 +129,7 @@ class TurnInput:
     stuck: bool
     read_results: str
     feedback: list[str]
+    platform: object  # the running emulator's Platform (pimlo.platform): buttons, grid, memory width
     recent_turns: list[Turn] = field(default_factory=list)
     operator_new: list[str] = field(default_factory=list)  # operator messages not yet answered, oldest first
     operator_history: list[tuple[str, str]] = field(default_factory=list)  # (who, text), oldest first
@@ -177,8 +183,8 @@ def _is_no_reply(text: str) -> bool:
     return text.strip().strip("\"'").strip().rstrip(".!").lower() in {"", "none", "null", "{}", "[]"}
 
 
-def _press_counts(turns: list[Turn]) -> str:
-    singles = dict.fromkeys(BUTTONS, 0)
+def _press_counts(turns: list[Turn], buttons: tuple[str, ...]) -> str:
+    singles = dict.fromkeys(buttons, 0)
     combos: dict[str, int] = {}
     for t in turns:
         for b in t.buttons:
@@ -187,7 +193,7 @@ def _press_counts(turns: list[Turn]) -> str:
                 combos[b] = combos.get(b, 0) + 1
             elif b in singles:
                 singles[b] += 1
-    line = ", ".join(f"{b} {singles[b]}" for b in sorted(BUTTONS, key=lambda b: -singles[b]))
+    line = ", ".join(f"{b} {singles[b]}" for b in sorted(buttons, key=lambda b: -singles[b]))
     if combos:
         line += "; together: " + ", ".join(
             f"{b} {n}" for b, n in sorted(combos.items(), key=lambda kv: (-kv[1], kv[0])))
@@ -242,7 +248,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
                 break
             goal_turns += 1
         parts.append(prompts.fill(texts["turn_presses"], {
-            "turns": str(len(inp.recent_turns)), "counts": _press_counts(inp.recent_turns),
+            "turns": str(len(inp.recent_turns)), "counts": _press_counts(inp.recent_turns, inp.platform.buttons),
             "goal_turns": str(goal_turns)}))
     if inp.actions:
         parts.append(prompts.fill(texts["turn_actions"], {"actions": "\n".join(inp.actions[-10:])}))
@@ -252,9 +258,9 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     if facts_on and (facts := game_facts.prompt_block(inp.game_facts, inp.dwell, facts_on, facts_names, texts)):
         parts.append(facts)
     if movement_summary and inp.motion is not None:
-        parts.append(motion_line(inp.motion, texts))
+        parts.append(motion_line(inp.motion, texts, inp.platform.grid_px))
     if affordances and inp.affordances:
-        line = affordance_line(inp.affordances, BUTTONS, texts["turn_affordances"])
+        line = affordance_line(inp.affordances, inp.platform.buttons, texts["turn_affordances"])
         if line is not None:
             parts.append(line)
     if inp.stuck:
@@ -268,18 +274,18 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
         noise.observe(inp.recent_memory)
         changes = [c for c in diff_memory(inp.previous_memory, inp.obs.memory) if not noise.is_noise(c.address)]
         if changes:
-            parts.append(prompts.fill(texts["turn_memory"], {"changes": format_changes(changes, cap=80)}))
+            parts.append(prompts.fill(texts["turn_memory"], {"changes": format_changes(changes, cap=80, digits=inp.platform.address_digits)}))
     if inp.read_results:
         parts.append(prompts.fill(texts["turn_reads"], {"reads": inp.read_results}))
     if inp.feedback:
         parts.append(prompts.fill(texts["turn_problems"], {"problems": "\n".join(inp.feedback)}))
-    parts.append(prompts.fill(texts["turn_closing"], {"grid_px": str(GRID_PX)}))
+    parts.append(prompts.fill(texts["turn_closing"], {"grid_px": str(inp.platform.grid_px)}))
     groups = [parts[:op_end], parts[op_end:nb_end], parts[nb_end:]]
     return ["\n\n".join(g) for g in groups if g]
 
 
 def build_prompt(inp: TurnInput, texts: dict[str, str] | None = None) -> tuple[str, bytes]:
-    return "\n\n".join(build_sections(inp, texts)), grid_png(inp.obs.frame)
+    return "\n\n".join(build_sections(inp, texts)), grid_png(inp.obs.frame, every=inp.platform.grid_px)
 
 
 def _items(data: dict, key: str, problems: list[str]) -> list:
@@ -292,18 +298,19 @@ def _items(data: dict, key: str, problems: list[str]) -> list:
     return []
 
 
-def parse_presses(items: list, notebook: Notebook, valid_buttons, problems: list[str]) -> list[Press]:
+def parse_presses(items: list, notebook: Notebook, platform, problems: list[str]) -> list[Press]:
     presses: list[Press] = []
     for item in items:
         try:
             if isinstance(item, dict) and "routine" in item:
                 if item["routine"] not in notebook.routines:
                     raise ValueError(f"unknown routine {item['routine']!r}")
-                presses += notebook.routines[item["routine"]]
+                routine = notebook.routines[item["routine"]]
+                for p in routine:
+                    p.validate(platform)  # a routine saved under other limits must never reach the game loop
+                presses += routine
             else:
-                p = _press(item)
-                p.validate(tuple(valid_buttons))
-                presses.append(p)
+                presses.append(_press(item, platform))  # _press validates against the platform
         except (ValueError, TypeError) as e:
             problems.append(str(e))
     if len(presses) > MAX_PRESSES:
@@ -359,8 +366,8 @@ def _top_level_fields(text: str) -> dict:
 class _PressWatcher:
     """Watches a streamed reply and hands its presses over once, as soon as the "presses" array is complete."""
 
-    def __init__(self, notebook: Notebook, on_presses) -> None:
-        self.notebook, self.on_presses = notebook, on_presses
+    def __init__(self, notebook: Notebook, platform, on_presses) -> None:
+        self.notebook, self.platform, self.on_presses = notebook, platform, on_presses
         self.items: list | None = None  # the complete "presses" array, once seen
         self.presses: list[Press] = []
         self.thought = ""
@@ -377,7 +384,7 @@ class _PressWatcher:
         self.thought = thought if isinstance(thought, str) else ""
         items = fields["presses"]
         self.items = items if isinstance(items, list) else []
-        self.presses = parse_presses(self.items, self.notebook, BUTTONS, [])
+        self.presses = parse_presses(self.items, self.notebook, self.platform, [])
         if self.presses and self.on_presses is not None:
             self.on_presses(list(self.presses))
 
@@ -430,18 +437,18 @@ def normalise_keys(data: dict, problems: list[str]) -> dict:
     return out
 
 
-def parse(data: dict, notebook: Notebook, valid_buttons) -> SlowDecision:
+def parse(data: dict, notebook: Notebook, platform) -> SlowDecision:
     problems: list[str] = []
     if not isinstance(data, dict):
         problems.append("reply was not a JSON object")
         data = {}
     data = normalise_keys(data, problems)
-    presses = parse_presses(_items(data, "presses", problems), notebook, valid_buttons, problems)
+    presses = parse_presses(_items(data, "presses", problems), notebook, platform, problems)
     reads: list[tuple[int, int]] = []
     total = 0
     for item in _items(data, "read", problems):
         try:
-            start, length = parse_address(item["start"]), item["length"]
+            start, length = parse_address(item["start"], platform), item["length"]
             if not isinstance(length, int) or isinstance(length, bool) or length < 1:
                 raise ValueError(f"bad read length {length!r}")
             if total + length > MAX_READ_BYTES:
@@ -457,9 +464,9 @@ def parse(data: dict, notebook: Notebook, valid_buttons) -> SlowDecision:
                         reply=reply if isinstance(reply, str) else "")
 
 
-def serve_reads(memory: dict[int, int], reads: list[tuple[int, int]]) -> str:
+def serve_reads(memory: dict[int, int], reads: list[tuple[int, int]], digits: int) -> str:
     return "\n".join(
-        f"{start:04X}: " + " ".join(f"{memory[a]:02X}" if a in memory else "unmapped" for a in range(start, start + n))
+        f"{start:0{digits}X}: " + " ".join(f"{memory[a]:02X}" if a in memory else "unmapped" for a in range(start, start + n))
         for start, n in reads
     )
 
@@ -479,9 +486,7 @@ class SlowBrain:
         client = copy.copy(self.client)  # per-call model without mutating the shared client
         client.model = model
         texts, prompt_problems = prompts.effective_texts(getattr(self.settings, "data_dir", None))
-        system = self.system if self.system is not None else prompts.fill(
-            texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS)), "memory": READABLE,
-                                    "grid_px": str(GRID_PX)})
+        system = self.system if self.system is not None else texts["player_brief"]
         settings = run_settings.load(inp.run_dir)  # read every turn: the admin switches apply next turn
         memory_diffs, affordances = settings["memory_diffs"], settings["affordances"]
         goal_staleness = settings["goal_staleness"]
@@ -503,24 +508,26 @@ class SlowBrain:
             system = without_game_facts(system)
         if not show_removed:
             system = without_show_removed(system)
+        if self.system is None:
+            system = player_brief(inp.platform, system)
         sections = build_sections(inp, texts, memory_diffs, affordances, goal_staleness,
                                   movement_summary=movement_summary, facts_on=facts_on, show_removed=show_removed,
                                   facts_names=facts_names)
         text = "\n\n".join(sections)
         prompt = {"t": time.time(), "system": system, "user": text}
-        png = grid_png(inp.obs.frame)
+        png = grid_png(inp.obs.frame, every=inp.platform.grid_px)
         if inp.run_dir is not None:  # the exact prompt of the latest turn, for the admin page
             record = {"t": prompt["t"], "model": model, "system": system, "user": text}
             try:
                 _write_last_prompt(inp.run_dir / "last_prompt.json", record)
             except (OSError, ValueError) as e:  # ValueError: a lone surrogate in operator text
                 prompt_problems.append(f"could not write last_prompt.json: {e}")
-        schema = SCHEMA
-        if inp.operator_new:  # an operator message must get a "reply"; copied so SCHEMA stays unchanged
-            schema = {**SCHEMA, "required": [*SCHEMA["required"], "reply"]}
-        watcher = _PressWatcher(inp.notebook, inp.on_presses)
+        call_schema = schema(inp.platform.buttons)
+        if inp.operator_new:  # an operator message must get a "reply"; copied so the schema stays unchanged
+            call_schema = {**call_schema, "required": [*call_schema["required"], "reply"]}
+        watcher = _PressWatcher(inp.notebook, inp.platform, inp.on_presses)
         try:
-            res = client.complete_json(system, sections, png, schema, reasoning="off", on_partial=watcher.feed,
+            res = client.complete_json(system, sections, png, call_schema, reasoning="off", on_partial=watcher.feed,
                                        max_tokens=MAX_REPLY_TOKENS)
         except PlannerError as e:
             # a cut-off reply still reports how long the call ran and what the server counted
@@ -528,7 +535,7 @@ class SlowBrain:
                 else (0.0, None, None)
             if watcher.presses:  # already handed to the bot: report the cut-off as feedback, keep the presses
                 partial = {"thought": watcher.thought, "presses": watcher.items}
-                d = parse(partial, inp.notebook, BUTTONS)
+                d = parse(partial, inp.notebook, inp.platform)
                 d.model = model
                 d.latency_s, d.prompt_tokens, d.completion_tokens = lat, pt, ct
                 d.problems = [*prompt_problems, *d.problems,
@@ -538,7 +545,7 @@ class SlowBrain:
             return SlowDecision("", [], [], [], [*prompt_problems, f"planner call failed: {e}"], model, lat, pt, ct,
                                 prompt=prompt,
                                 answer={"cut_off_tail": watcher.text[-CUT_OFF_TAIL_CHARS:]} if watcher.text else None)
-        d = parse(res.data, inp.notebook, BUTTONS)
+        d = parse(res.data, inp.notebook, inp.platform)
         d.prompt, d.answer = prompt, res.data
         # a reply only answers a new operator message; junk replies crowded out the operator's directions
         if not inp.operator_new or _is_no_reply(d.reply):

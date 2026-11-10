@@ -72,6 +72,18 @@ def list_games(roms_dir: Path, roots: list[Path]) -> list[Game]:
     return sorted(games, key=lambda g: (g.rom_path is None, g.id))
 
 
+def game_roots() -> list[Path]:
+    """Where integration folders are looked for: pimlo's own game plug-ins first, then stable-retro's bundled data."""
+    import stable_retro
+
+    return [Path(__file__).parent / "games", Path(stable_retro.__file__).parent / "data"]
+
+
+def find_game(game_id: str, roms_dir: Path) -> Game | None:
+    """The game with this id from the integration roots, or None when no integration folder has that name."""
+    return next((g for g in list_games(roms_dir, game_roots()) if g.id == game_id), None)
+
+
 def _check_name(name: str) -> None:
     if not (1 <= len(name) <= 60 and name.isprintable()):
         raise ValueError("run name must be 1-60 printable characters")

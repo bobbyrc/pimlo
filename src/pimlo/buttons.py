@@ -2,13 +2,8 @@
 
 from dataclasses import dataclass
 
+# A repeat's idle frames come from Platform.repeat_settle (docs/measurements/2026-11-move-and-see.md).
 REPEAT_MAX = 16
-# Idle frames each repeat waits at least, so the screen check sees where the press ended:
-# checked right after the press, a step still animating hid 119 of 122 walls
-# (docs/measurements/2026-11-move-and-see.md).
-REPEAT_SETTLE = 16  # Compatibility value (16 frames at ~60 fps); Platform.repeat_settle is the source.
-MAX_HOLD = 60  # compatibility limits in frames; Platform.max_hold / max_wait are the source
-MAX_WAIT = 120
 
 
 @dataclass(frozen=True)
@@ -18,30 +13,25 @@ class Press:
     wait: int
     repeat: int = 1
 
-    def validate(self, valid_buttons: tuple[str, ...], max_hold: int = MAX_HOLD, max_wait: int = MAX_WAIT) -> None:
-        unknown = self.buttons - set(valid_buttons)
+    def validate(self, platform) -> None:
+        """Raise ValueError unless this press is valid on `platform` (its buttons and its hold/wait limits)."""
+        unknown = self.buttons - set(platform.buttons)
         if unknown:
-            raise ValueError(f"unknown buttons {sorted(unknown)}; valid: {valid_buttons}")
+            raise ValueError(f"unknown buttons {sorted(unknown)}; valid: {platform.buttons}")
         lo = 1 if self.buttons else 0  # a press with no buttons only waits
-        if not lo <= self.hold <= max_hold:
-            raise ValueError(f"hold must be {lo}-{max_hold} frames, got {self.hold}")
-        if not 0 <= self.wait <= max_wait:
-            raise ValueError(f"wait must be 0-{max_wait} frames, got {self.wait}")
+        if not lo <= self.hold <= platform.max_hold:
+            raise ValueError(f"hold must be {lo}-{platform.max_hold} frames, got {self.hold}")
+        if not 0 <= self.wait <= platform.max_wait:
+            raise ValueError(f"wait must be 0-{platform.max_wait} frames, got {self.wait}")
         if not 1 <= self.repeat <= REPEAT_MAX:
             raise ValueError(f"repeat must be 1-{REPEAT_MAX}, got {self.repeat}")
         if self.repeat > 1 and not self.buttons:
             raise ValueError("repeat needs buttons")
 
 
-def limits(emu) -> tuple[int, int]:
-    """(longest hold, longest wait) in frames for this emulator's platform."""
-    p = getattr(emu, "platform", None)  # shortcut: test fakes without a platform get the compatibility limits
-    return (p.max_hold, p.max_wait) if p else (MAX_HOLD, MAX_WAIT)
-
-
 def apply_press(emu, press: Press) -> None:
     """Validate, then hold the buttons for `hold` frames and idle for `wait` frames."""
-    press.validate(emu.buttons, *limits(emu))
+    press.validate(emu.platform)
     for _ in range(press.hold):
         emu.step(press.buttons)
     for _ in range(press.wait):

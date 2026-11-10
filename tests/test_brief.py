@@ -1,34 +1,30 @@
 import re
-from types import SimpleNamespace
 
-import numpy as np
 import pytest
 
-from pimlo import prompts, slow_brain
-from pimlo.brief import (fast_brief, fast_user, player_brief, without_button_labels_note, without_game_facts, without_movement_summary,
-                         without_show_removed)
+from pimlo import prompts
+from pimlo.brief import fast_brief, fast_user, player_brief, without_button_labels_note, without_game_facts, without_movement_summary, without_show_removed
 from pimlo.buttons import Press
-from pimlo.config import Settings
-from pimlo.notebook import BUTTONS, MAX_PRESSES, READABLE, Notebook, readable
-from pimlo.planner_client import PlanResult
-from pimlo.runtime import FPS
-from pimlo.slow_brain import MAX_READ_BYTES, SlowBrain, TurnInput
+from pimlo.notebook import MAX_PRESSES, readable
+from pimlo.platform import Platform
 
 GAME_WORDS = ["pokemon", "pokémon", "pallet", "oak", "trainer", "battle", "level"]
+GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 59.7275, 160, 144, ((0xC000, 0x2000), (0xFF80, 0x7F)))
+WIDE = Platform(("B", "A", "MODE", "START", "UP", "DOWN", "LEFT", "RIGHT", "C", "Y", "X", "Z"), 50.0, 320, 224, ((0xFF0000, 0x10000),))
 
 
 def test_player_brief_names_readable_memory():
-    text = player_brief(BUTTONS, FPS)
-    assert READABLE in text and 'Leave "read" out' in text and "{memory}" not in text
+    text = player_brief(GB)
+    assert readable(GB.regions, 4) in text and 'Leave "read" out' in text and "{memory}" not in text
 
 
 def test_player_brief_renders_memory_from_regions():
-    text = prompts.fill(prompts.defaults()["player_brief"], {"buttons": "A", "fps": "60", "memory": readable([(0x8000, 0x100)])})
+    text = prompts.fill(prompts.defaults()["player_brief"], {"buttons": "A", "fps": "60", "memory": readable([(0x8000, 0x100)], 4)})
     assert "8000-80FF" in text
 
 
 def test_player_brief_contents():
-    text = player_brief(BUTTONS, 59.7275)
+    text = player_brief(GB)
     for s in ("60 frames per second", "A, B, SELECT, START, UP, DOWN, LEFT, RIGHT",
               '{"op": "fast"', "use pimlo", "up to 12 presses"):
         assert s in text
@@ -45,19 +41,20 @@ def test_player_brief_contents():
 
 
 def test_limits_match_code():
+    from pimlo.slow_brain import MAX_READ_BYTES
     assert MAX_PRESSES == 12
     assert MAX_READ_BYTES == 2048
-    assert "1-60" in player_brief(BUTTONS, FPS) and "0-120" in player_brief(BUTTONS, FPS)
+    assert "1-60" in player_brief(GB) and "0-120" in player_brief(GB)
     ok = Press(frozenset({"A"}), hold=1, wait=0)
-    ok.validate(BUTTONS)
-    Press(frozenset({"A"}), hold=60, wait=120).validate(BUTTONS)
+    ok.validate(GB)
+    Press(frozenset({"A"}), hold=60, wait=120).validate(GB)
     for hold, wait in [(0, 0), (61, 0), (1, -1), (1, 121)]:
         with pytest.raises(ValueError):
-            Press(frozenset({"A"}), hold=hold, wait=wait).validate(BUTTONS)
+            Press(frozenset({"A"}), hold=hold, wait=wait).validate(GB)
 
 
 def test_fast_brief_contents():
-    text = fast_brief(BUTTONS)
+    text = fast_brief(GB.buttons)
     assert "NONE" in text
     assert "A, B, SELECT, START, UP, DOWN, LEFT, RIGHT" in text
     assert "Game Boy" not in text and "{console}" not in text and "{buttons}" not in text
@@ -76,19 +73,19 @@ def test_fast_user_history():
 
 
 def test_briefs_are_game_agnostic():
-    texts = [player_brief(BUTTONS, FPS), fast_brief(BUTTONS)]
+    texts = [player_brief(GB), fast_brief(GB.buttons)]
     for text in texts:
         low = text.lower()
         for word in GAME_WORDS:
             assert word not in low, word
         assert not re.search(r"\bhp\b", text, re.I)
-    low = player_brief(BUTTONS, FPS).lower()
+    low = player_brief(GB).lower()
     for console in ("game boy", "gameboy", "nintendo"):
         assert console not in low, console
 
 
 def test_brief_teaches_evidence():
-    lines = player_brief(BUTTONS, FPS).split("\n")
+    lines = player_brief(GB).split("\n")
     assert "EVIDENCE" in lines
     text = "\n".join(lines)
     for s in ('"Screen changed: yes" only means some pixels differ',
@@ -98,41 +95,13 @@ def test_brief_teaches_evidence():
 
 
 def test_brief_explains_how_to_learn_a_byte():
-    text = player_brief(BUTTONS, FPS)
+    text = player_brief(GB)
     assert "send a single press in a turn" in text
     assert "Use it when you keep making the same simple choice" in text
 
 
-class Recorder:
-    model = "?"
-
-    def __init__(self):
-        self.systems = []
-
-    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None, max_tokens=None):
-        user = "\n\n".join(user) if isinstance(user, list) else user
-        self.systems.append(system)
-        return PlanResult({"thought": "x", "presses": []}, None, 1.5, 7, None, None)
-
-
-def _turn_input():
-    obs = SimpleNamespace(frame=np.zeros((144, 160, 3), np.uint8), memory={})
-    return TurnInput(obs=obs, previous_memory=None, recent_memory=[], notebook=Notebook(), actions=[],
-                     screen_changed=True, stuck=False, read_results="", feedback=[])
-
-
-def test_slow_brain_system_prompt(tmp_path):
-    assert slow_brain.SYSTEM == player_brief(BUTTONS, FPS)
-    rec = Recorder()
-    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_turn_input(), False)
-    assert rec.systems == [without_show_removed(without_game_facts(without_button_labels_note(without_movement_summary(slow_brain.SYSTEM))))]  # switch off by default
-    rec = Recorder()
-    SlowBrain(rec, Settings(data_dir=tmp_path), system="X").take_turn(_turn_input(), False)
-    assert rec.systems == ["X"]
-
-
 def test_notebook_brief_states_the_bounds():
-    text = player_brief(BUTTONS, FPS)
+    text = player_brief(GB)
     assert "You can keep up to 8 routines; saving a 9th replaces the oldest." in text
     assert "You can name up to 24 bytes; naming a 25th replaces the oldest." in text
 
@@ -150,7 +119,7 @@ def test_brief_has_no_concrete_example_address():
 
 
 def test_notebook_brief_has_worked_fast_example():
-    assert FAST_EXAMPLE in player_brief(BUTTONS, FPS).split("\n")
+    assert FAST_EXAMPLE in player_brief(GB).split("\n")
     assert "Which button moves x toward 40?" in FAST_EXAMPLE
 
 
@@ -170,14 +139,13 @@ REPLY_LINE = ('Reply in JSON on one line, without indentation, with "thought" (o
 
 
 def test_player_brief_grid_spacing_comes_from_grid_px():
-    from pimlo.brief import GRID_PX
-    text = player_brief(BUTTONS, FPS)
-    assert f"every {GRID_PX} pixels" in text and "every 16 pixels" in text
+    text = player_brief(GB)
+    assert f"every {GB.grid_px} pixels" in text and "every 16 pixels" in text
     assert "{grid_px}" not in text
 
 
 def test_brief_has_edit_and_merge_after_forget():
-    lines = player_brief(BUTTONS, FPS).split("\n")
+    lines = player_brief(GB).split("\n")
     i = lines.index('{"op": "forget", "id": "b3"} deletes an entry.')
     assert lines[i + 1].startswith('Under your notebook, "Recently removed"')  # the show_removed sentence
     assert lines[i + 2] == EDIT_LINE
@@ -194,37 +162,37 @@ TURN_CAP = (' Add at most 2 new entries per turn; the 5 newest are kept while yo
 
 
 def test_brief_documents_vote_cap_on_add_line():
-    lines = player_brief(BUTTONS, FPS).split("\n")
+    lines = player_brief(GB).split("\n")
     add = [line for line in lines if line.startswith('{"op": "add"')]
     assert len(add) == 1 and ("New entries start with 2 votes." + VOTE_CAP + TURN_CAP) in add[0]
     assert add[0].endswith(HYGIENE)
 
 
 def test_brief_says_add_at_most_two_and_evidence_is_optional():
-    text = player_brief(BUTTONS, FPS)
+    text = player_brief(GB)
     assert "at most 2 new entries per turn" in text
     assert '"evidence": "..." (optional)} adds an entry.' in text
 
 
 def test_brief_final_line_mentions_expect():
-    lines = player_brief(BUTTONS, FPS).split("\n")
+    lines = player_brief(GB).split("\n")
     assert lines[-1] == REPLY_LINE
 
 
 def test_player_brief_teaches_control_and_combinations():
-    text = player_brief(BUTTONS, FPS)
+    text = player_brief(GB)
     assert "Find out what each button does: press it on its own and watch what changes on the screen." in text
     assert "compare it with each of its buttons pressed alone" in text
     assert re.search(r"\blook\b", text) is None
 
 
 def test_brief_says_how_to_do_nothing():
-    assert 'To do nothing this turn, send a press with only "wait", like {"wait": 30}.' in player_brief(BUTTONS, FPS)
+    assert 'To do nothing this turn, send a press with only "wait", like {"wait": 30}.' in player_brief(GB)
 
 
 def test_brief_without_memory_diffs():
     from pimlo.brief import MEMORY_DIFF_TEXT, PLAYER, without_memory_diffs
-    off = without_memory_diffs(player_brief(BUTTONS, FPS))
+    off = without_memory_diffs(player_brief(GB))
     for on, _ in MEMORY_DIFF_TEXT:
         assert on in PLAYER
         assert on not in off
@@ -244,14 +212,14 @@ def test_brief_without_memory_diffs():
 
 def test_brief_with_memory_diffs_on_is_unchanged():
     from pimlo.brief import MEMORY_DIFF_TEXT
-    text = player_brief(BUTTONS, FPS)
+    text = player_brief(GB)
     for on, _ in MEMORY_DIFF_TEXT:
         assert on in text
 
 
 def test_brief_with_affordances_on_has_the_sentence():
     from pimlo.brief import _AFFORDANCE_SENTENCE
-    text = player_brief(BUTTONS, FPS)
+    text = player_brief(GB)
     assert "On this screen before" in text
     assert "what your presses did on this screen before" in text
     assert _AFFORDANCE_SENTENCE in text
@@ -260,7 +228,7 @@ def test_brief_with_affordances_on_has_the_sentence():
 def test_brief_without_affordances():
     from pimlo.brief import AFFORDANCE_TEXT, MEMORY_DIFF_TEXT, PLAYER, _AFFORDANCE_SENTENCE
     from pimlo.brief import without_affordances, without_memory_diffs
-    base = player_brief(BUTTONS, FPS)
+    base = player_brief(GB)
     for on, _ in AFFORDANCE_TEXT:
         assert on in PLAYER and PLAYER.count(on) == 1
     off = without_affordances(base)
@@ -288,27 +256,29 @@ def test_affordance_sentence_is_game_agnostic():
 def test_brief_has_notebook_hygiene_on_the_add_line():
     from pimlo.brief import PLAYER
     assert PLAYER.count(HYGIENE.strip()) == 1
-    assert HYGIENE.strip() in player_brief(BUTTONS, FPS)
+    assert HYGIENE.strip() in player_brief(GB)
 
 
 def test_brief_with_repeat_presses_on_has_the_sentence_once():
     from pimlo.brief import _REPEAT_SENTENCE
-    text = player_brief(BUTTONS, FPS)
-    assert text.count(_REPEAT_SENTENCE) == 1
-    assert text.index(_REPEAT_SENTENCE) > text.index("Thinking is slow and pressing is fast:")
-    assert text.index(_REPEAT_SENTENCE) < text.index("The game may ignore presses")
+    text = player_brief(GB)
+    filled = player_brief(GB, _REPEAT_SENTENCE)
+    assert text.count(filled) == 1
+    assert text.index(filled) > text.index("Thinking is slow and pressing is fast:")
+    assert text.index(filled) < text.index("The game may ignore presses")
 
 
 def test_brief_without_repeat_presses():
     from pimlo.brief import REPEAT_TEXT, PLAYER, _REPEAT_SENTENCE, without_repeat
-    base = player_brief(BUTTONS, FPS)
+    base = player_brief(GB)
     for on, _ in REPEAT_TEXT:
         assert PLAYER.count(on) == 1
-    off = without_repeat(base)
-    assert _REPEAT_SENTENCE not in off and '"repeat"' not in off
+    off = player_brief(GB, without_repeat(PLAYER))
+    assert player_brief(GB, _REPEAT_SENTENCE) in base and player_brief(GB, _REPEAT_SENTENCE) not in off
+    assert '"repeat"' not in off
     assert "The game may ignore presses while it is busy" in off
     assert "\n\n\n" not in off and "\n\n" not in off[off.index("Thinking is slow"):off.index("The game may ignore")]
-    assert off == without_repeat(off)
+    assert without_repeat(PLAYER) == without_repeat(without_repeat(PLAYER))
     for w in GAME_WORDS:
         assert w not in off.lower()
 
@@ -316,7 +286,7 @@ def test_brief_without_repeat_presses():
 def test_brief_without_movement_summary():
     from pimlo.brief import MOTION_TEXT, PLAYER, _MOTION_SENTENCE
     from pimlo.brief import without_affordances, without_memory_diffs
-    base = player_brief(BUTTONS, FPS)
+    base = player_brief(GB)
     for on, _ in MOTION_TEXT:
         assert on in PLAYER and PLAYER.count(on) == 1
     off = without_movement_summary(base)
@@ -338,7 +308,7 @@ def test_brief_without_movement_summary():
 
 def test_brief_without_button_labels_note_removes_only_its_sentence():
     from pimlo.brief import _LABELS_SENTENCE
-    base = player_brief(BUTTONS, FPS)
+    base = player_brief(GB)
     assert base.count("\n" + _LABELS_SENTENCE) == 1
     off = without_button_labels_note(base)
     assert off == base.replace("\n" + _LABELS_SENTENCE, "")
@@ -355,7 +325,7 @@ def test_brief_movement_summary_sentence_is_game_agnostic():
 
 def test_brief_without_show_removed_removes_only_its_sentence():
     from pimlo.brief import _REMOVED_SENTENCE
-    base = player_brief(BUTTONS, FPS)
+    base = player_brief(GB)
     assert base.count(_REMOVED_SENTENCE) == 1
     off = without_show_removed(base)
     assert off == base.replace("\n" + _REMOVED_SENTENCE, "")
@@ -368,3 +338,33 @@ def test_brief_show_removed_sentence_is_game_agnostic():
     from pimlo.brief import _REMOVED_SENTENCE
     for w in GAME_WORDS:
         assert w not in _REMOVED_SENTENCE.lower()
+
+
+def test_brief_numbers_follow_platform():
+    text = player_brief(WIDE)
+    for sub in ("Buttons: B, A, MODE, START, UP, DOWN, LEFT, RIGHT, C, Y, X, Z.", "runs at 50 frames per second",
+                "(1-50; about 7 is a tap", "(0-100)", "hold defaults to 7", '{"wait": 25}', "at least 13 frames",
+                "as 6 hex digits", '"XXXXXX"', "(6 hex digits,", "FF0000-FFFFFF", "every 32 pixels",
+                '{"buttons": ["A"], "hold": 7'):
+        assert sub in text, sub
+    for sub in ("1-60", "0-120", "16 frames", "4 hex digits", '"XXXX"', "every 16 pixels", '"hold": 8'):
+        assert sub not in text, sub
+    for name in next(spec for spec in prompts.REGISTRY if spec.id == "player_brief").placeholders:
+        assert "{" + name + "}" not in text, name
+
+
+def test_brief_for_current_console_keeps_its_numbers():
+    text = player_brief(GB)
+    for sub in ("(1-60; about 8 is a tap", "(0-120)", '{"wait": 30}', "at least 16 frames", "as 4 hex digits",
+                '"XXXX"', "C000-DFFF, FF80-FFFE", "every 16 pixels", '{"buttons": ["A"], "hold": 8, "wait": 4}'):
+        assert sub in text, sub
+
+
+def test_brief_without_memory_map():
+    text = player_brief(Platform(("A", "B"), 60.0, 160, 144))
+    assert "The readable addresses are none, because this game's emulator does not say which memory is readable" in text
+
+
+def test_example_button_without_A():
+    text = player_brief(Platform(("BUTTON", "UP", "DOWN", "LEFT", "RIGHT"), 60.0, 160, 144))
+    assert '"buttons": ["BUTTON"]' in text

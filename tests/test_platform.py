@@ -2,7 +2,6 @@ import dataclasses
 
 import pytest
 
-from pimlo.buttons import REPEAT_SETTLE
 from pimlo.platform import Platform
 
 
@@ -21,7 +20,7 @@ def test_current_console_values_unchanged():
     assert p.max_wait == 120
     assert p.address_digits == 4
     assert p.grid_px == 16
-    assert p.repeat_settle == REPEAT_SETTLE
+    assert p.repeat_settle == 16
 
 
 def test_other_platform_follows_its_own_numbers():

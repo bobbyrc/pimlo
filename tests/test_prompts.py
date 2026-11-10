@@ -7,12 +7,15 @@ import numpy as np
 import pytest
 
 from pimlo import prompts
-from pimlo.brief import GRID_PX, without_button_labels_note, without_game_facts, without_movement_summary, without_show_removed
+from pimlo.brief import player_brief, without_button_labels_note, without_game_facts, without_movement_summary, without_show_removed
 from pimlo.config import Settings
-from pimlo.notebook import BUTTONS, READABLE, Notebook
+from pimlo.notebook import Notebook, readable
+from pimlo.platform import Platform
 from pimlo.planner_client import PlanResult
-from pimlo.runtime import FPS
-from pimlo.slow_brain import SYSTEM, TurnInput, SlowBrain, Turn, build_prompt
+from pimlo.slow_brain import TurnInput, SlowBrain, Turn, build_prompt
+
+GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 59.7275, 160, 144,
+              ((0xC000, 0x2000), (0xFF80, 0x7F)))
 
 GOLDEN = Path(__file__).parent / "data" / "prompt_golden.json"
 IDS = [
@@ -27,7 +30,7 @@ GAME_WORDS = re.compile(r"pok[eé]mon|game ?boy|nintendo|pallet|\boak\b|\bgym|ba
 
 
 def _rich_inputs() -> dict[str, TurnInput]:
-    notebook = Notebook()
+    notebook = Notebook(platform=GB)
     notebook.apply([{"op": "goal", "text": "find the exit"},
                     {"op": "add", "kind": "belief", "text": "walls block", "evidence": "tried twice"},
                     {"op": "add", "kind": "lesson", "text": "A opens things"}], 1.0)
@@ -37,7 +40,7 @@ def _rich_inputs() -> dict[str, TurnInput]:
         return SimpleNamespace(frame=np.zeros((144, 160, 3), np.uint8), memory={0xC000: 1, 0xC001: 5})
 
     turns = [Turn("t1", ["A"], "door opens", True, ["add lesson: x"]), Turn("t2", [], "", None, [])]
-    common = dict(obs=obs(), previous_memory={0xC000: 0, 0xC001: 5}, recent_memory=[], notebook=notebook,
+    common = dict(platform=GB, obs=obs(), previous_memory={0xC000: 0, 0xC001: 5}, recent_memory=[], notebook=notebook,
                   actions=["a1", "a2"], read_results="C000: 01", feedback=["bad thing"], recent_turns=turns)
     latest = TurnInput(**common, screen_changed=True, stuck=True,
                        operator_new=[], operator_latest="stay here",
@@ -50,7 +53,7 @@ def _rich_inputs() -> dict[str, TurnInput]:
 
 def _inp(**kw) -> TurnInput:
     obs = SimpleNamespace(frame=np.zeros((144, 160, 3), np.uint8), memory={0xC000: 1})
-    d = dict(obs=obs, previous_memory=None, recent_memory=[], notebook=Notebook(), actions=[],
+    d = dict(platform=GB, obs=obs, previous_memory=None, recent_memory=[], notebook=Notebook(platform=GB), actions=[],
              screen_changed=True, stuck=False, read_results="", feedback=[])
     d.update(kw)
     return TurnInput(**d)
@@ -70,7 +73,7 @@ class Recorder:
 
 def test_prompts_match_golden():
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
-    assert without_show_removed(without_game_facts(without_button_labels_note(without_movement_summary(SYSTEM)))) == golden["system"]  # the default turn sends this
+    assert without_show_removed(without_game_facts(without_button_labels_note(without_movement_summary(player_brief(GB))))) == golden["system"]  # the default turn sends this
     for name, inp in _rich_inputs().items():
         assert build_prompt(inp)[0] == golden["user"][name], name
 
@@ -144,15 +147,18 @@ def test_hot_reload_applies_on_next_turn(tmp_path):
     prompts.set_prompt(tmp_path, "turn_closing", "CLOSE NOW {grid_px}")
     brain.take_turn(_inp(), False)
     first, second = rec.calls[0][2], rec.calls[1][2]
-    assert not first.endswith("CLOSE NOW 16") and second.endswith(f"CLOSE NOW {GRID_PX}")
+    assert not first.endswith("CLOSE NOW 16") and second.endswith(f"CLOSE NOW {GB.grid_px}")
 
 
 def test_player_brief_override_changes_next_system(tmp_path):
     rec = Recorder()
     brain = SlowBrain(rec, Settings(data_dir=tmp_path))
-    prompts.set_prompt(tmp_path, "player_brief", "B {buttons} F {fps} M {memory} G {grid_px}")
+    # an override must keep every placeholder the registry requires
+    prompts.set_prompt(tmp_path, "player_brief", "B {buttons} F {fps} M {memory} G {grid_px} T {tap} H {max_hold} "
+                       "W {max_wait} S {settle_frames} R {repeat_settle} D {hex_digits} X {hex_address} E {example_button}")
     brain.take_turn(_inp(), False)
-    expected = f"B {', '.join(BUTTONS)} F {round(FPS)} M {READABLE} G {GRID_PX}"
+    expected = (f"B {', '.join(GB.buttons)} F {round(GB.fps)} M {readable(GB.regions, 4)} G {GB.grid_px} T {GB.tap} "
+                f"H {GB.max_hold} W {GB.max_wait} S {GB.settle_frames} R {GB.repeat_settle} D 4 X XXXX E A")
     assert rec.calls[0][1] == expected
 
 
@@ -164,7 +170,7 @@ def test_broken_overrides_fall_back_and_are_reported(tmp_path):
     rec = Recorder()
     decision = SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_inp(stuck=True), False)
     assert rec.calls[0][1] == without_show_removed(without_game_facts(without_button_labels_note(without_movement_summary(
-        prompts.defaults()["player_brief"].replace("{buttons}", ", ".join(BUTTONS)).replace("{fps}", str(round(FPS))).replace("{memory}", READABLE).replace("{grid_px}", str(GRID_PX))))))  # switch off by default
+        player_brief(GB, prompts.defaults()["player_brief"])))))  # switch off by default
     assert "You seem stuck: what you have been doing is not working." in rec.calls[0][2]
     notes = " ".join(decision.problems)
     assert "turn_stuck" in notes and "player_brief" in notes

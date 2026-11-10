@@ -3,6 +3,7 @@ import pytest
 
 from pimlo.buttons import Press
 from pimlo.discovery import Test, TestResult, confirmed, format_history, run_test, wrap_delta
+from pimlo.platform import Platform
 
 
 def res(addr, button, pred, actual, changed=True):
@@ -43,6 +44,7 @@ def test_format_history_raw_and_masked():
 
 class FakeEmu:
     buttons = ("RIGHT",)
+    platform = Platform(("RIGHT",), 60.0, 160, 144, ((0xC000, 0x2000), (0xFF80, 0x7F)))
 
     def __init__(self):
         self.mem, self.fr = 5, np.zeros((2, 2, 3), dtype=np.uint8)

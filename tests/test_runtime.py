@@ -6,11 +6,12 @@ import pytest
 
 from pimlo.buttons import Press
 from pimlo.platform import Platform
-from pimlo.runtime import FPS, GameLoop, GameLoopError
+from pimlo.runtime import GameLoop, GameLoopError
 
 
 class FakeEmu:
     buttons = ("A", "B", "UP")
+    platform = Platform(("A", "B", "UP"), 60.0, 160, 144, ((0xC000, 0x2000), (0xFF80, 0x7F)))
 
     def __init__(self):
         self.steps: list[frozenset[str]] = []
@@ -289,13 +290,12 @@ EMPTY = frozenset()
 
 
 def test_repeat_runs_all_when_screen_keeps_changing():
-    from pimlo.buttons import REPEAT_SETTLE
     g = GameLoop(ScreenEmu(change_until=10**6), realtime=False)
     g.submit([Press(LEFT, 2, 0, 3)], "slow")
     g.start()
     wait_until(lambda: g.repeat_log())
     g.stop()
-    per_rep = [LEFT] * 2 + [EMPTY] * REPEAT_SETTLE
+    per_rep = [LEFT] * 2 + [EMPTY] * FakeEmu.platform.repeat_settle
     assert g.emu.steps[:3 * len(per_rep)] == per_rep * 3
     assert [(start, p.repeat, ran, stopped) for start, p, ran, stopped in g.repeat_log()] == [
         (0, 3, 3, "limit")]
@@ -334,13 +334,12 @@ def test_normal_press_unaffected_and_not_in_repeat_log():
 
 
 def test_repeat_pads_short_wait_to_settle_but_normal_press_does_not():
-    from pimlo.buttons import REPEAT_SETTLE
     g = GameLoop(ScreenEmu(change_until=10**6), realtime=False)
     g.submit([Press(LEFT, 2, 3, 2)], "slow")
     g.start()
     wait_until(lambda: g.repeat_log())
     g.stop()
-    per_rep = [LEFT] * 2 + [EMPTY] * REPEAT_SETTLE
+    per_rep = [LEFT] * 2 + [EMPTY] * FakeEmu.platform.repeat_settle
     assert g.emu.steps[:2 * len(per_rep)] == per_rep * 2
 
     n = GameLoop(ScreenEmu(), realtime=False)
@@ -377,10 +376,5 @@ def test_platform_memory_and_fps():
     wait_until(lambda: g.latest().frame_no >= 2)
     g.stop()
     assert dict(g.latest().memory) == {0x7E0000: 0, 0x7E0001: 1, 0x7E0002: 2, 0x7E0003: 3}
-    assert g._fps == 50.0
+    assert g.platform.fps == 50.0
 
-
-def test_fake_without_platform_keeps_old_values():
-    g = GameLoop(FakeEmu(), realtime=False)
-    assert g._fps == FPS
-    assert g._repeat_settle == 16

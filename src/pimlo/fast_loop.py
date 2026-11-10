@@ -21,13 +21,17 @@ class FastOutcome:
     latency_ms: float
 
 
+HOLD_S = 0.26  # one fast-helper press: 16 frames at ~60 fps, one step in the first game measured
+WAIT_S = 0.06  # idle after it: 4 frames at ~60 fps
+
+
 class FastLoop:
-    def __init__(self, decider, min_p: float = 0.6, no_change_limit: int = 8, hold: int = 16, wait: int = 4):
+    def __init__(self, decider, platform, min_p: float = 0.6, no_change_limit: int = 8):
         self.decider = decider
         self.min_p = min_p
         self.no_change_limit = no_change_limit
-        self.hold = hold
-        self.wait = wait
+        self.hold = platform.frames(HOLD_S)
+        self.wait = platform.frames(WAIT_S)
         self._question = None  # fast question the streak below belongs to
         self._prev: dict[str, int] | None = None  # named values at the previous fast step
         self._streak = 0  # consecutive presses after which the named values did not change
