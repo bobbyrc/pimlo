@@ -18,6 +18,7 @@ class Settings:
     planner_timeout_s: float = 180.0
     laya_bundle: str = "aac6fef/laya-multilingual-coreml-ane"
     admin_hosts: tuple[str, ...] = ()
+    history_dir: Path | None = None
     bonsai_server_api_key: str | None = field(default=None, repr=False)
     twitch_stream_key: str | None = field(default=None, repr=False)
 
@@ -57,6 +58,8 @@ def load_settings(
         admin_hosts=tuple(
             h.strip().lower() for h in env.get("PIMLO_ADMIN_HOSTS", "").split(",") if h.strip()
         ),
+        history_dir=Path(env["PIMLO_HISTORY_DIR"].strip()).expanduser()
+        if env.get("PIMLO_HISTORY_DIR", "").strip() else None,
         bonsai_server_api_key=secret("BONSAI_SERVER_API_KEY"),
         twitch_stream_key=secret("TWITCH_STREAM_KEY"),
     )
