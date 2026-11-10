@@ -80,13 +80,10 @@ Remove: `launchctl bootout gui/$(id -u)/com.bcraig.lmstudio-log-cleanup` and del
 
 pimlo never loads or unloads models. A request that names a model that is not loaded makes LM Studio load it
 "just in time" (JIT), and the setting `developer.unloadPreviousJITModelOnLoad` (on) then unloads the previously
-JIT-loaded model. With the slow and the escalation model both JIT-loaded, every escalation unloaded one and
-reloaded the other (about 40 s per escalation), and each JIT load chose its own GPU offload from the memory free
-at that moment (Ornith got 12 GPU layers while both Bonsai models were resident). Measurements:
+JIT-loaded model. With the slow and the escalation model both JIT-loaded, each of the two escalations measured unloaded one and reloaded the other (the next Ornith turn took 34.6 s and 31.9 s instead of 7.7 s), and a JIT load chose its own GPU offload: Ornith got 12 GPU layers while both Bonsai models were resident and 32 after they were unloaded (how LM Studio chooses is not known). Measurements:
 `docs/measurements/2026-11-aspen-memory.md`.
 
-Keep the two models the run uses loaded explicitly (an explicit load has no TTL and is never unloaded by the JIT
-rule), unload everything else, and give both a per-model default config so a JIT reload (after an LM Studio
+Keep the two models the run uses loaded explicitly (an explicit load has no TTL, and the JIT rule only names JIT-loaded models; not tested in isolation), unload everything else, and give both a per-model default config so a JIT reload (after an LM Studio
 restart, before the loads below are re-run) gets the same settings. With `L=~/.lmstudio/bin/lms`:
 
     $L unload ternary-bonsai-2-27b; $L unload ternary-bonsai-2-9b        # models no role uses
@@ -95,7 +92,7 @@ restart, before the loads below are re-run) gets the same settings. With `L=~/.l
     $L ps          # both listed, neither with a TTL
 
 Reloading a model the bot is using fails the one in-flight turn ("Model unloaded by user or API request"); the
-reload itself took 5 s. Fit: `lms load <model> ... --estimate-only` estimated 21.1 GiB for Ornith fully offloaded
+reload itself took 5 s. Fit: `lms load <model> ... --estimate-only` estimated 21.97 GiB for Ornith fully offloaded
 and 20.4 GiB for gemma at 16k; macOS's GPU working-set limit on aspen is 51.8 GiB
 (`MTLDevice.recommendedMaxWorkingSetSize`). Check offload with
 `ps -axo command | grep llama-server | grep -o -E -- '--model [^ ]+|--n-gpu-layers [0-9]+|--ctx-size [0-9]+'`
@@ -107,7 +104,7 @@ Per-model default configs (the files the LM Studio GUI writes), under
   `{"preset":"","operation":{"fields":[]},"load":{"fields":[{"key":"llm.load.contextLength","value":8192},{"key":"llm.load.llama.acceleration.offloadRatio","value":1}]}}`
 - `google/gemma-4-26b-a4b-qat.json`:
   `{"preset":"","operation":{"fields":[]},"load":{"fields":[{"key":"llm.load.contextLength","value":16384}]}}`
-  (was 65536; the largest escalated prompt plus reply in every apple run was 6,098 tokens.)
+  (was 65536; the largest escalated prompt plus reply across all apple runs was 6,098 tokens.)
 
 NOT verified: that a JIT load honours the `offloadRatio` key (the explicit loads above pass `--gpu max`, which
 overrides it). After the next LM Studio restart, check the `--n-gpu-layers` flag before relying on it.

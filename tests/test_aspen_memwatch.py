@@ -12,7 +12,7 @@ if not os.path.exists("/bin/sh"):
 SCRIPT = Path(__file__).resolve().parent.parent / "deploy" / "aspen" / "aspen-memwatch.sh"
 
 
-def run_proc(state, *args, level=1, swap=100, secrets=None):
+def run_proc(state, *args, level=1, swap=100, secrets=None, check=True):
     env = {
         k: v
         for k, v in os.environ.items()
@@ -27,7 +27,7 @@ def run_proc(state, *args, level=1, swap=100, secrets=None):
         MEMWATCH_SECRETS=str(secrets or state / "no-secrets.env"),
     )
     return subprocess.run(
-        ["/bin/sh", str(SCRIPT), *args], env=env, capture_output=True, text=True, check=True
+        ["/bin/sh", str(SCRIPT), *args], env=env, capture_output=True, text=True, check=check
     )
 
 
@@ -88,3 +88,27 @@ def test_no_token_and_missing_secrets_file_posts_noauth(tmp_path):
     posts = run(tmp_path, level=2, swap=100)
     assert len(posts) == 1
     assert posts[0][-1] == "noauth"
+
+
+def test_non_numeric_pressure_exits_1_without_posting(tmp_path):
+    proc = run_proc(tmp_path, level="abc", check=False)
+    assert proc.returncode == 1
+    assert "unexpected level" in proc.stderr
+    assert "POST|" not in proc.stdout
+
+
+def test_non_numeric_swap_exits_1(tmp_path):
+    proc = run_proc(tmp_path, swap="1.5G", check=False)
+    assert proc.returncode == 1
+    assert "unexpected swap" in proc.stderr
+
+
+def test_crlf_export_token_is_trimmed(tmp_path):
+    secrets = tmp_path / "secrets.env"
+    secrets.write_bytes(b"export NTFY_ACCESS_TOKEN=tk_x\r\n")
+    proc = run_proc(tmp_path, level=2, swap=100, secrets=secrets)
+    posts = [line.split("|") for line in proc.stdout.splitlines() if "POST|" in line]
+    assert len(posts) == 1
+    assert posts[0][-1] == "auth"
+    assert "tk_x" not in proc.stdout
+    assert "tk_x" not in proc.stderr

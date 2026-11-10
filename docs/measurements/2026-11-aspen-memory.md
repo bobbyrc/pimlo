@@ -35,9 +35,8 @@ reconfigured, no request was sent to a model, and nothing was restarted. Evidenc
    JIT-loaded model at the same moment. Ornith and gemma are both JIT-loaded, so, as far as the evidence shows,
    each one evicts the other: an escalation loads gemma (unloading Ornith) and the next slow turn reloads Ornith
    (unloading gemma). This is inferred from process start times and `lms ps`; LM Studio logs no line for this kind
-   of unload. One escalation happened after the switch (16:10:29) and cost about 40 s: the gemma turn took 16.4 s
-   (median 3.4 s before) and the next Ornith turn 34.6 s (median 7.7 s). Before the switch this did not happen:
-   the 9B was loaded explicitly, which the JIT rule does not unload, so only gemma was JIT and it stayed resident.
+   of unload. In the investigation window one escalation happened (16:10:29; another at 16:29:48 was found later): the gemma turns took 16.4 s and 15.7 s (median 3.4 s before) and the next Ornith turns 34.6 s and 31.9 s (median 7.7 s), about 40 s lost per escalation. Before the switch this did not happen:
+   the 9B was loaded explicitly, which the JIT rule is not expected to unload (observed, not tested in isolation), so only gemma was JIT and it stayed resident.
 2. **Ornith is probably slow mainly because LM Studio put only 12 of its layers on the GPU** (full offload is untested, so this is the leading explanation, not a measured one). Its llama-server runs with
    `--n-gpu-layers 12`; both Bonsai models run with `999999` (all layers). The rest of Ornith runs on the CPU: its
    llama-server processes averaged 834-1287% CPU over their lifetimes (ps), and Beszel's aspen CPU, a 10-minute
@@ -222,15 +221,14 @@ Applied with the owner's approval (F1-F4; commands and config files in `deploy/a
 | Time | Change |
 |---|---|
 | about 16:40 | `lms unload` Bonsai 27B and Bonsai 9B (F3). Swap fell from 12.5 GiB to about 0.5 GiB. |
-| 16:45:12-16:45:21 | Per-model default configs written: Ornith context 8192 + `llm.load.llama.acceleration.offloadRatio` 1 (F2); gemma context 65,536 → 16,384 (F4; the largest escalated prompt plus reply in every apple run was 6,098 tokens) |
-| 16:45:46-16:45:51 | Ornith unloaded and loaded explicitly with `--gpu max --context-length 8192` (5 s; one in-flight turn failed with "Model unloaded by user or API request") |
+| 16:45:21-16:45:33 | Per-model default configs written: Ornith context 8192 + `llm.load.llama.acceleration.offloadRatio` 1 (F2); gemma context 65,536 → 16,384 (F4; the largest escalated prompt plus reply across all apple runs was 6,098 tokens, in first-run-20261109-070832) |
+| 16:45:48-16:45:51 | Ornith unloaded and loaded explicitly with `--gpu max --context-length 8192` (5 s; one in-flight turn failed with "Model unloaded by user or API request") |
 | 16:46:07 | gemma loaded explicitly, 16k context (6 s) (F1) |
 
 Both models are now explicit loads with no TTL, so the JIT unload rule no longer applies to them. LM Studio
-estimated 21.1 GiB for Ornith fully offloaded and 20.4 GiB for gemma; macOS's GPU working-set limit on aspen is
+estimated 21.97 GiB for Ornith fully offloaded (`--gpu max`) and 20.4 GiB for gemma; macOS's GPU working-set limit on aspen is
 51.8 GiB (`MTLDevice.recommendedMaxWorkingSetSize`, read with a one-line Swift query). Between unloading the Bonsai
-models and the explicit reload, a JIT reload of Ornith (after an escalation) got 32 GPU layers instead of 12: the
-offload LM Studio chooses depends on the memory free at that moment.
+models and the explicit reload, a JIT reload of Ornith (after an escalation) got 32 GPU layers instead of 12: the choice changed with what else was loaded; how LM Studio makes it is not known.
 
 Ornith turns, live run `9b-facts-v2-2h-bench-20261110-143743` (pimlo events; LM Studio log for tok/s and prompt
 processing):
@@ -244,7 +242,7 @@ processing):
 | Generation speed, LM Studio log (median) | 40.1 tok/s | 53.9 tok/s | **75.6 tok/s** |
 | Prompt processing, LM Studio log (median / p90) | 4,673 / 4,993 ms | 2,405 / 5,097 ms | **946 / 1,941 ms** |
 | pimlo completion tokens / turn latency (median) | 15.4 tok/s | 25.3 tok/s | 45.7 tok/s |
-| Turns per 10 minutes | about 73 | about 97 | about 190 |
+| Turns per 10 minutes | about 73 | about 96 | about 190 |
 | Failed turns | 0 | 0 | 0 |
 
 Escalation round trip (gemma turn, then the next two Ornith turns):
@@ -267,7 +265,7 @@ aspen (Beszel 1-minute rows; `sysctl`, `vm_stat`):
 | CPU average / max | 57.8 / 65.5% | 42.8 / 58.7% | **7.8 / 21.2%** |
 | Memory average | 82.0% | 71.0% | 70.5% |
 | Swap used | 12.5 GiB | about 0.5 GiB | 0.5 GiB |
-| Memory pressure level | normal | normal | normal |
+| Memory pressure level (spot readings) | normal (15:58) | normal (about 16:40) | normal (16:46, 16:59) |
 
 Ornith's turns are now about three times faster than with 12 GPU layers and faster than the 9B's 2.7 s median
 from earlier today, and an escalation no longer reloads anything. Caveats: the after window is 13 minutes plus one

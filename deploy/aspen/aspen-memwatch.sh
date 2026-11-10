@@ -10,7 +10,7 @@ url=${MEMWATCH_NTFY:-https://ntfy.sh/your-topic}
 token=${NTFY_ACCESS_TOKEN:-}
 secrets_file=${MEMWATCH_SECRETS:-$HOME/.config/pimlo/secrets.env}
 if [ -z "$token" ] && [ -f "$secrets_file" ]; then
-  token=$(sed -n 's/^NTFY_ACCESS_TOKEN=//p' "$secrets_file" | head -n 1)
+  token=$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}NTFY_ACCESS_TOKEN=//p' "$secrets_file" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$//')
   case $token in
     \"*\") token=${token#\"}; token=${token%\"} ;;
     \'*\') token=${token#\'}; token=${token%\'} ;;
@@ -22,11 +22,13 @@ if [ -n "${MEMWATCH_PRESSURE:-}" ]; then
 else
   level=$(sysctl -n kern.memorystatus_vm_pressure_level)
 fi
+case $level in ''|*[!0-9]*) echo "$(date '+%F %T') aspen-memwatch: unexpected level value '$level'" >&2; exit 1 ;; esac
 if [ -n "${MEMWATCH_SWAP_MB:-}" ]; then
   swap_mb=$MEMWATCH_SWAP_MB
 else
   swap_mb=$(sysctl -n vm.swapusage | sed -n 's/.*used = \([0-9]*\)[.0-9]*M.*/\1/p')
 fi
+case $swap_mb in ''|*[!0-9]*) echo "$(date '+%F %T') aspen-memwatch: unexpected swap value '$swap_mb'" >&2; exit 1 ;; esac
 case $level in
   2) name=warn ;;
   4) name=critical ;;

@@ -285,10 +285,11 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   non-daemon threads held the process open for up to 180 s.
 - **LM Studio model residency** (2026-11-10): pimlo never loads or unloads models. A request naming a model that
   is not loaded makes LM Studio load it "just in time" (JIT), and its setting `unloadPreviousJITModelOnLoad` (on)
-  unloads the previously JIT-loaded model. With the slow and escalation models both JIT-loaded, every escalation
-  unloaded one and reloaded the other (about 40 s each), and a JIT load picks its GPU offload from the memory free
-  at that moment: Ornith got 12 GPU layers while both Bonsai models were resident (40 tok/s, 7.6 s median turn),
-  all layers once loaded alone (76 tok/s, 2.6 s). Keep the slow and escalation models loaded explicitly
+  unloads the previously JIT-loaded model. With the slow and escalation models both JIT-loaded, each escalation
+  unloaded one and reloaded the other (next slow turn 32-35 s instead of 7.7 s), and a JIT load picks its
+  own GPU offload (how is not known): Ornith got 12 GPU layers while both Bonsai models were resident (40 tok/s,
+  7.6 s median turn) and all layers when loaded explicitly with `--gpu max` next to gemma (76 tok/s, 2.6 s).
+  Keep the slow and escalation models loaded explicitly
   (`lms load`, no TTL) with full offload, unload models no role uses, and keep their per-model default configs;
   commands in `deploy/aspen/README.md`. LM Studio logs no line for a JIT unload: check `lms ps` (an explicit load
   shows no TTL) and llama-server's `--n-gpu-layers` (never print its full command line: it has `--api-key`).
