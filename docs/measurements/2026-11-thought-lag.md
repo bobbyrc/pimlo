@@ -15,16 +15,16 @@ Three possible causes were separated:
 - **Mostly (C).** The model gets the current screen, but its thought restates its own recent
   thoughts and its notebook goal. In a 12-minute live sample (120 turns, 19:59–20:11), 106 thoughts
   said pimlo was in a dialogue, and 90 of those turns' screenshots had no text box. Since PR A
-  (19:54), 39% of thoughts are near-copies of one of the previous six thoughts, and 60% start with or
-  contain "still stuck/in…". The owner's exact pattern was caught at 20:01:13 (instance 1 below).
+  (19:54), 39% of thoughts are near-copies of one of the previous six thoughts, and 59% say "still
+  stuck" or "still in". The owner's exact pattern was caught at 20:01:13 (instance 1 below).
 - **(A) has no pipeline lag, but there is an inherent one-turn offset.** The overlay shows the newest
   thought within its 0.5 s poll. But thought N is about the screen *before* turn N's presses, and
   those presses run within ~0.2 s of the thought appearing. For the ~5 s it stays up, the picture
   shows the screen *after* them. Every thought therefore reads one action behind the picture.
-- **(B) is correct for 99.4% of turns.** Turn N's screenshot is taken after turn N-1's presses plus
-  the 0.5 s settle. The exception is a turn started by the stuck flag: it starts in the same tick
-  as the previous turn's presses are queued, so its screenshot predates them. That was 7 of 1,120
-  turns since 17:58.
+- **(B) is correct for 99.2% of turns.** Turn N's screenshot is taken after turn N-1's presses plus
+  the 0.5 s settle. The exception is a turn started by the stuck flag: it starts as soon as the flag
+  trips, without waiting for the previous turn's presses, so its screenshot predates them. That was
+  9 of 1,120 turn starts since 17:58.
 - The owner's "1–2 actions behind, then refers to 3 turns ago" is the inherent one-turn display
   offset plus the model echoing 2–5-turn-old history.
 
@@ -43,6 +43,8 @@ python3 docs/measurements/thought_lag_triggers.py <out dir>/events.jsonl 1794265
 
 # 3. near-copies of a recent thought (word Jaccard >= 0.6 with one of the previous 6), per window
 python3 docs/measurements/thought_lag_copying.py <out dir>/events.jsonl 1794265080 1794272057
+#    hourly windows 07:00-17:58: pass the hourly epochs first, e.g.
+python3 docs/measurements/thought_lag_copying.py <out dir>/events.jsonl $(python3 -c "import datetime;print(' '.join(str(datetime.datetime(2026,11,9,h).timestamp()) for h in range(7,18)))") 1794265080 1794272057
 
 # 4. display: OCR the side panel of every stream.jpg, match it to the newest turn events (needs tesseract)
 uv run python docs/measurements/thought_lag_display.py <out dir>
@@ -52,6 +54,9 @@ uv run python docs/measurements/thought_lag_pairs.py <out dir>
 
 # 6. thoughts that claim a dialogue while the screenshot has no text box
 uv run python docs/measurements/thought_lag_stale.py <out dir>
+
+# 7. thought length, one-sentence share and latency per window (the PR A comparison)
+python3 docs/measurements/thought_lag_before_after.py <out dir>/events.jsonl 1794265080 1794272057
 ```
 
 Epoch cut points: 1794265080 = 17:58 (PR #16 deploy); 1794272057 = 19:54:17 (restart with PR A).
@@ -80,7 +85,7 @@ between them.
 
 Thought N is on screen for ~5.7 s. For only the first ~0.2 s does the game picture match what the
 thought describes; for the rest it shows the result of thought N's presses. The panel header reads
-"Thinking" over this finished thought. Only escalated turns label it "Previous thought".
+"Thinking" over this finished thought. Only escalated turns and failed turns label it "Previous thought".
 
 ## (B) Perception
 
@@ -91,18 +96,22 @@ thought describes; for the rest it shows the result of thought N's presses. The 
 - fast-loop hand-back;
 - `turn_now` (an operator message, or the admin button).
 
-Only the first waits for the presses to finish. The others start in the same tick in which
-`_finish_turn` queued the previous turn's presses, so the screenshot shows the screen before them.
+Only the first waits for the presses to finish. The others start as soon as they fire. When one
+fires while the previous turn's presses are still queued, the screenshot shows the screen before
+them.
 `bot.py` is unchanged since PR #16, whose trace (`av_sync_turn_trace.py`) verified the settle path.
 
 **Measured, 1,120 turn starts 17:58–20:11** (`thought_lag_triggers.py`):
 
 | Started by | Turns |
 |---|---|
-| queue empty + settle | 1,036 |
+| queue empty + settle | 1,034 |
 | previous turn sent no presses (nothing to wait for) | 77 |
-| stuck flag, in the same tick as the previous presses were queued | 7 (0.6%; 2 of 161 since 19:54) |
-| timer, operator, hand-back | 0 (no operator messages since 16:05; the fast loop was never active; no turn took ≥ 30 s) |
+| stuck flag, without waiting for the previous presses | 9 (0.8%; 3 of the 161 turn starts since 19:54) |
+| timer, operator, hand-back | 0 (no operator messages since 10:12; the fast loop was never active; no turn took ≥ 30 s) |
+
+The stuck flag trips when a press runs, so these turns started 0.003–0.018 s (7 cases) or
+0.14 s (2 cases) after the previous turn's presses were queued, before or partway through them.
 
 **Sample screens.** In the 120-turn sample, every turn whose previous presses moved the player
 shows the move: #4 after RIGHT then DOWN, #5 after LEFT LEFT, #15 after UP.
@@ -121,22 +130,22 @@ shows the move: #4 after RIGHT then DOWN, #5 after LEFT LEFT, #15 after UP.
 - Lessons and beliefs written during that dialogue, such as "Movement alone does not break dialog;
   need significant horizontal separation…".
 - The operator chat history, including pimlo's old replies that describe old screens ("Right now I
-  see an outdoor town scene…", from the afternoon).
-- The operator instruction from 16:05, "You are not out of town yet", marked "keep following it
+  see an outdoor town scene…", from 09:29).
+- The operator instruction from 10:12, "You are not out of town yet", marked "keep following it
   until they say otherwise".
 
 **How much the thought echoes that history** (`thought_lag_copying.py`):
 
 | Window | Turns | Near-copy of one of the previous 6 thoughts | Says "still stuck/in" |
 |---|---|---|---|
-| 07:00–17:58, hourly range | 9,411 | 17–41% | 0–6% |
+| 07:00–17:58, range of hourly windows | 4,907 | 17–41% | 0–4% |
 | 17:58–19:54 | 958 | 38% | 7% |
-| 19:54–20:11 (PR A) | 160 | 39% | 60% |
+| 19:54–20:11 (PR A) | 160 | 39% | 59% |
 
 `thought_lag_stale.py` on the sample: 106 of 120 thoughts say pimlo is in a dialogue, while 16 of
 120 screenshots have a text box. 90 thoughts claim a dialogue on a screen with no text box. The
-check counts a light bottom third of the screen as a text box, so a light floor there counts as
-one; this errs toward fewer stale claims.
+check counts a mostly light bottom ~28% of the screen (rows 302–422 of 432) as a text box, so a
+light floor there counts as one; this errs toward fewer stale claims.
 
 ### Instances
 
@@ -144,9 +153,9 @@ one; this errs toward fewer stale claims.
 |---|---|---|---|---|---|
 | 1 | 20:01:13 (#19) | room, player beside a plant at the left wall, no text box | "moving UP changed direction but did not exit it" | UP was pressed 4 and 5 turns earlier (#14, #15); the three turns between pressed LEFT LEFT, A SELECT, LEFT LEFT. Both UP turns are in the recent-turns section of this prompt. | C, the owner's pattern |
 | 2 | 20:00:25 (#12) | same room, unchanged since #8 | "moving LEFT increased horizontal separation (~5 tiles) but pressing A did not exit dialog" | A was pressed 2 turns earlier (#10). The LEFT LEFT in between hit the wall, and its history line says "screen changed after: no". | C |
-| 3 | 20:08:43–20:09:27 (#95–#104) | ten identical screens, player pressed against the left wall | 8 of 10 thoughts: "I am still stuck in dialogue; I need to move far left until separated by at least 4 tiles horizontally from Cramm…" | Copied from the previous thought each turn, although every history line says "screen changed after: no" | C |
+| 3 | 20:08:43–20:09:27 (#95–#104) | ten identical screens, player pressed against the left wall | 9 of 10 thoughts are variants of "I am still stuck in dialogue; I need to move far left until separated by at least 4 tiles horizontally from Cramm…" (5 word for word) | Copied from the previous thought each turn, although every history line says "screen changed after: no" | C |
 | 4 | 19:59–20:11 (#0–#119) | no text box in 104 of 120 screens | 90 thoughts claim a dialogue on a screen with no text box | The notebook goal and lessons from the 19:5x dialogue | C |
-| 5 | 18:59:31, 19:18:18, 19:41:42, 19:47:51, 19:49:35, plus 2 after 19:54 | screenshot taken before the previous turn's presses ran | (not sampled) | The stuck flag started the turn without the settle | B |
+| 5 | 18:59:31, 19:18:18, 19:39:57, 19:41:42, 19:47:51, 19:49:35, 19:55:19, 20:03:24, 20:09:10 | screenshot taken before the previous turn's presses ran | (not sampled) | The stuck flag started the turn without the settle | B |
 
 No instance of (A) was found beyond the inherent one-turn offset and the 0.5 s poll.
 
@@ -154,12 +163,12 @@ No instance of (A) was found beyond the inherent one-turn offset and the 0.5 s p
 
 | | 17:58–19:54 | 19:54–20:11 |
 |---|---|---|
-| Turns | 958 | 160 |
-| Median thought length | 224 chars | 157 chars |
+| Finished turns | 958 | 160 |
+| Median thought length | 224 chars | 156.5 chars |
 | p90 thought length | 360 | 267 |
 | One sentence | 21% | 82% |
 | Near-copy of a recent thought | 38% | 39% |
-| Says "still stuck/in" | 7% | 60% |
+| Says "still stuck/in" | 7% | 59% |
 | Median model latency | 6.3 s | 5.0 s |
 
 Shorter thoughts did not reduce copying. With only one sentence, the sentence is more often the
@@ -170,7 +179,7 @@ room, so this is confounded with game state.
 
 - **Inherent:** the one-turn offset on stream, since a turn-based player always describes the
   screen it decided on, and ~5 s of thinking with a still picture.
-- **Bug (small):** turns started by the stuck flag skip the settle, 0.6% of turns. The timer,
+- **Bug (small):** turns started by the stuck flag skip the settle, 0.8% of turns. The timer,
   hand-back and operator paths have the same gap but did not fire in this window.
 - **Prompt design (ours to fix):** the model echoes its history. It is a 9B weakness, amplified by
   feeding the model six of its own thoughts, a stale goal and old screen descriptions from the chat.
@@ -182,7 +191,7 @@ room, so this is confounded with game state.
 | F1. Drop the previous thoughts from the recent-turns lines; keep pressed, expected, screen changed and notebook | Removes the text the model copies. Expect fewer near-copies and fewer dialogue claims on screens without one. Risk: less continuity, though "expected" and the notebook still carry intent. | small | `slow_brain.py` (`_turn_line`), `prompts.py` (`turn_line` spec and default), tests. apple has no prompt overrides, so nothing to migrate. |
 | F2. Anchor the thought on the screen: "thought" becomes one short sentence on what this screen shows now, then what you will do; the recent-turns heading says those were earlier screens and the image is the screen now | The thought starts from the image, not the history | text only | `prompts.py` defaults (`turn_closing`, `turn_recent`) and tests; the owner can also try it today through the admin prompt editor, with no deploy |
 | F3. Leave out pimlo's chat replies older than the latest operator message | Removes hours-old "Right now I see…" screen descriptions from every prompt | small | `slow_brain.py` (`build_prompt`), tests |
-| F4. Every turn trigger (stuck, timer, `turn_now`, hand-back) waits for the settle unless the fast loop is active | Closes the 0.6% stale-screenshot case. An operator turn waits at most press length + 0.5 s. | ~3 lines + test | `bot.py` (`_want_turn`), `tests/test_bot.py` |
+| F4. Every turn trigger (stuck, timer, `turn_now`, hand-back) waits for the settle unless the fast loop is active | Closes the 0.8% stale-screenshot case. An operator turn waits at most press length + 0.5 s. | ~3 lines + test | `bot.py` (`_want_turn`), `tests/test_bot.py` |
 | F5. Make the offset legible on stream: (a) show "Thinking" only while a turn is in flight, and label the shown thought as the last decision with its age; or (b) also show a small thumbnail of the screen the thought was about | Viewers see which screen a thought refers to | (a) small; (b) moderate, since the overlay must keep `turn.png` from `turn_start` until the `turn` event | `overlay.py`, `tests/test_overlay.py` |
 
 Recommended order: F1 and F2, which address the main cause; then F4, a tiny bug fix; then F5a.

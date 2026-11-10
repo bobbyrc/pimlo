@@ -6,7 +6,7 @@ evs = []
 for line in open(path):
     try: e = json.loads(line)
     except ValueError: continue
-    e["kind"] = REN.get(e.get("kind"), e.get("kind"));
+    e["kind"] = REN.get(e.get("kind"), e.get("kind"))
     if e.get("t", 0) >= since: evs.append(e)
 rows, last_turn, last_start, between = [], None, None, []
 for e in evs:
@@ -20,7 +20,8 @@ for e in evs:
         elif kinds.get("operator"): cls = "operator"
         elif kinds.get("handback"): cls = "handback"
         elif kinds.get("turn_failed"): cls = "after_fail"
-        elif gap_turn < 0.1 and npress: cls = "IMMEDIATE(stuck)" if kinds.get("stuck") else ("IMMEDIATE(timer)" if gap_start >= 29.9 else "IMMEDIATE(?)")
+        elif kinds.get("stuck") and npress: cls = "stuck, no settle"  # the stuck path never waits for the presses
+        elif gap_turn < 0.1 and npress: cls = "IMMEDIATE(timer)" if gap_start >= 29.9 else "IMMEDIATE(?)"
         elif gap_turn < 0.1: cls = "no_presses"
         elif gap_start >= 29.9 and kinds.get("fast"): cls = "timer(fast)"
         else: cls = "settled"
@@ -33,8 +34,8 @@ for e in evs:
         between.append(e)
 c = collections.Counter(r["cls"] for r in rows)
 print("turn_starts", len(rows), dict(c))
-imm = [r for r in rows if r["cls"].startswith("IMMEDIATE")]
-print("immediate share %.1f%%" % (100 * len(imm) / max(1, len(rows))))
+imm = [r for r in rows if r["cls"].startswith(("IMMEDIATE", "stuck"))]
+print("started without the settle %.1f%%" % (100 * len(imm) / max(1, len(rows))))
 for r in imm[:15]:
     print(datetime.datetime.fromtimestamp(r["t"]).strftime("%H:%M:%S"), r)
 if "-v" in sys.argv:
