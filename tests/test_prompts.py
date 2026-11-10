@@ -9,7 +9,7 @@ import pytest
 from pimlo import prompts
 from pimlo.brief import without_button_labels_note, without_contradiction_marks, without_forced_explore, without_movement_summary
 from pimlo.config import Settings
-from pimlo.notebook import BUTTONS, Notebook
+from pimlo.notebook import BUTTONS, READABLE, Notebook
 from pimlo.planner_client import PlanResult
 from pimlo.runtime import FPS
 from pimlo.slow_brain import SYSTEM, TurnInput, SlowBrain, Turn, build_prompt
@@ -113,7 +113,7 @@ def test_set_prompt_rejects_bad_input_without_writing(tmp_path):
         prompts.set_prompt(tmp_path, "nope", "x")
     with pytest.raises(ValueError, match="prompt text is empty"):
         prompts.set_prompt(tmp_path, "turn_stuck", "   \n")
-    with pytest.raises(ValueError, match=r"missing placeholders: \{buttons\}, \{fps\}"):
+    with pytest.raises(ValueError, match=r"missing placeholders: \{buttons\}, \{fps\}, \{memory\}"):
         prompts.set_prompt(tmp_path, "player_brief", "no placeholders here")
     assert not (tmp_path / "prompts").exists()
 
@@ -150,9 +150,9 @@ def test_hot_reload_applies_on_next_turn(tmp_path):
 def test_player_brief_override_changes_next_system(tmp_path):
     rec = Recorder()
     brain = SlowBrain(rec, Settings(data_dir=tmp_path))
-    prompts.set_prompt(tmp_path, "player_brief", "B {buttons} F {fps}")
+    prompts.set_prompt(tmp_path, "player_brief", "B {buttons} F {fps} M {memory}")
     brain.take_turn(_inp(), False)
-    expected = f"B {', '.join(BUTTONS)} F {round(FPS)}"
+    expected = f"B {', '.join(BUTTONS)} F {round(FPS)} M {READABLE}"
     assert rec.calls[0][1] == expected
 
 
@@ -164,7 +164,7 @@ def test_broken_overrides_fall_back_and_are_reported(tmp_path):
     rec = Recorder()
     decision = SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_inp(stuck=True), False)
     assert rec.calls[0][1] == without_button_labels_note(without_forced_explore(without_movement_summary(without_contradiction_marks(
-        prompts.defaults()["player_brief"].replace("{buttons}", ", ".join(BUTTONS)).replace("{fps}", str(round(FPS)))))))  # switch off by default
+        prompts.defaults()["player_brief"].replace("{buttons}", ", ".join(BUTTONS)).replace("{fps}", str(round(FPS))).replace("{memory}", READABLE)))))  # switch off by default
     assert "You seem stuck: what you have been doing is not working." in rec.calls[0][2]
     notes = " ".join(decision.problems)
     assert "turn_stuck" in notes and "player_brief" in notes

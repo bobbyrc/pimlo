@@ -220,3 +220,26 @@ ssh apple "gzip -dcf /Volumes/Data/pimlo/history/$RUN/turns-*.jsonl* | grep cut_
 
 Code on apple: main 08bd557. Comparison numbers for ARM3 and ARM4 come from
 `docs/measurements/2026-11-night-bench.md`.
+
+## Follow-up: reads at 0000 and cut-off latency (2026-11-10)
+
+- Why gemma read 0000. 195 of the 199 refused reads were exactly `{"start": "0000", "length": 16}`.
+  That is the brief's example `"read": [{"start": "XXXX", "length": 16}]` with XXXX filled in as
+  zeros. The thoughts on those turns name no address ("I need to test if UP moves the character."),
+  so gemma copied the example when it had nothing to read. The schema is not the cause: "read" was
+  already optional, with no default or minimum. Before PR #33 the example address was C0F3, and the
+  9B copied that too (`{"start": "C0F3", "length": 16}`, run first-run-20261109-070832). The brief
+  never said which addresses exist.
+- How often in other runs (read-only, apple's history archive). In the 9B bench now running
+  (9b-facts-2h-bench-20261110-122605, 337 archived turns), the 9B asked for no reads in 335 turns.
+  Both of gemma's 2 escalated turns there asked for 0000/16. In first-run-20261109-070832, the 9B
+  sent 4 reads in 2,954 turns, and gemma sent 10 in 108 turns, 1 of them at 0000. So this is
+  mostly a gemma habit. It became visible when the example address turned into XXXX.
+- Fix. The brief now gives the readable ranges, generated from the emulator's memory regions (the
+  `{memory}` placeholder in the player brief, `notebook.READABLE`). It also says the example is
+  only an illustration and to leave "read" out when there is no particular address. The refusal
+  now ends with "readable: <ranges>". Not measured yet: whether gemma stops sending 0000. Rerun a
+  gemma bench and count reads with the archive's `answer.read` field.
+- Cut-off latency. A reply that hits the 1024-token cap now raises `ReplyCutOff`, which carries the
+  call's latency and the server's token counts. The turn and its archived record keep them,
+  instead of logging 0.0 and no counts.

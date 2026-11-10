@@ -13,6 +13,16 @@ class PlannerError(Exception):
     """The planner was unreachable, too slow, or returned no usable JSON plan."""
 
 
+class ReplyCutOff(PlannerError):
+    """The reply hit max_tokens: the JSON is incomplete. Carries the call's latency and token counts."""
+
+    def __init__(self, message: str, latency_s: float, prompt_tokens: int | None, completion_tokens: int | None):
+        super().__init__(message)
+        self.latency_s = latency_s
+        self.prompt_tokens = prompt_tokens
+        self.completion_tokens = completion_tokens
+
+
 def _remaining(deadline: float) -> float:
     left = deadline - time.monotonic()
     if left <= 0:
@@ -169,9 +179,10 @@ class PlannerClient:
                 finish_reason = msg["choices"][0].get("finish_reason")
             except (ValueError, KeyError, IndexError, TypeError) as e:
                 raise PlannerError(f"malformed planner response: {e!r}") from e
-            if finish_reason == "length":
-                raise PlannerError(f"reply hit the {max_tokens}-token limit")
             usage = msg.get("usage") or {}
+            if finish_reason == "length":
+                raise ReplyCutOff(f"reply hit the {max_tokens}-token limit", latency_s,
+                                  usage.get("prompt_tokens"), usage.get("completion_tokens"))
             timings = msg.get("timings") or {}  # llama-server extension
             return _plan_result(content, message.get("reasoning_content"), latency_s, usage, timings)
 
@@ -222,7 +233,8 @@ class PlannerClient:
         self._post(json.dumps(body).encode(), headers, start + self.timeout_s, on_line)
         latency_s = time.monotonic() - start
         if "length" in finish:  # the server stopped at max_tokens: the JSON is incomplete
-            raise PlannerError(f"reply hit the {max_tokens}-token limit")
+            raise ReplyCutOff(f"reply hit the {max_tokens}-token limit", latency_s,
+                              usage.get("prompt_tokens"), usage.get("completion_tokens"))
         return _plan_result(
             "".join(pieces), "".join(reasoning_pieces) or None, latency_s, usage, timings
         )

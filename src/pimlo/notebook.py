@@ -141,6 +141,14 @@ class Tombstone:
     turn: int        # Notebook.turns when it was removed
 
 
+def readable(regions: Sequence[tuple[int, int]]) -> str:
+    """The address ranges of (start, length) regions as text, e.g. [(0xC000, 0x2000), (0xFF80, 0x7F)] -> 'C000-DFFF, FF80-FFFE'."""
+    return ", ".join(f"{s:04X}-{s + n - 1:04X}" for s, n in regions)
+
+
+READABLE = readable(REGIONS["GameBoy"])  # the ranges parse_address accepts, for the brief and refusals
+
+
 def parse_address(value) -> int:
     """'1A2B', '0x1A2B' or an int -> address inside the console's mapped memory, else ValueError."""
     if isinstance(value, str):
@@ -154,7 +162,7 @@ def parse_address(value) -> int:
     else:
         raise ValueError(f"bad address {value!r}: use 4 hex digits, with or without 0x")
     if not any(s <= addr < s + n for s, n in REGIONS["GameBoy"]):
-        raise ValueError(f"address 0x{addr:04X} is not in mapped memory")
+        raise ValueError(f"address 0x{addr:04X} is not in mapped memory; readable: {READABLE}")
     return addr
 
 

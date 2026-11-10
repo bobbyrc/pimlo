@@ -41,7 +41,7 @@ class Prompt:
 
 REGISTRY: tuple[_Spec, ...] = (
     _Spec("player_brief", "Player brief", "System prompt of every slow turn: the rules and controls.",
-          ("buttons", "fps"), PLAYER),
+          ("buttons", "fps", "memory"), PLAYER),
     _Spec("turn_operator_latest", "Operator's latest instruction",
           "Shown first on turns with no new operator message.",
           ("message",),

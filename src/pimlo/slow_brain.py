@@ -23,8 +23,8 @@ from pimlo.brief import (RULES_FALLBACK, player_brief, rules_section, without_af
 from pimlo.buttons import Press
 from pimlo.game_facts import DwellSummary
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
-from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook, _press, named_buttons, parse_address
-from pimlo.planner_client import PlannerClient, PlannerError
+from pimlo.notebook import BUTTONS, MAX_PRESSES, READABLE, Notebook, _press, named_buttons, parse_address
+from pimlo.planner_client import PlannerClient, PlannerError, ReplyCutOff
 from pimlo.runtime import FPS
 from pimlo.screen import grid_png
 
@@ -277,7 +277,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     if movement_summary and inp.motion is not None:
         parts.append(motion_line(inp.motion, texts))
     if rules_reminder and inp.screen_visit is not None and inp.screen_visit.new:
-        brief = prompts.fill(texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS))})
+        brief = prompts.fill(texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS)), "memory": READABLE})
         rules = rules_section(brief) or RULES_FALLBACK
         parts.append(prompts.fill(texts["turn_rules_reminder"], {"rules": rules}))
     if affordances and inp.affordances:
@@ -483,7 +483,7 @@ class SlowBrain:
         client.model = model
         texts, prompt_problems = prompts.effective_texts(getattr(self.settings, "data_dir", None))
         system = self.system if self.system is not None else prompts.fill(
-            texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS))})
+            texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS)), "memory": READABLE})
         settings = run_settings.load(inp.run_dir)  # read every turn: the admin switches apply next turn
         memory_diffs, affordances = settings["memory_diffs"], settings["affordances"]
         rules_reminder, goal_staleness = settings["rules_reminder"], settings["goal_staleness"]
@@ -526,15 +526,19 @@ class SlowBrain:
             res = client.complete_json(system, sections, png, schema, reasoning="off", on_partial=watcher.feed,
                                        max_tokens=MAX_REPLY_TOKENS)
         except PlannerError as e:
+            # a cut-off reply still reports how long the call ran and what the server counted
+            lat, pt, ct = (e.latency_s, e.prompt_tokens, e.completion_tokens) if isinstance(e, ReplyCutOff) \
+                else (0.0, None, None)
             if watcher.presses:  # already handed to the bot: report the cut-off as feedback, keep the presses
                 partial = {"thought": watcher.thought, "presses": watcher.items}
                 d = parse(partial, inp.notebook, BUTTONS)
                 d.model = model
+                d.latency_s, d.prompt_tokens, d.completion_tokens = lat, pt, ct
                 d.problems = [*prompt_problems, *d.problems,
                               f"your reply was cut off after its presses ({e}); the rest of it was lost"]
                 d.prompt, d.answer = prompt, {**partial, "cut_off_tail": watcher.text[-CUT_OFF_TAIL_CHARS:]}
                 return d
-            return SlowDecision("", [], [], [], [*prompt_problems, f"planner call failed: {e}"], model, 0.0, None, None,
+            return SlowDecision("", [], [], [], [*prompt_problems, f"planner call failed: {e}"], model, lat, pt, ct,
                                 prompt=prompt,
                                 answer={"cut_off_tail": watcher.text[-CUT_OFF_TAIL_CHARS:]} if watcher.text else None)
         d = parse(res.data, inp.notebook, BUTTONS)

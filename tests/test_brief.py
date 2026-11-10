@@ -4,18 +4,28 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from pimlo import slow_brain
+from pimlo import prompts, slow_brain
 from pimlo.bot import EXPLORE_EVERY
 from pimlo.brief import (fast_brief, fast_user, player_brief, without_button_labels_note, without_contradiction_marks,
                          without_forced_explore, without_movement_summary)
 from pimlo.buttons import Press
 from pimlo.config import Settings
-from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
+from pimlo.notebook import BUTTONS, MAX_PRESSES, READABLE, Notebook, readable
 from pimlo.planner_client import PlanResult
 from pimlo.runtime import FPS
 from pimlo.slow_brain import MAX_READ_BYTES, SlowBrain, TurnInput
 
 GAME_WORDS = ["pokemon", "pokémon", "pallet", "oak", "trainer", "battle", "level"]
+
+
+def test_player_brief_names_readable_memory():
+    text = player_brief(BUTTONS, FPS)
+    assert READABLE in text and 'Leave "read" out' in text and "{memory}" not in text
+
+
+def test_player_brief_renders_memory_from_regions():
+    text = prompts.fill(prompts.defaults()["player_brief"], {"buttons": "A", "fps": "60", "memory": readable([(0x8000, 0x100)])})
+    assert "8000-80FF" in text
 
 
 def test_player_brief_contents():
