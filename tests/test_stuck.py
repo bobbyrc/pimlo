@@ -222,3 +222,18 @@ def test_empty_goal_never_matches_a_topic():
     flag.on_turn("")
     flag.on_turn("explore the cave")
     assert flag.goal_age == 1
+
+
+# night-bench CONTROL first-run-20261110-003012, 2026-11-10 01:03-01:51: 159 turns, then the same goal shortened; 49 stuck trips in all
+def test_reworded_goal_from_a_real_run_keeps_its_count():
+    flag = StuckFlag(goal_limit=10**6)
+    for i in range(159):
+        flag.on_turn("Select badge #2 and see what happens")
+        if i % 20 == 19:
+            flag._trip("unchanged")
+    trips = flag.goal_trips
+    assert trips == 7
+    for _ in range(553):
+        flag.on_turn("Select badge #2")
+    assert flag.goal_age == 159 + 553
+    assert flag.goal_trips == trips
