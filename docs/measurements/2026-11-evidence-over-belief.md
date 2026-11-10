@@ -89,7 +89,22 @@ Chosen: N=5 (`affordances.MARK_MIN`).
 
 ## 4. Replay: marks vs untried-first wording
 
-REPLAY RESULTS PENDING (runs after night-bench ARM3, about 06:50).
+Results (30 records, 90 calls, 0 errors):
+
+| Variant | Pressed a failed button alone | In any press | Median latency |
+|---|---|---|---|
+| a: archived prompt | 15/30 (50%) | 15/30 (50%) | 3.7 s |
+| b: contradiction marks | 15/30 (50%) | 17/30 (57%) | 5.0 s |
+| c: untried-first wording | 19/30 (63%) | 19/30 (63%) | 4.1 s |
+| archived answers (same records) | 14/30 (47%) | 15/30 (50%) | - |
+
+- Variant a matches what the bot actually did on those turns (50% vs 47%), so the replay reproduces the baseline.
+- Marks did not help. Against a, record by record: 6 records pressed the failed button only with marks and 6 only without (sign test p = 1.0).
+- Untried-first wording did not help and leaned the wrong way: 9 records pressed the failed button only with it and 5 only without (p = 0.42, not significant at n = 30). By button: SELECT was the failed button on 19 records, pressed alone on 11 (a), 12 (b) and 16 (c) of them.
+- So removing the failed button's name from the affordance line did not reduce pressing it. The priming worry is not supported here. What is left naming SELECT is the notebook entries themselves, which is consistent with notebook text winning over evidence.
+- Decision: both switches stay default off. Not tried: a mechanical belief update, for example an automatic down-vote of an entry whose named button is contradicted on the current screen, instead of a prompt nudge. It would need the owner's approval.
+
+Replay log: kept outside the repo (scratchpad `replay.jsonl`, 90 lines). Rerun with the commands in Rerun.
 
 Method: 30 archived TREATMENT turns where a button was contradicted (single-press "nothing changed"
 at least 5 times, and nothing else), and an entry named it. The turns are evenly spaced in time.
@@ -102,7 +117,7 @@ Each is replayed 3 times to the 9B (ternary-bonsai-2-9b, thinking off) on aspen:
 Variant order rotates per record. Calls are 20 s apart, at most 90. The run stops if a call takes
 more than twice the live bot's median turn latency, or after 2 errors in a row.
 
-Metric: share of answers that press a contradicted button alone, or in any press.
+Metric: share of answers that press a contradicted button alone, or in any press. Run 2026-11-10 06:46-07:22 local, with night-bench's ARM4 arm sharing aspen and the live bot paused; no call errored or took over 20 s (slowest 10.8 s).
 
 Limitation: the archive shows at most 8 press sets per screen. So the replay can only see
 contradictions among the shown rows. Variant c's "changed nothing" count covers the shown rows only.
@@ -112,7 +127,7 @@ contradictions among the shown rows. Variant c's "changed nothing" count covers 
 ```
 uv run python docs/measurements/evidence_replay.py selftest
 uv run python docs/measurements/evidence_replay.py select <TREATMENT run dir> --n 30
-uv run python docs/measurements/evidence_replay.py run <TREATMENT run dir> --n 30 --gap 20 --max-calls 90 --max-latency <2x live median s> --log <log.jsonl>
+uv run python docs/measurements/evidence_replay.py run <TREATMENT run dir> --n 30 --gap 20 --max-calls 90 --pause-latency 20 --pause-s 120 --max-latency 180 --log <log.jsonl>
 uv run python docs/measurements/evidence_replay.py summarize <log.jsonl> --run <TREATMENT run dir>
 ```
 
@@ -120,3 +135,5 @@ uv run python docs/measurements/evidence_replay.py summarize <log.jsonl> --run <
 
 `contradiction_marks` and `affordance_untried_first`, both default off, are on the admin page under
 run settings.
+
+Replay result: no benefit from either (section 4), so both stay off.
