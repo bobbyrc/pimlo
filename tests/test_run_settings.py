@@ -9,8 +9,8 @@ DEFAULT = {"memory_diffs": True, "affordances": True, "goal_staleness": True,
            "repeat_presses": True,
            "movement_summary": False, "button_labels_note": False,
            "show_removed": False, "halve_keeps_start": False,
-           "facts_location": True, "facts_party": True, "facts_player_marker": True, "facts_dwell": True,
-           "facts_money": False, "facts_badges": False, "facts_battle": False}
+           "facts_location": False, "facts_player_marker": False, "facts_party": False,
+           "facts_counters": False, "facts_battle": False, "facts_dwell": False, "facts_names": False}
 
 
 def test_no_file_gives_defaults(tmp_path):
@@ -119,7 +119,13 @@ def test_show_removed_and_halve_keeps_start_default_off_and_round_trip(tmp_path)
 
 
 def test_game_facts_defaults_and_round_trip(tmp_path):
-    assert all(DEFAULTS[k] is True for k in ("facts_location", "facts_party", "facts_player_marker", "facts_dwell"))
-    assert all(DEFAULTS[k] is False for k in ("facts_money", "facts_badges", "facts_battle"))
-    assert save(tmp_path, "facts_money", True) == {**DEFAULT, "facts_money": True}
-    assert load(tmp_path) == {**DEFAULT, "facts_money": True}
+    assert all(DEFAULTS[k] is False for k in DEFAULT if k.startswith("facts_"))
+    assert save(tmp_path, "facts_counters", True) == {**DEFAULT, "facts_counters": True}
+    assert load(tmp_path) == {**DEFAULT, "facts_counters": True}
+
+
+def test_removed_facts_keys_in_settings_file_are_ignored(tmp_path):
+    (tmp_path / "settings.json").write_text('{"facts_money": true, "facts_badges": true}')
+    assert load(tmp_path) == DEFAULT
+    assert "facts_money" not in load(tmp_path) and "facts_badges" not in load(tmp_path)
+    assert load(tmp_path)["facts_counters"] is False

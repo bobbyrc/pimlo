@@ -29,9 +29,10 @@ _MOTION_SENTENCE = (
 
 # The sentence the game-facts switches (run settings facts_*) add to the EVIDENCE section; removed when all are off.
 _FACTS_SENTENCE = (
-    "The \"Game facts\" lines are read from the game's memory by the harness, so they are accurate: for example where "
-    "you are and which figure on the screen is you. They describe the present only and never say what to do. A grid "
-    "cell (column, row) counts the grid's squares from (0, 0) at the top left of the screen."
+    'The "Game facts" lines are read from the game\'s memory by the harness, so they are accurate. They describe '
+    'the present only and never say what to do. A number such as "area 38" or "creature 4" is the game\'s own id: '
+    'the same number always means the same thing. A grid cell (column, row) counts the grid\'s squares from (0, 0) '
+    'at the top left of the screen.'
 )
 
 # The sentence the button-labels switch (run setting button_labels_note) adds under CONTROLS and removes again.

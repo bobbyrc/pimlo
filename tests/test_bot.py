@@ -1148,7 +1148,7 @@ def test_progress_never_reaches_the_model(tmp_path):
 def test_game_facts_reach_the_turn_input(tmp_path):
     from pimlo.progress import Probe
     from pimlo.slow_brain import build_sections
-    fact = {"key": "location", "label": "Location", "value": "FACT-SENTINEL"}
+    fact = {"key": "location", "area": 7, "name": "FACT-SENTINEL", "x": 1, "y": 2}
     probe = Probe(fn=lambda memory: {
         "state": {}, "display": [], "position": [0, 1, 2], "area": {"id": "7", "label": "a"},
         "phase": "overworld", "reached": [], "facts": [fact], "xy": [1, 2]}, catalog=[])
@@ -1163,7 +1163,9 @@ def test_game_facts_reach_the_turn_input(tmp_path):
     assert brain.inputs[1].dwell.turns == 2
     assert brain.inputs[1].dwell.x == 1 and brain.inputs[1].dwell.y == 2
     text = "\n\n".join(build_sections(brain.inputs[0], facts_on=frozenset({"location"})))
-    assert "- Location: FACT-SENTINEL" in text
+    assert "- Location: area 7, x 1, y 2" in text and "FACT-SENTINEL" not in text
+    text = "\n\n".join(build_sections(brain.inputs[0], facts_on=frozenset({"location"}), facts_names=True))
+    assert "- Location: FACT-SENTINEL (area 7), x 1, y 2" in text
     if (tmp_path / "affordances.json").exists():  # facts never reach action memory
         assert "FACT-SENTINEL" not in (tmp_path / "affordances.json").read_text()
 

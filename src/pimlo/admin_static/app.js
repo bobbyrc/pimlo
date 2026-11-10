@@ -859,13 +859,13 @@
     { name: "button_labels_note", label: "Button names are labels", helper: "The brief says button names are only labels, so each button should be tested" },
     { name: "show_removed", label: "Recently removed entries", helper: "Under the notebook, pimlo sees the last 5 entries that left it, how and when" },
     { name: "halve_keeps_start", label: "Halving keeps 2 votes", helper: "A stuck halving never lowers a notebook entry below the 2 votes it started with" },
-    { name: "facts_location", label: "Fact: location", helper: "The turn prompt states the area name and position, read from the game's memory" },
-    { name: "facts_party", label: "Fact: party", helper: "The turn prompt states the lead creature's species, level and HP, and the party size" },
+    { name: "facts_location", label: "Fact: location", helper: "The turn prompt states the area id and position, read from the game's memory" },
     { name: "facts_player_marker", label: "Fact: which figure is pimlo", helper: "The turn prompt names the grid cell of the figure pimlo controls, and which way it faces" },
+    { name: "facts_party", label: "Fact: party", helper: "The turn prompt states each party member's id, level and HP" },
+    { name: "facts_counters", label: "Fact: counters", helper: "The turn prompt states the counters the game keeps, such as money" },
+    { name: "facts_battle", label: "Fact: battle", helper: "The turn prompt says whether a battle is on" },
     { name: "facts_dwell", label: "Fact: time in this area", helper: "The turn prompt says how long pimlo has been in this area and which positions it stood on over its last 200 turns" },
-    { name: "facts_money", label: "Fact: money", helper: "The turn prompt states pimlo's money" },
-    { name: "facts_badges", label: "Fact: badges", helper: "The turn prompt states how many badges pimlo holds" },
-    { name: "facts_battle", label: "Fact: battle state", helper: "The turn prompt says whether pimlo is in a battle, and which kind" },
+    { name: "facts_names", label: "Fact names", helper: "Names the game supplies (areas, creatures, counters) replace neutral ids such as \"area 38\" in the facts above" },
   ];
   const settingId = (name) => "set-" + name.replace(/_/g, "-");  // memory_diffs -> set-memory-diffs (unchanged id)
 

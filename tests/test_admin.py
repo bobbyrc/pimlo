@@ -498,9 +498,10 @@ def test_real_page_renders_run_switches_from_app_js(make_server, run_dir):
     js = script.read_text(encoding="utf-8")
     assert '"memory_diffs"' in js and '"affordances"' in js
     assert '"rules_reminder"' not in js and '"goal_staleness"' in js  # deleted switches stay out of the page
-    for name in ("facts_location", "facts_party", "facts_player_marker", "facts_dwell", "facts_money",
-                 "facts_badges", "facts_battle"):
+    for name in ("facts_location", "facts_player_marker", "facts_party", "facts_counters", "facts_battle",
+                 "facts_dwell", "facts_names"):
         assert f'"{name}"' in js, name
+    assert "facts_money" not in js and "facts_badges" not in js
     assert '"contradiction_marks"' not in js and '"affordance_untried_first"' not in js
     assert '"movement_summary"' in js
     assert '"forced_explore"' not in js and '"button_labels_note"' in js

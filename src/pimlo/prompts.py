@@ -86,15 +86,30 @@ REGISTRY: tuple[_Spec, ...] = (
           ("new", "turns"),
           "This screen is new: you have not seen it before. New screens in your last {turns} turns: {new}."),
     _Spec("turn_game_facts", "Game facts",
-          "Facts read from the game's memory, each shown while its run setting facts_<key> is on; the lines are "
-          "supplied by the game, except the time-on-this-map line.",
+          "Facts read from the game's memory, each shown while its run setting facts_<key> is on. The harness writes "
+          "every line from values the game supplies; names appear only while facts_names is on.",
           ("facts",), "Game facts (read from the game's memory):\n{facts}"),
-    _Spec("turn_fact_dwell", "Time on this map",
-          "The game-facts line for how long the bot has been on the current map (since the game's area "
-          "last changed) and how many different map positions it stood on (run setting facts_dwell).",
+    _Spec("turn_fact_location", "Fact: location",
+          "Game-facts line for the area and position (run setting facts_location).",
+          ("area", "x", "y"), "- Location: {area}, x {x}, y {y}"),
+    _Spec("turn_fact_player_marker", "Fact: which figure is the player",
+          "Game-facts line for the grid cell of the figure the player controls (run setting facts_player_marker).",
+          ("col", "row", "facing"), "- You in the picture: the figure in grid column {col}, row {row}{facing}"),
+    _Spec("turn_fact_party", "Fact: party",
+          "Game-facts line for each party member's level and HP (run setting facts_party).",
+          ("members",), "- Party: {members}"),
+    _Spec("turn_fact_counter", "Fact: counter",
+          "One game-facts line per counter the game keeps (run setting facts_counters).",
+          ("name", "value"), "- {name}: {value}"),
+    _Spec("turn_fact_battle", "Fact: battle",
+          "Game-facts line for whether a battle is on (run setting facts_battle).",
+          ("active",), "- In a battle: {active}"),
+    _Spec("turn_fact_dwell", "Time in this area",
+          "The game-facts line for how long the bot has been in the current area (since the game's area id last "
+          "changed) and how many different positions it was at (run setting facts_dwell).",
           ("time", "turns", "window", "positions", "x", "y", "count"),
-          "- Time on this map: {time} ({turns} turns); in the last {window} turns you stood on {positions} "
-          "different map positions, most often map x {x}, map y {y} ({count} turns)"),
+          "- Time in this area: {time} ({turns} turns); in the last {window} turns you were at {positions} "
+          "different positions, most often x {x}, y {y} ({count} turns)"),
     _Spec("turn_motion", "View movement",
           "How far the view scrolled over the recent turns, measured from the screen in grid cells (movement_summary switch).",
           ("turns", "net", "walked"),

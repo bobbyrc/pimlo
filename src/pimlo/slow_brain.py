@@ -139,7 +139,7 @@ class TurnInput:
     goal_age: int = 0  # turns under the current goal topic (StuckFlag.goal_age)
     goal_trips: int = 0  # stuck trips under the current goal topic (StuckFlag.goal_trips)
     motion: MotionSummary | None = None  # the view's movement over recent turns (motion.Odometer.summary); None = no line
-    game_facts: list[dict] = field(default_factory=list)  # the game's facts [{"key", "label", "value"}] (probe "facts"); each shown while run setting facts_<key> is on
+    game_facts: list[dict] = field(default_factory=list)  # the game plug-in's typed fact records (probe "facts"; see game_facts); each shown while run setting facts_<key> is on
     dwell: DwellSummary | None = None  # time and positions in the current area (game_facts.Dwell.summary); shown while facts_dwell is on
 
 
@@ -201,14 +201,15 @@ def _press_counts(turns: list[Turn]) -> str:
 def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_diffs: bool = True,
                    affordances: bool = True, goal_staleness: bool = True,
                    movement_summary: bool = False, facts_on: frozenset[str] = frozenset(),
-                   show_removed: bool = False) -> list[str]:
+                   show_removed: bool = False, facts_names: bool = False) -> list[str]:
     """The turn prompt as up to three groups (operator, notebook, the rest), each joined by a blank line.
     memory_diffs=False leaves out the memory bytes that changed (an admin-page switch).
     affordances=False leaves out the "on this screen before" line (an admin-page switch).
     goal_staleness=False leaves out the "goal has not changed" line (an admin-page switch).
     movement_summary=True adds the view movement line (an admin-page switch).
     show_removed=True lists the last 5 entries that left the notebook, under it (an admin-page switch).
-    facts_on: the fact keys whose run setting facts_<key> is on; their game facts (and the time-here line for "dwell") are shown as one block."""
+    facts_on: the fact keys whose run setting facts_<key> is on; their game facts (and the time-here line for "dwell") are shown as one block.
+    facts_names: show the names the game supplies instead of neutral ids."""
     texts = prompts.defaults() if texts is None else texts
     parts = []
     latest = bool(inp.operator_latest) and not inp.operator_new  # shown above; its history entry is dropped
@@ -252,7 +253,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     parts.append(prompts.fill(texts["turn_screen_changed"], {"changed": "yes" if inp.screen_changed else "no"}))
     if inp.screen_visit is not None:
         parts.append(prompt_line(inp.screen_visit, texts))
-    if facts_on and (facts := game_facts.prompt_block(inp.game_facts, inp.dwell, facts_on, texts)):
+    if facts_on and (facts := game_facts.prompt_block(inp.game_facts, inp.dwell, facts_on, facts_names, texts)):
         parts.append(facts)
     if movement_summary and inp.motion is not None:
         parts.append(motion_line(inp.motion, texts))
@@ -463,6 +464,7 @@ class SlowBrain:
         movement_summary = settings["movement_summary"]
         show_removed = settings["show_removed"]
         facts_on = game_facts.enabled(settings)
+        facts_names = game_facts.names_on(settings)
         if not memory_diffs:
             system = without_memory_diffs(system)
         if not affordances:
@@ -478,7 +480,8 @@ class SlowBrain:
         if not show_removed:
             system = without_show_removed(system)
         sections = build_sections(inp, texts, memory_diffs, affordances, goal_staleness,
-                                  movement_summary=movement_summary, facts_on=facts_on, show_removed=show_removed)
+                                  movement_summary=movement_summary, facts_on=facts_on, show_removed=show_removed,
+                                  facts_names=facts_names)
         text = "\n\n".join(sections)
         prompt = {"t": time.time(), "system": system, "user": text}
         png = grid_png(inp.obs.frame)

@@ -1,9 +1,20 @@
-"""Game facts for the turn prompt: the game's own {key, label, value} lines, plus a generic time-in-area line.
+"""Game facts for the turn prompt, written by the product from typed values a game plug-in supplies.
 
-Owner ruling 2026-11-10: plain facts about the current state (never advice, milestones or what to do next) may
-reach the model, each behind its own run setting facts_<key>. Knows nothing about any game: the game's probe
-supplies the fact text; this module filters it by the switches and adds the dwell line, computed per turn from
-the probe's area id and x/y.
+Owner ruling 2026-11-10: plain facts about the current state (never advice, milestones or what to do next), each
+behind its own run setting facts_<key>, all off by default. The plug-in (the game's probe, result key "facts")
+returns records of values, never sentences; this module writes every model-visible word, so the text stays the
+same for every game. Names the game supplies (area, creature and counter names) are shown only while facts_names
+is on; otherwise neutral ids ("area 38", "creature 4", "counter 1").
+
+Record shapes, at most one per key; anything malformed is dropped, never raised:
+  {"key": "location", "area": int, "name": str?, "x": int, "y": int}
+  {"key": "player_marker", "col": int, "row": int, "facing": "up" | "down" | "left" | "right"?}
+  {"key": "party", "members": [{"id": int, "name": str?, "level": int, "hp": int, "max_hp": int}, ...]}
+  {"key": "counters", "counters": [{"name": str, "value": int}, ...]}
+  {"key": "battle", "active": bool}
+A game with no plug-in supplies no records: no block and no error. The dwell line (facts_dwell) is the product's
+own: it counts turns since the plug-in's area id last changed (probe keys "area" and "xy"); with no plug-in there
+is no area id and the line is left out.
 """
 
 from collections import Counter, deque
@@ -13,30 +24,93 @@ from dataclasses import dataclass
 from pimlo.prompts import fill
 
 PREFIX = "facts_"  # run setting facts_<key> switches the fact with that key
-DWELL = "dwell"  # the product's own fact key; a game fact with this key is dropped
+DWELL = "dwell"  # the product's own fact line (facts_dwell)
+NAMES = "names"  # run setting facts_names: show the names the game supplies instead of neutral ids
+KEYS = ("location", "player_marker", "party", "counters", "battle")  # the plug-in's record keys, in prompt order
 WINDOW = 200  # turns of positions the dwell line counts
-MAX_LABEL, MAX_VALUE = 40, 160
+MAX_NAME, MAX_MEMBERS, MAX_COUNTERS = 40, 6, 8
+FACINGS = frozenset({"up", "down", "left", "right"})
 
 
 def enabled(settings: Mapping[str, object]) -> frozenset[str]:
-    """The fact keys whose run setting facts_<key> is on."""
-    return frozenset(k[len(PREFIX):] for k, v in settings.items() if k.startswith(PREFIX) and v is True)
+    """The fact keys whose run setting facts_<key> is on (not the names switch)."""
+    return frozenset(k[len(PREFIX):] for k, v in settings.items()
+                     if k.startswith(PREFIX) and k != PREFIX + NAMES and v is True)
 
 
-def clean(facts: object) -> list[tuple[str, str, str]]:
-    """(key, label, value) for each well-formed game fact, whitespace collapsed and clipped. Never raises."""
-    out: list[tuple[str, str, str]] = []
-    if not isinstance(facts, (list, tuple)):
+def names_on(settings: Mapping[str, object]) -> bool:
+    return settings.get(PREFIX + NAMES) is True
+
+
+def _int(v: object) -> bool:
+    return type(v) is int
+
+
+def _name(v: object) -> str | None:
+    if not isinstance(v, str):
+        return None
+    s = " ".join(v.split())[:MAX_NAME]
+    return s or None
+
+
+def _location(f: dict) -> dict | None:
+    if not all(_int(f.get(k)) for k in ("area", "x", "y")):
+        return None
+    return {"area": f["area"], "x": f["x"], "y": f["y"], "name": _name(f.get("name"))}
+
+
+def _player_marker(f: dict) -> dict | None:
+    if not (_int(f.get("col")) and _int(f.get("row"))):
+        return None
+    facing = f.get("facing")
+    return {"col": f["col"], "row": f["row"],
+            "facing": facing if isinstance(facing, str) and facing in FACINGS else None}
+
+
+def _party(f: dict) -> dict | None:
+    if not isinstance(f.get("members"), list):
+        return None
+    members: list[dict] = []
+    for m in f["members"]:
+        if isinstance(m, dict) and all(_int(m.get(k)) for k in ("id", "level", "hp", "max_hp")):
+            members.append({"id": m["id"], "name": _name(m.get("name")), "level": m["level"],
+                            "hp": m["hp"], "max_hp": m["max_hp"]})
+            if len(members) == MAX_MEMBERS:
+                break
+    return {"members": members}
+
+
+def _counters(f: dict) -> dict | None:
+    if not isinstance(f.get("counters"), list):
+        return None
+    counters: list[dict] = []
+    for c in f["counters"]:
+        if isinstance(c, dict) and _name(c.get("name")) and _int(c.get("value")):
+            counters.append({"name": _name(c["name"]), "value": c["value"]})
+            if len(counters) == MAX_COUNTERS:
+                break
+    return {"counters": counters}
+
+
+def _battle(f: dict) -> dict | None:
+    return {"active": f["active"]} if type(f.get("active")) is bool else None
+
+
+_READERS = {"location": _location, "player_marker": _player_marker, "party": _party,
+            "counters": _counters, "battle": _battle}
+
+
+def clean(facts: object) -> dict[str, dict]:
+    """The first well-formed record of each known key, normalised. Never raises."""
+    out: dict[str, dict] = {}
+    if not isinstance(facts, list):
         return out
     for f in facts:
-        if not isinstance(f, dict):
+        if not isinstance(f, dict) or f.get("key") not in _READERS or f["key"] in out:
             continue
-        key, label, value = f.get("key"), f.get("label"), f.get("value")
-        if not (isinstance(key, str) and isinstance(label, str) and isinstance(value, str)) or key == DWELL:
-            continue
-        label, value = " ".join(label.split())[:MAX_LABEL], " ".join(value.split())[:MAX_VALUE]
-        if key and label and value:
-            out.append((key, label, value))
+        rec = _READERS[f["key"]](f)
+        if rec is not None:
+            out[f["key"]] = rec
     return out
 
 
@@ -90,10 +164,33 @@ def dwell_line(s: DwellSummary, template: str) -> str:
                            "positions": str(s.positions), "x": str(s.x), "y": str(s.y), "count": str(s.count)})
 
 
-def prompt_block(facts: object, dwell: DwellSummary | None, on: frozenset[str], texts: dict[str, str]) -> str | None:
-    """The "Game facts" block: the game's facts whose key is switched on, in the game's order, then the dwell
-    line when facts_dwell is on. None when there is nothing to show."""
-    lines = [f"- {label}: {value}" for key, label, value in clean(facts) if key in on]
+def prompt_block(facts: object, dwell: DwellSummary | None, on: frozenset[str], names: bool,
+                 texts: dict[str, str]) -> str | None:
+    """The "Game facts" block: each game fact whose key is switched on, in KEYS order, then the dwell line when
+    facts_dwell is on. None when there is nothing to show."""
+    rec = clean(facts)
+    lines: list[str] = []
+    if "location" in on and "location" in rec:
+        r = rec["location"]
+        area = f"{r['name']} (area {r['area']})" if names and r["name"] else f"area {r['area']}"
+        lines.append(fill(texts["turn_fact_location"], {"area": area, "x": str(r["x"]), "y": str(r["y"])}))
+    if "player_marker" in on and "player_marker" in rec:
+        r = rec["player_marker"]
+        facing = f", facing {r['facing']}" if r["facing"] else ""
+        lines.append(fill(texts["turn_fact_player_marker"],
+                          {"col": str(r["col"]), "row": str(r["row"]), "facing": facing}))
+    if "party" in on and "party" in rec:
+        members = []
+        for m in rec["party"]["members"]:
+            who = m["name"] if names and m["name"] else f"creature {m['id']}"
+            members.append(f"{who} level {m['level']}, HP {m['hp']}/{m['max_hp']}")
+        lines.append(fill(texts["turn_fact_party"], {"members": "; ".join(members) or "none"}))
+    if "counters" in on and "counters" in rec:
+        for n, c in enumerate(rec["counters"]["counters"], 1):
+            who = c["name"] if names else f"counter {n}"
+            lines.append(fill(texts["turn_fact_counter"], {"name": who, "value": str(c["value"])}))
+    if "battle" in on and "battle" in rec:
+        lines.append(fill(texts["turn_fact_battle"], {"active": "yes" if rec["battle"]["active"] else "no"}))
     if DWELL in on and dwell is not None:
         lines.append(dwell_line(dwell, texts["turn_fact_dwell"]))
     return fill(texts["turn_game_facts"], {"facts": "\n".join(lines)}) if lines else None
