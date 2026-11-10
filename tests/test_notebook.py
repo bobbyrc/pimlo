@@ -7,7 +7,10 @@ import pytest
 
 from pimlo.buttons import Press
 from pimlo.fast_brain import FastQuestion
-from pimlo.notebook import Entry, Notebook, _is_duplicate, _press, _topic_similarity, describe_op, parse_address
+from pimlo.notebook import (
+    HALVE_EVERY, REPEAT_TURNS, TOMBSTONES, Entry, Notebook, Tombstone, _is_duplicate, _press,
+    _topic_similarity, describe_op, parse_address,
+)
 
 
 def _distinct(n: int) -> list[str]:
@@ -255,7 +258,7 @@ def test_edit_missing_id_lists_current_ids_and_changes_nothing():
     _lessons(n, "wall blocks the way north", "rapid button presses fix menus")
     before = _state(n)
     assert n.apply([{"op": "edit", "id": "l9", "text": "x", "evidence": "e"}], 2.0) == [
-        "edit: no entry 'l9' (merged or dropped?); current ids: l1, l2"]
+        "edit: no entry 'l9': that id was never given out; an entry's id appears in your notebook after its add succeeds; current ids: l1, l2"]
     assert _state(n) == before
 
 
@@ -282,7 +285,7 @@ def test_merge_caps_summed_votes_at_20():
     (["l1"], "merge: merge needs at least 2 ids"),
     (["l1", "l1"], "merge: merge needs at least 2 ids"),
     (["l1", "p1"], "merge: merge ids must all be one kind"),
-    (["l1", "l9"], "merge: no entry 'l9' (merged or dropped?); current ids: l1, p1"),
+    (["l1", "l9"], "merge: no entry 'l9': that id was never given out; an entry's id appears in your notebook after its add succeeds; current ids: l1, p1"),
     ("l1", "merge: ids must be a list of id strings"),
 ])
 def test_merge_errors_change_nothing(ids, msg):
@@ -410,14 +413,14 @@ def test_missing_id_message_lists_at_most_40_ids():
         n.entries[f"l{i + 1}"] = Entry(f"l{i + 1}", "lesson", "t", "e", 2, 1.0, 1.0)
     ids = ", ".join(f"l{i}" for i in range(1, 41))
     assert n.apply([{"op": "vote", "id": "l99", "delta": 1}], 2.0) == [
-        f"vote: no entry 'l99' (merged or dropped?); current ids: {ids}"]
+        f"vote: no entry 'l99': that id was never given out; an entry's id appears in your notebook after its add succeeds; current ids: {ids}"]
     assert n.apply([{"op": "forget", "id": "l99"}], 2.0) == [
-        f"forget: no entry 'l99' (merged or dropped?); current ids: {ids}"]
+        f"forget: no entry 'l99': that id was never given out; an entry's id appears in your notebook after its add succeeds; current ids: {ids}"]
 
 
 def test_missing_id_message_when_notebook_is_empty():
     assert Notebook().apply([{"op": "forget", "id": "l1"}], 1.0) == [
-        "forget: no entry 'l1' (merged or dropped?); current ids: none"]
+        "forget: no entry 'l1': that id was never given out; an entry's id appears in your notebook after its add succeeds; current ids: none"]
 
 
 @pytest.mark.parametrize("op, text", [
@@ -601,3 +604,262 @@ def test_halve_votes_leaves_confirmed_and_goal():
     n.halve_votes()
     assert {eid: e.confirmed for eid, e in n.entries.items()} == before
     assert n.goal == "explore"
+
+
+def test_last_applied_says_which_ops_changed_the_notebook():
+    n = Notebook()
+    errs = n.apply([
+        {"op": "add", "kind": "lesson", "text": "wall blocks the way north", "evidence": "e"},
+        {"op": "add", "kind": "lesson", "text": "wall blocks the way north now", "evidence": "e"},
+        {"op": "vote", "id": "l9", "delta": 1},
+        {"op": "vote", "id": "l1", "delta": 1},
+    ], 1.0)
+    assert len(errs) == 2
+    assert n.last_applied == [True, False, False, True]
+    n.apply([], 2.0)
+    assert n.last_applied == []
+
+
+def test_refused_duplicate_and_same_topic_adds_keep_their_messages_and_are_not_applied():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north")
+    assert n.apply([{"op": "add", "kind": "lesson", "text": "wall blocks the way north now", "evidence": "e"}], 2.0) == [
+        "add: already known as l1; not added again. Vote it +1 only if it held this turn"]
+    assert n.last_applied == [False]
+    t = Notebook()
+    _lessons(t, "NPC at house door requires facing EAST and pressing A while adjacent")
+    assert t.apply([{"op": "add", "kind": "lesson", "text": "NPC at house door requires moving AWAY then TOWARDS (RIGHT) and pressing A while adjacent facing east", "evidence": "e"}], 2.0) == [
+        f"add: {SAME_TOPIC_L1}"]
+    assert t.last_applied == [False]
+
+
+def test_voted_out_id_says_so_in_the_same_turn_and_one_turn_later():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north")
+    errs = n.apply([{"op": "vote", "id": "l1", "delta": -1}, {"op": "vote", "id": "l1", "delta": -1},
+                    {"op": "vote", "id": "l1", "delta": 1}], 2.0)
+    assert len(errs) == 1 and errs[0].startswith("vote: l1 was voted out this turn (it said: '")
+    errs = n.apply([{"op": "edit", "id": "l1", "text": "x", "evidence": "e"}], 3.0)
+    assert len(errs) == 1 and errs[0].startswith("edit: l1 was voted out 1 turn ago (it said: '")
+
+
+def test_forgotten_id_says_so():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north")
+    assert n.apply([{"op": "forget", "id": "l1"}], 2.0) == []
+    assert n.apply([{"op": "vote", "id": "l1", "delta": 1}], 3.0) == [
+        "vote: l1 was forgotten 1 turn ago (it said: 'wall blocks the way north'); "
+        "re-add it only if this screen shows it holds; current ids: none"]
+
+
+def test_merged_id_points_at_the_survivor_then_says_it_is_gone_too():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north", "rapid button presses fix menus")
+    assert n.apply([{"op": "merge", "ids": ["l1", "l2"], "text": "walls and menus", "evidence": "e"}], 3.0) == []
+    assert n.apply([{"op": "vote", "id": "l2", "delta": 1}], 4.0) == [
+        "vote: l2 was merged into l1; use l1; current ids: l1"]
+    assert n.apply([{"op": "forget", "id": "l1"}], 5.0) == []
+    assert n.apply([{"op": "vote", "id": "l2", "delta": 1}], 6.0) == [
+        "vote: l2 was merged into l1, which is gone too; current ids: none"]
+
+
+def test_evicted_id_says_it_was_dropped_to_keep_the_notebook_short():
+    n = Notebook()
+    _spaced_lessons(n, 6)
+    n.cap_chars = len(n._full()) - 1
+    assert n.enforce_cap() == ["l1"]
+    errs = n.apply([{"op": "vote", "id": "l1", "delta": 1}], 9.0)
+    assert len(errs) == 1 and errs[0].startswith(
+        "vote: l1 was dropped 1 turn ago to keep the notebook short (it said: '")
+
+
+def test_id_never_given_out_says_so():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north", "rapid button presses fix menus")
+    assert n.apply([{"op": "vote", "id": "l50", "delta": 1}], 3.0) == [
+        "vote: no entry 'l50': that id was never given out; an entry's id appears in your notebook "
+        "after its add succeeds; current ids: l1, l2"]
+
+
+def test_id_below_the_counter_without_a_tombstone_keeps_the_old_message():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north")
+    n.apply([{"op": "forget", "id": "l1"}], 2.0)
+    n.tombstones.clear()
+    assert n.apply([{"op": "vote", "id": "l1", "delta": 1}], 3.0) == [
+        "vote: no entry 'l1' (merged or dropped?); current ids: none"]
+
+
+def test_tombstones_are_bounded_and_drop_the_oldest():
+    n = Notebook()
+    for i in range(1, 41):
+        n.entries[f"l{i}"] = Entry(f"l{i}", "lesson", f"t{i}", "e", 2, 1.0, 1.0)
+    n.apply([{"op": "forget", "id": f"l{i}"} for i in range(1, 41)], 2.0)
+    assert TOMBSTONES == 32 and len(n.tombstones) == 32
+    assert list(n.tombstones) == [f"l{i}" for i in range(9, 41)]
+
+
+def _gone(*parts):
+    return "you cited gone ids: " + "; ".join(parts) + ". Describe the thing itself instead of its id"
+
+
+def test_add_citing_a_live_id_is_added_with_no_note():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north")
+    assert n.apply([{"op": "add", "kind": "lesson", "text": "gate opens late, past l1", "evidence": "e"}], 2.0) == []
+    assert n.last_applied == [True] and "l2" in n.entries
+
+
+def test_add_citing_a_voted_out_id_is_added_with_a_note():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north")
+    n.apply([{"op": "vote", "id": "l1", "delta": -1}, {"op": "vote", "id": "l1", "delta": -1}], 2.0)
+    errs = n.apply([{"op": "add", "kind": "lesson", "text": "the l1 route is closed for now", "evidence": "e"}], 3.0)
+    assert errs == ["add: " + _gone("l1 was voted out (it said: 'wall blocks the way north')")]
+    assert n.last_applied == [True] and "l2" in n.entries
+
+
+def test_edit_citing_a_never_given_out_id_is_applied_with_a_note():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north")
+    errs = n.apply([{"op": "edit", "id": "l1", "text": "see l9 for the rest", "evidence": "e"}], 2.0)
+    assert errs == ["edit: " + _gone("l9 was never given out")]
+    assert n.entries["l1"].text == "see l9 for the rest" and n.last_applied == [True]
+
+
+def test_merge_whose_text_cites_a_merged_away_id_is_applied_with_a_note():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north", "rapid button presses fix menus")
+    errs = n.apply([{"op": "merge", "ids": ["l1", "l2"], "text": "menus and walls, unlike l2", "evidence": "e"}], 2.0)
+    assert errs == ["merge: " + _gone("l2 was merged into l1")]
+    assert list(n.entries) == ["l1"] and n.entries["l1"].text == "menus and walls, unlike l2"
+    assert n.last_applied == [True]
+
+
+def test_id_in_evidence_only_also_counts():
+    n = Notebook()
+    errs = n.apply([{"op": "add", "kind": "lesson", "text": "gate opens late", "evidence": "see l9"}], 1.0)
+    assert errs == ["add: " + _gone("l9 was never given out")] and list(n.entries) == ["l1"]
+
+
+def test_dropped_id_and_no_tombstone_id_give_their_own_parts():
+    n = Notebook()
+    _spaced_lessons(n, 6)
+    first = _distinct(6)[0]
+    n.cap_chars = len(n._full()) - 1
+    assert n.enforce_cap() == ["l1"]
+    errs = n.apply([{"op": "add", "kind": "lesson", "text": "gate opens late, unlike l1", "evidence": "e"}], 9.0)
+    assert errs == ["add: " + _gone(f"l1 was dropped to keep the notebook short (it said: '{first}')")]
+    n.apply([{"op": "forget", "id": "l2"}], 10.0)
+    n.tombstones.clear()
+    errs = n.apply([{"op": "add", "kind": "lesson", "text": "rain falls on the river bank, see l2", "evidence": "e"}], 11.0)
+    assert errs == ["add: " + _gone("l2 is gone")]
+
+
+def test_add_with_a_repeat_and_a_stale_cite_gives_both_notes_joined():
+    first = "NPC at house door requires facing EAST and pressing A while adjacent"
+    second = "NPC at house door requires moving AWAY then TOWARDS (RIGHT) and pressing A while adjacent facing east"
+    n = Notebook()
+    _lessons(n, first)
+    n.apply([{"op": "vote", "id": "l1", "delta": -1}, {"op": "vote", "id": "l1", "delta": -1}], 2.0)
+    errs = n.apply([{"op": "add", "kind": "lesson", "text": second + ", see l9", "evidence": "e"}], 3.0)
+    assert errs == [
+        f"add: added as l2; it repeats l1, which you voted out 1 turn ago (it said: '{first}'). "
+        "Keep it only if this screen shows it holds; " + _gone("l9 was never given out")]
+    assert n.last_applied == [True]
+
+
+def test_stale_cite_add_counts_toward_the_two_adds_limit():
+    n = Notebook()
+    errs = n.apply([{"op": "add", "kind": "lesson", "text": "alpha beta gamma, see l9", "evidence": "e"},
+                    {"op": "add", "kind": "lesson", "text": "delta epsilon zeta", "evidence": "e"},
+                    {"op": "add", "kind": "lesson", "text": "eta theta iota", "evidence": "e"}], 1.0)
+    assert errs == ["add: " + _gone("l9 was never given out"),
+                    "add: at most 2 new entries per turn; vote, edit or merge existing ones instead"]
+    assert [e.text for e in n.entries.values()] == ["alpha beta gamma, see l9", "delta epsilon zeta"]
+
+
+def test_button_names_and_level_numbers_are_not_entry_ids():
+    n = Notebook()
+    assert n.apply([{"op": "add", "kind": "lesson", "text": "Press B twice", "evidence": "level 2"}], 1.0) == []
+    assert n.entries["l1"].text == "Press B twice"
+
+
+def test_repeat_of_a_voted_out_lesson_gets_a_reminder_but_is_still_added():
+    first = "NPC at house door requires facing EAST and pressing A while adjacent"
+    second = "NPC at house door requires moving AWAY then TOWARDS (RIGHT) and pressing A while adjacent facing east"
+    assert _topic_similarity(first, second) >= 0.45 and not _is_duplicate(first, second)
+    n = Notebook()
+    _lessons(n, first)
+    n.apply([{"op": "vote", "id": "l1", "delta": -1}, {"op": "vote", "id": "l1", "delta": -1}], 2.0)
+    assert "l1" not in n.entries
+    assert n.apply([{"op": "add", "kind": "lesson", "text": second, "evidence": "e"}], 3.0) == [
+        f"add: added as l2; it repeats l1, which you voted out 1 turn ago (it said: '{first}'). "
+        "Keep it only if this screen shows it holds"]
+    assert n.last_applied == [True] and "l2" in n.entries
+
+
+def test_repeat_reminder_stops_after_repeat_turns():
+    first = "NPC at house door requires facing EAST and pressing A while adjacent"
+    second = "NPC at house door requires moving AWAY then TOWARDS (RIGHT) and pressing A while adjacent facing east"
+    n = Notebook()
+    _lessons(n, first)
+    n.apply([{"op": "vote", "id": "l1", "delta": -1}, {"op": "vote", "id": "l1", "delta": -1}], 2.0)
+    for i in range(REPEAT_TURNS):
+        n.apply([], 3.0 + i)
+    assert n.apply([{"op": "add", "kind": "lesson", "text": second, "evidence": "e"}], 200.0) == []
+    assert "l2" in n.entries
+
+
+def test_forgotten_lesson_does_not_trigger_the_repeat_reminder():
+    first = "NPC at house door requires facing EAST and pressing A while adjacent"
+    second = "NPC at house door requires moving AWAY then TOWARDS (RIGHT) and pressing A while adjacent facing east"
+    n = Notebook()
+    _lessons(n, first)
+    n.apply([{"op": "forget", "id": "l1"}], 2.0)
+    assert n.apply([{"op": "add", "kind": "lesson", "text": second, "evidence": "e"}], 3.0) == []
+    assert n.last_applied == [True]
+
+
+def test_halve_votes_acts_at_most_once_per_halve_every_turns():
+    n = Notebook()
+    _spaced_lessons(n, 8)
+    for e in n.entries.values():
+        e.votes = 10
+    assert n.halve_votes() is True
+    halved = [e.votes for e in n.entries.values()]
+    assert halved == [5, 5, 5, 10, 10, 10, 10, 10]
+    assert n.halve_votes() is False
+    for _ in range(HALVE_EVERY - 1):
+        n.apply([], 9.0)
+    assert n.halve_votes() is False
+    assert [e.votes for e in n.entries.values()] == halved
+    n.apply([], 9.0)
+    assert n.halve_votes() is True
+    assert [e.votes for e in n.entries.values()] == [2, 2, 2, 10, 10, 10, 10, 10]
+
+
+def test_save_round_trips_turns_halving_and_tombstones(tmp_path):
+    n = Notebook()
+    _lessons(n, "wall blocks the way north", "rapid button presses fix menus")
+    n.apply([{"op": "forget", "id": "l1"}], 2.0)
+    n.halve_votes()
+    p = tmp_path / "nb.json"
+    n.save(p)
+    m = Notebook.load(p)
+    assert (m.turns, m._last_halve, m.tombstones) == (n.turns, n._last_halve, n.tombstones)
+    assert (m.turns, m._last_halve) == (2, 2)
+    assert m.tombstones["l1"] == Tombstone("l1", "lesson", "wall blocks the way north", "forgotten", None, 2)
+
+
+def test_file_saved_before_these_fields_loads_with_defaults(tmp_path):
+    n = Notebook()
+    _lessons(n, "wall blocks the way north")
+    p = tmp_path / "nb.json"
+    n.save(p)
+    d = json.loads(p.read_text())
+    for k in ("turns", "last_halve", "tombstones"):
+        del d[k]
+    p.write_text(json.dumps(d))
+    m = Notebook.load(p)
+    assert (m.turns, m._last_halve, m.tombstones) == (0, None, {})
