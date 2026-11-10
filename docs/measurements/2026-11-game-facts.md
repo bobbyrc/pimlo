@@ -80,3 +80,59 @@ The live capture used a throwaway stub OpenAI-style server on 127.0.0.1 answerin
 DOWN press, `PIMLO_DATA_DIR` in a temp folder, `PIMLO_PLANNER_URL` pointed at the stub, and
 `python -m pimlo.service --no-stream --no-laya`, with the Pallet Town state copied into the run as its
 newest `snapshot-*.state` so the bot resumed there.
+
+## Wording v2 (2026-11-10)
+
+Why: in run `9b-facts-2h-bench-20261110-122605` (slow model `ternary-bonsai-2-9b`), 508 of 930 thoughts
+with the block said "I am at (4,4)": the model took the screen grid cell of its own figure as its position.
+That cell never changes in the overworld, because the view follows the player, so the model believed it was
+not moving. It also read map x/y as a screen cell (a goal "interact at (0,2)" meant map x 0, y 2). The time
+line was used in 3 thoughts.
+
+Changes (keys and switches unchanged):
+- Location: labelled "Position on the map"; values say "map x"/"map y" and how a step changes them.
+- Player marker: labelled "You in the picture"; the cell is written "grid column 4, row 4", never as a
+  bracketed pair, and the line says the cell stays the same as you walk while map x and y change.
+- Dwell (`turn_fact_dwell` prompt, same id and placeholders, so an override still loads): "Time on this
+  map", the count of different map positions over the last turns, and "map x"/"map y".
+
+Before (live prompt, Reds House 1F):
+
+```
+Game facts (read from the game's memory):
+- Location: Reds House 1F, x 0, y 2 (x counts right, y counts down)
+- You: the figure at grid cell (4, 4), facing left
+- Party: none
+- Time here: 2 min (37 turns) in this area; last 37 turns: 15 positions, mostly x 0, y 2 (11×)
+```
+
+After (rendered by `probe()` from `pallet-town.state.gz`, dwell numbers made up):
+
+```
+Game facts (read from the game's memory):
+- Position on the map: Pallet Town, map x 18, map y 4 (one step right adds 1 to map x, one step down adds 1 to map y)
+- You in the picture: the figure in grid column 4, row 4, facing down; the view follows you, so this cell stays the same as you walk and your steps show in map x and y
+- Party: 1 in party; lead Charmander level 6, HP 21/21
+- Time on this map: 3 min (64 turns); in the last 64 turns you stood on 13 different map positions, most often map x 18, map y 4 (26 turns)
+```
+
+9B check (19 calls on aspen, reasoning off): the live run's last prompt and screenshot, with only the facts
+block swapped. Counted per thought: says "(4,4)"/"4,4"/"column 4"; cites the map position; cites the time
+line.
+
+| Arm | Calls | Grid cell quoted as position | Map position cited | Time line cited |
+|---|---|---|---|---|
+| old block | 7 | 4 ("I am at (4,4)") | 1 | 0 |
+| new block | 7 | 0 (but 6 said "I am at (4,5)") | 1 ("map x 0, y 2") | 0 |
+| new block, notebook lines with "(a,b)" removed | 5 | 2 ("I am at (4,4) facing left") | 0 | 0 |
+
+Reading: the run's notebook was already full of screen cells the old wording had taught it ("b16 From
+(4,5) pressing LEFT...", "p37 Player at (4,4)..."), and its recent-turns list repeats them, so the new arm
+copied "(4,5)" from the notebook instead of "(4,4)" from the facts. This one prompt cannot show whether the
+new wording stops the habit; a fresh run from power-on with the new wording is the real test. The time line
+stayed unused in all 19.
+
+Rerun: `uv run python facts_ab.py <dir with last_prompt.json and turn.png> 7` (scratch script, not
+committed: it replaces the facts block in `last_prompt.json`'s user text, sends system, user and
+`turn.png` through `PlannerClient.complete_json` with `slow_brain.SCHEMA`, `MAX_REPLY_TOKENS` and
+`reasoning="off"` to `http://100.64.0.1:1234`, and regex-counts each thought).
