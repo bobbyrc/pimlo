@@ -9,9 +9,8 @@ from pimlo.screen import grid_png
 
 CELL_PX: int = inspect.signature(grid_png).parameters["every"].default  # the grid overlay's cell size, in game pixels (16)
 MIN_PEAK = 0.1  # a frame pair whose correlation peak is below this is a complete screen change (to be tuned by measurement)
+STRIDE = 4  # compare every 4th frame: shifts of 1 px between consecutive frames are too small to read reliably
 FLAT_STD = 2.0  # a frame whose grey levels have a standard deviation below this is flat (blank/fade) and carries no position
-
-_WINDOWS: dict[tuple[int, int], np.ndarray] = {}
 
 
 def _grey(frame: np.ndarray) -> np.ndarray:
@@ -21,14 +20,6 @@ def _grey(frame: np.ndarray) -> np.ndarray:
 
 def _is_flat(grey: np.ndarray) -> bool:
     return float(grey.std()) < FLAT_STD
-
-
-def _window(h: int, w: int) -> np.ndarray:
-    win = _WINDOWS.get((h, w))
-    if win is None:
-        win = np.outer(np.hanning(h), np.hanning(w)).astype(np.float32)
-        _WINDOWS[(h, w)] = win
-    return win
 
 
 def frame_shift(a: np.ndarray, b: np.ndarray) -> tuple[int, int, float] | None:
@@ -44,9 +35,8 @@ def frame_shift(a: np.ndarray, b: np.ndarray) -> tuple[int, int, float] | None:
     if _is_flat(ga) or _is_flat(gb):
         return None
     h, w = ga.shape
-    win = _window(h, w)
-    fa = np.fft.rfft2((ga - ga.mean()) * win)
-    fb = np.fft.rfft2((gb - gb.mean()) * win)
+    fa = np.fft.rfft2(ga - ga.mean())
+    fb = np.fft.rfft2(gb - gb.mean())
     cross = fa * np.conj(fb)
     cross /= np.abs(cross) + 1e-9
     r = np.fft.irfft2(cross, s=(h, w))
@@ -68,21 +58,38 @@ class Move:
 
 
 class MotionTracker:
-    def __init__(self, min_peak: float = MIN_PEAK) -> None:
+    """Accumulates the view's motion between turns. Compares every `stride`-th informative (non-flat)
+    frame with the previously compared one, so slow scrolling is read over several frames.
+    take() first compares any frames fed since the last comparison, so nothing is lost at a turn boundary."""
+
+    def __init__(self, min_peak: float = MIN_PEAK, stride: int = STRIDE) -> None:
         self.min_peak = min_peak
-        self._prev: np.ndarray | None = None
+        self.stride = stride
+        self._prev: np.ndarray | None = None  # last compared informative frame
+        self._last: np.ndarray | None = None  # newest informative frame not yet compared
+        self._count = 0  # informative frames fed since _prev was set
         self._dx = 0
         self._dy = 0
         self._walked = 0
         self._cut = False
 
     def feed(self, frame: np.ndarray) -> None:
-        if self._prev is None:
-            if not _is_flat(_grey(frame)):
-                self._prev = np.array(frame)
+        if _is_flat(_grey(frame)):
             return
-        s = frame_shift(self._prev, frame)
+        if self._prev is None:
+            self._prev = np.array(frame)
+            return
+        self._last = np.array(frame)
+        self._count += 1
+        if self._count >= self.stride:
+            self._compare()
+
+    def _compare(self) -> None:
+        if self._last is None:
+            return
+        s = frame_shift(self._prev, self._last)
         if s is None:
+            self._last = None
             return
         dx, dy, peak = s
         if peak < self.min_peak:
@@ -92,9 +99,12 @@ class MotionTracker:
             self._dx += dx
             self._dy += dy
             self._walked += abs(dx) + abs(dy)
-        self._prev = np.array(frame)
+        self._prev = self._last
+        self._last = None
+        self._count = 0
 
     def take(self) -> Move:
+        self._compare()
         move = Move(self._dx, self._dy, self._walked, self._cut)
         self._dx = self._dy = self._walked = 0
         self._cut = False

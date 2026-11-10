@@ -75,13 +75,39 @@ def test_tracker_back_and_forth_walks_but_nets_zero():
 
 
 def test_tracker_cut_resets_and_flags():
-    t = MotionTracker()
-    for x in (100, 102, 104, 106):
+    t = MotionTracker(stride=4)
+    t.feed(crop(100, 100))
+    for x in (102, 104, 106, 108):
         t.feed(crop(x, 100))
-    t.feed(crop(100, 100, other))
-    for y in (102, 104, 106):
+    for y in (100, 102, 104, 106):
         t.feed(crop(100, y, other))
-    assert t.take() == Move(0, 6, 6, True)
+    for y in (108, 110, 112, 114):
+        t.feed(crop(100, y, other))
+    assert t.take() == Move(0, 8, 8, True)
+
+
+def test_tracker_stride_counts_one_pixel_steps():
+    t = MotionTracker(stride=4)
+    t.feed(crop(100, 100))
+    for x in (101, 102, 103, 104):
+        t.feed(crop(x, 100))
+    assert t.take() == Move(4, 0, 4, False)
+
+
+def test_tracker_take_flushes_partial_stride():
+    t = MotionTracker(stride=4)
+    t.feed(crop(100, 100))
+    t.feed(crop(106, 100))
+    assert t.take() == Move(6, 0, 6, False)
+    assert t.take() == Move(0, 0, 0, False)
+
+
+def test_tracker_stride_one_compares_every_frame():
+    t = MotionTracker(stride=1)
+    t.feed(crop(100, 100))
+    for x in range(102, 117, 2):
+        t.feed(crop(x, 100))
+    assert t.take() == Move(16, 0, 16, False)
 
 
 def test_tracker_skips_flat_frames():
