@@ -137,4 +137,10 @@
   in CONTROL. Notebook ops are now an anyOf of one closed schema per op, with "op" pinned by a one-value enum and only
   that op's fields in writing order (edit: op, id, text, evidence; vote: op, id, delta; add: op, kind, text, evidence).
   `tests/test_slow_brain.py::test_every_notebook_op_survives_its_schema_order` simulates the order constraint for every
-  op. Live check that LM Studio accepts the anyOf: pending (at most 3 calls, after the bench arms end at 07:45).
+  op. Live check (2026-11-10 07:46-07:48, 3 calls 30 s apart after the
+  bench arms ended, a bench prompt plus a one-line request for an edit op): LM Studio accepted the anyOf for both models
+  (no HTTP 400). Every edit came back as op, id, text, evidence with its text (9B: 2 of 2 replies; gemma-4-26b: 1 of 1,
+  plus a goal op), and parse reported no problems. Rerun: `uv run python docs/measurements/move_and_see_schema_probe.py
+  --models ternary-bonsai-2-9b,google/gemma-4-26b-a4b-qat,ternary-bonsai-2-9b --nudge "Notebook tool check: in this turn,
+  include exactly one edit op that rewrites your first notebook entry (use its id) with a corrected, more precise text
+  and evidence." --out probe.jsonl`.

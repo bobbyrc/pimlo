@@ -54,6 +54,7 @@ def row_for(model: str, start: datetime, prompt_id: str, res: PlanResult | None,
                    completion_tokens=res.completion_tokens, top_keys=keys,
                    all_keys_in_KEYS=all(k in slow_brain.KEYS for k in keys),
                    notebook_op_keys=[list(op.keys()) for op in ops if isinstance(op, dict)],
+                   notebook_ops=ops,
                    problems=slow_brain.parse(data, Notebook(), BUTTONS).problems)
     return row
 
@@ -72,8 +73,11 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--out", default=str(DEFAULT_OUT), help="JSONL file to write (overwritten)")
     p.add_argument("--dry", action="store_true", help="build the requests only; no server call")
+    p.add_argument("--models", default=",".join(MODELS), help="comma-separated models, one call each")
+    p.add_argument("--nudge", default="", help="text appended to the user prompt (e.g. to ask for an edit op)")
     a = p.parse_args()
     system, user, png = load_prompt()
+    user = user + ("\n\n" + a.nudge if a.nudge else "")
     prompt_id = hashlib.sha256((system + user).encode()).hexdigest()[:12]  # the file is rewritten by live benches
     if a.dry:
         dry_check(system, user, png)
@@ -85,7 +89,7 @@ def main() -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     last_start = None
     with out.open("w") as fh:
-        for model in MODELS:
+        for model in a.models.split(","):
             if last_start is not None:
                 wait = GAP_S - (time.monotonic() - last_start)
                 if wait > 0:
