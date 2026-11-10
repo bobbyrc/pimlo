@@ -785,6 +785,39 @@ def test_turn_line_shows_repeat_outcomes_after_the_buttons():
             "expected: expect 0 | screen changed after: yes | notebook: -") in text
 
 
+def test_turn_line_shows_the_harness_tap_after_the_presses():
+    text, _ = build_prompt(inp(recent_turns=[_turn(0, buttons=["UP"], explore="START")]))
+    assert ("- pressed: UP (then the harness pressed START once, because you had stayed on this screen "
+            "without pressing START on its own) | expected: expect 0 | screen changed after: yes | notebook: -") in text
+
+
+def test_turn_line_without_explore_is_unchanged():
+    text, _ = build_prompt(inp(recent_turns=[_turn(0, buttons=["UP"], explore="")]))
+    assert "- pressed: UP | expected: expect 0 | screen changed after: yes | notebook: -" in text
+
+
+def test_take_turn_forced_explore_and_labels_switches_default_off_then_on(tmp_path):
+    from pimlo.brief import _EXPLORE_SENTENCE, _LABELS_SENTENCE
+
+    class SystemRecorder(Fake):
+        def __init__(self):
+            super().__init__()
+            self.systems = []
+
+        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+            self.systems.append(system)
+            return super().complete_json(system, user, img, schema, reasoning, on_partial)
+
+    rec = SystemRecorder()
+    turn = inp(run_dir=tmp_path)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
+    assert _EXPLORE_SENTENCE not in rec.systems[-1] and _LABELS_SENTENCE not in rec.systems[-1]
+    run_settings.save(tmp_path, "forced_explore", True)
+    run_settings.save(tmp_path, "button_labels_note", True)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
+    assert _EXPLORE_SENTENCE in rec.systems[-1] and _LABELS_SENTENCE in rec.systems[-1]
+
+
 def test_turn_line_without_repeats_is_unchanged():
     text, _ = build_prompt(inp(recent_turns=[_turn(0, buttons=["A", "B"])]))
     assert "- pressed: A, B | expected: expect 0 | screen changed after: yes | notebook: -" in text

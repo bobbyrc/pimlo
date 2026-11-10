@@ -64,6 +64,10 @@ REGISTRY: tuple[_Spec, ...] = (
           ("pressed", "expected", "changed", "notebook"),
           "- pressed: {pressed} | expected: {expected} | screen changed after: {changed} "
           "| notebook: {notebook}"),
+    _Spec("turn_explore", "Harness tap",
+          "Added to a recent turn line when the harness tapped one button after that turn's presses (forced_explore switch).",
+          ("button",),
+          "(then the harness pressed {button} once, because you had stayed on this screen without pressing {button} on its own)"),
     _Spec("turn_presses", "Press counts",
           "How often each button was pressed over the recent turns, and how long the goal has been held.",
           ("turns", "counts", "goal_turns"),

@@ -17,8 +17,9 @@ from pimlo import prompts, run_settings
 from pimlo.screens import Visit, prompt_line
 from pimlo.motion import MotionSummary, prompt_line as motion_line
 from pimlo.affordances import ActionStats, contradicted, prompt_line as affordance_line, prompt_line_untried_first as affordance_line_untried_first
-from pimlo.brief import (RULES_FALLBACK, player_brief, rules_section, without_affordances, without_contradiction_marks,
-                         without_memory_diffs, without_movement_summary, without_repeat)
+from pimlo.brief import (RULES_FALLBACK, player_brief, rules_section, without_affordances, without_button_labels_note,
+                         without_contradiction_marks, without_forced_explore, without_memory_diffs, without_movement_summary,
+                         without_repeat)
 from pimlo.buttons import Press
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook, _press, named_buttons, parse_address
@@ -112,6 +113,7 @@ class Turn:
     notebook: list[str]  # describe_op strings of the ops sent that turn
     goal: str = ""  # the notebook goal after this turn's ops
     repeats: tuple[str, ...] = ()  # repeat outcomes of this turn's presses (buttons.repeat_note), filled in at the next turn
+    explore: str = ""  # the button the harness tapped after this turn's presses (run setting forced_explore); "" = none
 
 
 @dataclass
@@ -163,6 +165,8 @@ def _turn_line(t: Turn, texts: dict[str, str]) -> str:
     pressed = ", ".join(t.buttons) or "-"
     if t.repeats:
         pressed += " (" + "; ".join(t.repeats) + ")"
+    if t.explore:
+        pressed += " " + prompts.fill(texts["turn_explore"], {"button": t.explore})
     # old thought left out: the model copied it instead of reading the screen (docs/measurements/2026-11-thought-lag.md)
     return prompts.fill(texts["turn_line"], {
         "pressed": pressed,
@@ -485,6 +489,10 @@ class SlowBrain:
             system = without_contradiction_marks(system)
         if not movement_summary:
             system = without_movement_summary(system)
+        if not settings["forced_explore"]:
+            system = without_forced_explore(system)
+        if not settings["button_labels_note"]:
+            system = without_button_labels_note(system)
         sections = build_sections(inp, texts, memory_diffs, affordances, rules_reminder, goal_staleness,
                                   contradiction_marks=contradiction_marks, untried_first=untried_first,
                                   movement_summary=movement_summary)

@@ -33,6 +33,17 @@ _MOTION_SENTENCE = (
     "not a figure moving across a still picture."
 )
 
+# The sentence the button-labels switch (run setting button_labels_note) adds under CONTROLS and removes again.
+_LABELS_SENTENCE = "Button names are only labels: what each button does is decided by the game, so test each one."
+
+# The sentence the forced-explore switch (run setting forced_explore) adds under CONTROLS and removes again.
+_EXPLORE_SENTENCE = (
+    "When you stay on the same screen for 4 turns in a row, the harness adds one short tap of a button you have "
+    "not pressed on its own during that time, after your presses. It does this again every 4 turns until every "
+    "button has been pressed on its own there. Your recent turns show when it did and which button. It tests that "
+    "button for you; it is not advice."
+)
+
 # The sentence the repeat switch (run setting repeat_presses) adds under CONTROLS and removes again.
 _REPEAT_SENTENCE = (
     'A press can also repeat: {"buttons": ["RIGHT"], "repeat": 8} runs that press up to 8 times in a row (repeat is 1-16). '
@@ -48,11 +59,12 @@ Each turn you get the current screen (with a faint grid every 16 pixels so you c
 
 CONTROLS
 Buttons: {buttons}.
+""" + _LABELS_SENTENCE + """
 Find out what you control: press one direction and watch what moves, or what the scene moves around.
 A press is {"buttons": ["A"], "hold": 8, "wait": 4}. Buttons listed together are pressed at the same time. A game may act on only one of several buttons pressed together: before you rely on a combination, compare it with each of its buttons pressed alone. The game runs at {fps} frames per second: hold is how many frames the buttons stay down (1-60; about 8 is a tap, longer keeps something going), and wait is how many frames to pause before the next press (0-120). Both are optional: hold defaults to 8 and wait to 0. To do nothing this turn, send a press with only "wait", like {"wait": 30}.
 Send up to 12 presses per turn in "presses"; they run in order. {"routine": "name"} in place of a press runs a routine you saved. Your next screen is taken about half a second after your last press ends.
 Thinking is slow and pressing is fast: each turn costs you several seconds, while a tap takes a fraction of a second. Once you know what a press does, you can send in one turn all the presses you are sure of, for example several steps in a direction you have already tested, or several presses to go through text. Keep to one press per turn while you are still testing what a press does.
-""" + _REPEAT_SENTENCE + """
+""" + _REPEAT_SENTENCE + "\n" + _EXPLORE_SENTENCE + """
 The game may ignore presses while it is busy, for example while something on screen is still moving or changing. A press that seemed to do nothing may simply have come too early.
 
 EVIDENCE
@@ -119,6 +131,10 @@ MOTION_TEXT: tuple[tuple[str, str], ...] = (
 REPEAT_TEXT: tuple[tuple[str, str], ...] = (
     ("\n" + _REPEAT_SENTENCE, ""),
 )
+# The brief's sentences about forced exploration and button labels, each with its replacement for when the
+# owner turns that switch off (run settings forced_explore, button_labels_note).
+EXPLORE_TEXT: tuple[tuple[str, str], ...] = (("\n" + _EXPLORE_SENTENCE, ""),)
+LABELS_TEXT: tuple[tuple[str, str], ...] = (("\n" + _LABELS_SENTENCE, ""),)
 
 _FAST = """You are pimlo, an AI playing a video game on an emulator. Your goal is to beat the game: make as much progress as you can. Nobody will tell you the rules; you learn by trying things and watching the screen. Each turn you see the current screen and your recent buttons, each marked with whether the screen changed after it. Pick the single next button: {buttons}, each pressed briefly, or NONE to wait. If a button did not change the screen, try a different one. Reply in JSON."""
 
@@ -164,6 +180,20 @@ def without_contradiction_marks(brief: str) -> str:
 def without_movement_summary(brief: str) -> str:
     """The brief without the movement line's mentions (MOTION_TEXT), for when the switch is off."""
     for on, off in MOTION_TEXT:
+        brief = brief.replace(on, off)
+    return brief
+
+
+def without_forced_explore(brief: str) -> str:
+    """The brief without the forced-explore sentence (EXPLORE_TEXT), for when the switch is off."""
+    for on, off in EXPLORE_TEXT:
+        brief = brief.replace(on, off)
+    return brief
+
+
+def without_button_labels_note(brief: str) -> str:
+    """The brief without the button-labels sentence (LABELS_TEXT), for when the switch is off."""
+    for on, off in LABELS_TEXT:
         brief = brief.replace(on, off)
     return brief
 

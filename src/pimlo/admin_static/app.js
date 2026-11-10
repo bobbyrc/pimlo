@@ -859,6 +859,8 @@
     { name: "contradiction_marks", label: "Contradiction marks", helper: "Notebook entries naming a button that did nothing on this screen 5+ times get a note saying so" },
     { name: "affordance_untried_first", label: "Untried buttons first", helper: "The button-effects line leads with untried buttons and counts, without naming, the presses that did nothing" },
     { name: "movement_summary", label: "Movement summary", helper: "The turn prompt says how far the view scrolled, in grid cells, over the last 10 turns and since the goal was set" },
+    { name: "forced_explore", label: "Forced exploration (owner review)", helper: "After every 4th turn on one screen, the harness taps one button pimlo has not pressed on its own there; it can make choices pimlo did not intend" },
+    { name: "button_labels_note", label: "Button names are labels", helper: "The brief says button names are only labels, so each button should be tested" },
   ];
   const settingId = (name) => "set-" + name.replace(/_/g, "-");  // memory_diffs -> set-memory-diffs (unchanged id)
 

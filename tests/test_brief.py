@@ -5,7 +5,9 @@ import numpy as np
 import pytest
 
 from pimlo import slow_brain
-from pimlo.brief import fast_brief, fast_user, player_brief, without_contradiction_marks, without_movement_summary
+from pimlo.bot import EXPLORE_EVERY
+from pimlo.brief import (fast_brief, fast_user, player_brief, without_button_labels_note, without_contradiction_marks,
+                         without_forced_explore, without_movement_summary)
 from pimlo.buttons import Press
 from pimlo.config import Settings
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
@@ -115,7 +117,8 @@ def test_slow_brain_system_prompt(tmp_path):
     assert slow_brain.SYSTEM == player_brief(BUTTONS, FPS)
     rec = Recorder()
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_turn_input(), False)
-    assert rec.systems == [without_movement_summary(without_contradiction_marks(slow_brain.SYSTEM))]  # switch off by default
+    assert rec.systems == [without_button_labels_note(without_forced_explore(
+        without_movement_summary(without_contradiction_marks(slow_brain.SYSTEM))))]  # switch off by default
     rec = Recorder()
     SlowBrain(rec, Settings(data_dir=tmp_path), system="X").take_turn(_turn_input(), False)
     assert rec.systems == ["X"]
@@ -371,6 +374,30 @@ def test_brief_without_movement_summary():
     for other in others:
         assert without_movement_summary(other(base)) == other(without_movement_summary(base))
     assert ", ," not in off and "  " not in off and "\n\n\n" not in off
+
+
+def test_brief_without_forced_explore_removes_only_its_sentence():
+    from pimlo.brief import _EXPLORE_SENTENCE
+    base = player_brief(BUTTONS, FPS)
+    assert base.count("\n" + _EXPLORE_SENTENCE) == 1
+    off = without_forced_explore(base)
+    assert off == base.replace("\n" + _EXPLORE_SENTENCE, "")
+    assert len(base) - len(off) == len("\n" + _EXPLORE_SENTENCE)
+    assert f"{EXPLORE_EVERY} turns in a row" in _EXPLORE_SENTENCE
+    assert "Button names are only labels" in off
+    for w in GAME_WORDS:
+        assert w not in _EXPLORE_SENTENCE.lower()
+
+
+def test_brief_without_button_labels_note_removes_only_its_sentence():
+    from pimlo.brief import _LABELS_SENTENCE
+    base = player_brief(BUTTONS, FPS)
+    assert base.count("\n" + _LABELS_SENTENCE) == 1
+    off = without_button_labels_note(base)
+    assert off == base.replace("\n" + _LABELS_SENTENCE, "")
+    assert len(base) - len(off) == len("\n" + _LABELS_SENTENCE)
+    assert "Find out what you control" in off
+    assert "Button names are only labels" not in off
 
 
 def test_brief_movement_summary_sentence_is_game_agnostic():
