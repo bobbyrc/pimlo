@@ -1,3 +1,4 @@
+import json
 import re
 from types import SimpleNamespace
 
@@ -7,8 +8,9 @@ import pytest
 from pimlo.config import Settings
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
 from pimlo.planner_client import PlannerError, PlanResult
-from pimlo.slow_brain import (SCHEMA, SYSTEM, TurnInput, SlowBrain, Turn, _is_no_reply, _press_counts,
-                             build_prompt, parse, serve_reads)
+from pimlo.buttons import Press
+from pimlo.slow_brain import (SCHEMA, SYSTEM, TurnInput, SlowBrain, Turn, _PressWatcher, _is_no_reply,
+                             _press_counts, _top_level_fields, build_prompt, build_sections, parse, serve_reads)
 
 GAME_WORDS = re.compile(r"\b(pok[eé]mon|gym|trainer|route|badge|oak|pallet|red|blue|town|battle)\b", re.I)
 
@@ -86,7 +88,8 @@ class Fake:
     def __init__(self, exc=None):
         self.exc, self.calls, self.schemas = exc, [], []
 
-    def complete_json(self, system, user, img, schema, reasoning="on"):
+    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+        user = "\n\n".join(user) if isinstance(user, list) else user
         self.calls.append((self.model, reasoning))
         self.schemas.append(schema)
         if self.exc:
@@ -270,7 +273,8 @@ class ReplyFake(Fake):
         super().__init__()
         self.reply = reply
 
-    def complete_json(self, system, user, img, schema, reasoning="on"):
+    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+        user = "\n\n".join(user) if isinstance(user, list) else user
         self.schemas.append(schema)
         return PlanResult({"thought": "x", "presses": [], "reply": self.reply}, None, 1.5, 7, 9, None)
 
@@ -300,3 +304,140 @@ def test_history_keeps_only_first_real_reply_after_each_operator_message():
     text, _ = build_prompt(inp(operator_history=hist))
     section = text.split("Earlier conversation with your operator (oldest first):\n")[1].split("\n\n")[0]
     assert section.split("\n") == ["- operator: go up", "- you: ok", "- operator: go left"]
+
+
+OPERATOR_HEAD_SECTION = 'New message from your operator (the person running this stream).'
+
+
+def test_build_sections_split_into_three_groups_and_join_to_the_prompt():
+    nb = Notebook()
+    nb.apply([{"op": "goal", "text": "g"}], 1.0)
+    make = lambda: inp(operator_new=["go left"], operator_history=[("operator", "old")], notebook=nb,
+                       recent_turns=[_turn(0)])
+    sections = build_sections(make())
+    assert len(sections) == 3
+    assert sections[0].startswith(OPERATOR_HEAD_SECTION)
+    assert sections[1].startswith("Your notebook:")
+    assert sections[2].startswith("Your recent turns")
+    assert "\n\n".join(sections) == build_prompt(make())[0]
+
+
+def test_build_sections_without_operator_has_no_operator_group():
+    # the notebook part always renders (it says "Goal: (none)" when empty), so there are two groups
+    sections = build_sections(inp())
+    assert len(sections) == 2 and sections[0].startswith("Your notebook:")
+    assert "\n\n".join(sections) == build_prompt(inp())[0]
+
+
+def test_take_turn_passes_sections_as_a_list(tmp_path):
+    class ListFake(Fake):
+        def __init__(self):
+            super().__init__()
+            self.users = []  # a shared list: take_turn calls a copy of the client
+
+        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+            self.users.append(user)
+            return PlanResult({"thought": "x", "presses": []}, None, 1.5, 7, 9, None)
+
+    f = ListFake()
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(operator_new=["hi"]), False)
+    assert isinstance(f.users[0], list) and len(f.users[0]) == 3  # operator, notebook, the rest
+
+
+def test_top_level_fields_stops_at_the_first_incomplete_field():
+    assert _top_level_fields('{"thought": "a", "presses": [{"buttons": ["A"]}], "expect": "b') == {
+        "thought": "a", "presses": [{"buttons": ["A"]}]}
+    # a "presses" inside a string is not a key (the string is unterminated, so nothing complete)
+    assert _top_level_fields('{"thought": "x \\"presses\\": [] y') == {}
+    assert _top_level_fields('{"a": 1') == {}
+    assert _top_level_fields('{"a": 1,') == {"a": 1}
+
+
+def test_top_level_fields_needs_a_comma_between_members():
+    assert _top_level_fields('{"thought": "go" "presses": [{"buttons": ["A"]}]}') == {"thought": "go"}
+
+
+def test_top_level_fields_pretty_printed():
+    text = '{\n  "thought": "a",\n  "presses": [\n    {"buttons": ["UP"], "hold": 2}\n  ],\n  "expect": "'
+    assert _top_level_fields(text) == {"thought": "a", "presses": [{"buttons": ["UP"], "hold": 2}]}
+
+
+class StreamFake:
+    """Feeds `reply` to on_partial one character at a time, recording how far it got."""
+
+    model = "?"
+
+    def __init__(self, reply, exc=None, cut=None):
+        self.reply, self.exc, self.cut = reply, exc, cut  # cut: prefix length to stop at before raising
+        self.fed = 0
+
+    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+        end = self.cut if self.cut is not None else len(self.reply)
+        for i in range(1, end + 1):
+            self.fed = i
+            if on_partial is not None:
+                on_partial(self.reply[:i])
+        if self.exc:
+            raise self.exc
+        return PlanResult(json.loads(self.reply), None, 1.0, 1, 1, None)
+
+
+PRESS_REPLY = ('{"thought": "go", "presses": [{"buttons": ["UP"], "hold": 4}], "expect": "moved", '
+               '"notebook": []}')
+
+
+def test_presses_are_handed_over_before_the_reply_finishes(tmp_path):
+    handed = []
+    fake = StreamFake(PRESS_REPLY)
+    fed_at = []
+    def on_presses(presses):
+        handed.append(presses)
+        fed_at.append(fake.fed)
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(
+        inp(on_presses=on_presses), False)
+    assert len(handed) == 1 and fed_at[0] < PRESS_REPLY.index('"expect"')
+    assert handed[0] == parse(json.loads(PRESS_REPLY), Notebook(), BUTTONS).presses
+    assert d.presses == handed[0]
+
+
+def test_unknown_routine_is_left_out_of_handed_over_presses(tmp_path):
+    reply = ('{"thought": "t", "presses": [{"routine": "nope"}, {"buttons": ["A"], "hold": 2}], "expect": ""}')
+    handed = []
+    d = SlowBrain(StreamFake(reply), Settings(data_dir=tmp_path)).take_turn(
+        inp(on_presses=lambda p: handed.append(p)), False)
+    assert handed == [[Press(frozenset({"A"}), 2, 0)]] and d.presses == handed[0]
+
+
+def test_cut_off_after_presses_keeps_them_and_reports_it(tmp_path):
+    cut = PRESS_REPLY.index('"expect"')  # the presses array is complete, the rest is not
+    fake = StreamFake(PRESS_REPLY, exc=PlannerError("boom"), cut=cut + len('"expect": "mo'))
+    handed = []
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(
+        inp(on_presses=lambda p: handed.append(p)), False)
+    assert len(handed) == 1 and d.presses == handed[0] and d.thought == "go"
+    assert any("cut off after its presses" in p and "boom" in p for p in d.problems)
+    assert not any(p.startswith("planner call failed") for p in d.problems)
+
+
+def test_cut_off_before_presses_is_a_failed_call(tmp_path):
+    fake = StreamFake('{"thought": "go", "presses": [{"butt', exc=PlannerError("boom"))
+    handed = []
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(
+        inp(on_presses=lambda p: handed.append(p)), False)
+    assert handed == [] and d.presses == []
+    assert any(p.startswith("planner call failed") and "boom" in p for p in d.problems)
+
+
+def test_streaming_works_without_on_presses(tmp_path):
+    d = SlowBrain(StreamFake(PRESS_REPLY), Settings(data_dir=tmp_path)).take_turn(inp(), False)
+    assert len(d.presses) == 1 and d.problems == []
+
+
+def test_missing_comma_in_streamed_reply_hands_over_no_presses(tmp_path):
+    reply = '{"thought": "go" "presses": [{"buttons": ["UP"]}]}'
+    handed = []
+    fake = StreamFake(reply, exc=PlannerError("planner content is not JSON: x"))
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(
+        inp(on_presses=lambda p: handed.append(p)), False)
+    assert handed == [] and d.presses == []
+    assert any(p.startswith("planner call failed") for p in d.problems)
