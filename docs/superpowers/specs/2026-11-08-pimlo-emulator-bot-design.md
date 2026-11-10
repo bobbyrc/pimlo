@@ -227,7 +227,7 @@ slow brain, teal = fast brain.
 - The bot learns as it goes through its own notebook; nothing sets it up for success.
 - Inputs: the screen, plus raw unlabelled memory whose meaning the bot works out itself.
 - Buttons only: no action helpers, not even generic ones.
-- Bonsai (9B by default, 27B when stuck) learns what memory means; Laya uses what it learned for fast decisions.
+- Bonsai (9B by default; Gemma 4 26B when stuck, see Decided by the owner) learns what memory means; Laya uses what it learned for fast decisions.
 - Bonsai on aspen (LLM-only host); the bot on apple; development on hyperion.
 - stable-retro as the emulator layer; no N64/PlayStation.
 - Cockpit overlay with the interesting technical details.
@@ -256,6 +256,11 @@ slow brain, teal = fast brain.
   escalate when the stuck flag trips twice in a row without the 9B's fresh turn producing progress
   (a named value changing or a new screen); the 27B reads and writes the same notebook. Both run
   with thinking **off** (LM Studio accepts only on/off; "medium" was silently ignored).
+- **The escalation model is Gemma 4 26B (`google/gemma-4-26b-a4b-qat`), not Bonsai 2 27B**
+  (owner's decision, 2026-11-10). It keeps the trigger above (stuck twice in a row) and also takes
+  every turn that carries a new operator message. Where this spec names the 27B as the slow brain or
+  escalation model, read Gemma 4 26B. Its timeouts and the 1024-token reply cap:
+  `docs/measurements/2026-11-gemma-timeouts.md`.
 - After the research report (`reports/LLM agents playing Pokémon.md`): a code-raised stuck flag that
   only forces a fresh slow-brain turn; bot-written text routines replayed by name (no bot-written
   code); a grid overlay on slow-brain screenshots and a screen-changed signal.
