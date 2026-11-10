@@ -15,7 +15,7 @@ from pathlib import Path
 from pimlo import prompts, run_settings
 from pimlo.screens import Visit, prompt_line
 from pimlo.affordances import ActionStats, prompt_line as affordance_line
-from pimlo.brief import player_brief, without_affordances, without_memory_diffs
+from pimlo.brief import RULES_FALLBACK, player_brief, rules_section, without_affordances, without_memory_diffs
 from pimlo.buttons import Press
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook, _press, parse_address
@@ -26,6 +26,7 @@ from pimlo.screen import grid_png
 MAX_READ_BYTES = 2048
 MAX_RECENT_TURNS = 6
 PRESS_HISTORY_TURNS = 50  # recent turns kept for the press counts line
+GOAL_STALE_TRIPS = 3  # stuck trips under one goal topic before the turn prompt asks for a new goal (docs: fires at turn 35-126 in every live fixation stretch, later in productive goals)
 MAX_OPERATOR_HISTORY = 8
 MAX_HISTORY_CHARS = 300
 SYSTEM = player_brief(BUTTONS, FPS)
@@ -95,6 +96,8 @@ class TurnInput:
     screen_visit: Visit | None = None  # this turn's screen in the run's screen memory; None = no line
     affordances: list[ActionStats] | None = None  # press sets recorded on this turn's screen (affordances.Affordances.lookup); None or [] = no line
     affordance_pressed: set[str] = field(default_factory=set)  # every button ever pressed on this turn's screen (Affordances.pressed)
+    goal_age: int = 0  # turns under the current goal topic (StuckFlag.goal_age)
+    goal_trips: int = 0  # stuck trips under the current goal topic (StuckFlag.goal_trips)
 
 
 @dataclass
@@ -149,10 +152,12 @@ def _press_counts(turns: list[Turn]) -> str:
 
 
 def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_diffs: bool = True,
-                   affordances: bool = True) -> list[str]:
+                   affordances: bool = True, rules_reminder: bool = True, goal_staleness: bool = True) -> list[str]:
     """The turn prompt as up to three groups (operator, notebook, the rest), each joined by a blank line.
     memory_diffs=False leaves out the memory bytes that changed (an admin-page switch).
-    affordances=False leaves out the "on this screen before" line (an admin-page switch)."""
+    affordances=False leaves out the "on this screen before" line (an admin-page switch).
+    rules_reminder=False leaves out the RULES quote on new screens (an admin-page switch).
+    goal_staleness=False leaves out the "goal has not changed" line (an admin-page switch)."""
     texts = prompts.defaults() if texts is None else texts
     parts = []
     latest = bool(inp.operator_latest) and not inp.operator_new  # shown above; its history entry is dropped
@@ -194,12 +199,19 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     parts.append(prompts.fill(texts["turn_screen_changed"], {"changed": "yes" if inp.screen_changed else "no"}))
     if inp.screen_visit is not None:
         parts.append(prompt_line(inp.screen_visit, texts))
+    if rules_reminder and inp.screen_visit is not None and inp.screen_visit.new:
+        rules = rules_section(texts["player_brief"]) or RULES_FALLBACK
+        parts.append(prompts.fill(texts["turn_rules_reminder"], {"rules": rules}))
     if affordances and inp.affordances:
         line = affordance_line(inp.affordances, BUTTONS, texts["turn_affordances"], pressed=inp.affordance_pressed)
         if line is not None:
             parts.append(line)
     if inp.stuck:
         parts.append(prompts.fill(texts["turn_stuck"], {}))
+    stale_goal = " ".join((inp.notebook.goal or "").split())
+    if goal_staleness and stale_goal and inp.goal_trips >= GOAL_STALE_TRIPS:
+        parts.append(prompts.fill(texts["turn_goal_stale"], {
+            "goal": stale_goal[:120], "turns": str(inp.goal_age), "trips": str(inp.goal_trips)}))
     if memory_diffs and inp.previous_memory is not None:
         noise = NoiseFilter()
         noise.observe(inp.recent_memory)
@@ -369,11 +381,12 @@ class SlowBrain:
             texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS))})
         settings = run_settings.load(inp.run_dir)  # read every turn: the admin switches apply next turn
         memory_diffs, affordances = settings["memory_diffs"], settings["affordances"]
+        rules_reminder, goal_staleness = settings["rules_reminder"], settings["goal_staleness"]
         if not memory_diffs:
             system = without_memory_diffs(system)
         if not affordances:
             system = without_affordances(system)
-        sections = build_sections(inp, texts, memory_diffs, affordances)
+        sections = build_sections(inp, texts, memory_diffs, affordances, rules_reminder, goal_staleness)
         text = "\n\n".join(sections)
         prompt = {"t": time.time(), "system": system, "user": text}
         png = grid_png(inp.obs.frame)

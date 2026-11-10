@@ -173,3 +173,52 @@ def test_empty_goal_counts():
     for _ in range(3):
         flag.on_turn("")
     assert flag.tripped()
+
+
+def test_rewording_keeps_goal_count():
+    flag = StuckFlag(goal_limit=3)
+    flag.on_turn("Find the exit door of this room")
+    flag.on_turn("Find the exit door of the room")
+    flag.on_turn("find an exit door of this room")
+    assert flag.tripped()
+    assert flag.reason == "goal"
+
+
+def test_different_topic_restarts_count():
+    flag = StuckFlag(goal_limit=3)
+    flag.on_turn("Find the exit door of this room")
+    flag.on_turn("Find the exit door of this room")
+    flag.on_turn("Talk to the person at the desk")
+    assert flag.goal_age == 1
+    assert flag.goal_trips == 0
+
+
+def test_goal_trips_count_all_reasons_and_survive_progress():
+    flag = StuckFlag(repeat_limit=2, unchanged_limit=100, goal_limit=1000)
+    flag.on_turn("explore the cave")
+    flag.on_press(A, True, True)
+    flag.on_press(A, True, True)
+    assert flag.goal_trips == 1
+    flag.on_progress()
+    assert flag.goal_trips == 1
+    flag.on_press(A, True, True)
+    flag.on_press(A, True, True)
+    assert flag.goal_trips == 2
+    flag.on_turn("open the menu and look")
+    assert flag.goal_trips == 0
+
+
+def test_goal_trip_does_not_reset_goal_age():
+    flag = StuckFlag(goal_limit=2)
+    for _ in range(4):
+        flag.on_turn("g")
+    assert flag.goal_age == 4
+    assert flag.goal_trips == 2
+
+
+def test_empty_goal_never_matches_a_topic():
+    flag = StuckFlag(goal_limit=3)
+    flag.on_turn("")
+    flag.on_turn("")
+    flag.on_turn("explore the cave")
+    assert flag.goal_age == 1

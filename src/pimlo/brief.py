@@ -4,6 +4,9 @@ Placeholders are filled with str.replace, so the literal JSON braces in the text
 The text never names a console: other games run on other systems.
 """
 
+# Quoted by the rules reminder when an overridden brief has no RULES heading to take the paragraph from.
+RULES_FALLBACK = "the RULES section of your instructions"
+
 # The sentence the affordance switch (run setting affordances) adds to the EVIDENCE section and removes again.
 _AFFORDANCE_SENTENCE = (
     'The line "On this screen before" counts what each set of presses you sent from this same screen led to '
@@ -97,6 +100,19 @@ def without_affordances(brief: str) -> str:
     for on, off in AFFORDANCE_TEXT:
         brief = brief.replace(on, off)
     return brief
+
+
+def rules_section(brief: str) -> str:
+    """The paragraph under the brief's RULES heading, joined into one line; "" when the brief has no such heading."""
+    lines = brief.splitlines()
+    if "RULES" not in lines:
+        return ""
+    out = []
+    for line in lines[lines.index("RULES") + 1:]:
+        if not line.strip():
+            break
+        out.append(line.strip())
+    return " ".join(out)
 
 
 def fast_brief(buttons: tuple[str, ...]) -> str:

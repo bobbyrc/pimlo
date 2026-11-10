@@ -89,7 +89,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     `docs/measurements/` keep their own copy of the map), and old files are never rewritten.
   - **`turn` fields:** `thought, buttons, expect, notebook_ops, goal, model, latency_s, problems`.
   - **`turn_start` fields:** `model, escalated, screen_changed` (whether the screen changed since the previous turn), `screen_new` (this turn's screen was never seen before), `screen_seen` (times it was seen before).
-  - **`stuck` fields:** `reason`: `repeat` (6 identical presses), `unchanged` (20 presses without a new turn screen or a named-byte change) or `goal` (200 turns with an unchanged goal).
+  - **`stuck` fields:** `reason`: `repeat` (6 identical presses), `unchanged` (20 presses without a new turn screen or a named-byte change) or `goal` (200 turns under one goal topic; rewordings count as the same goal).
   - If you add or rename a field, update `overlay.py`'s `EventFollower` and its tests in the same
     change.
 - **Progress format** (`progress.json`, `progress.jsonl`) is version 2: totals `turns`/`turn_failures`
@@ -146,8 +146,18 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   seen before by fingerprint (`screens.py`: difference hash, same screen within 4 bits, kept in
   `runs/<id>/screens.json`), or a change in a named byte. An exact hash of every frame counted
   6,393 "new" screens in 58 minutes while the bot walked ground it knew, so the flag rarely
-  tripped. The exact hash still drives the "screen changed" yes/no. Every 200 turns with one goal
-  also count as a trip (reason `goal`).
+  tripped. The exact hash still drives the "screen changed" yes/no. Every 200 turns under one goal
+  topic also count as a trip (reason `goal`); a reworded goal (char-trigram cosine >= 0.45, the
+  notebook's topic test) is the same topic, so rewording no longer restarts the count (2026-11-10).
+- **Rules reminder and stale goal** (added 2026-11-10 under the owner's overnight mandate; per-run
+  switches `rules_reminder` and `goal_staleness`, both default on, pending the owner's review):
+  on a turn whose screen is new, the turn prompt quotes the brief's RULES paragraph (taken from the
+  effective brief, so an override applies; without a RULES heading it points at the section
+  instead). In a fresh run the 9B met the naming menu as a new screen and took a preset name that
+  same turn. `StuckFlag` counts stuck trips and turns under the current goal topic
+  (`goal_trips`, `goal_age`); from 3 trips on, every turn says how long the goal has held and asks
+  for a goal that aims at something different. Live fixation stretches reached 3 trips at turn
+  35-126; productive goals at 93-200. The counters live in memory, so a restart resets them.
 - **Action memory** (`affordances.py`, `runs/<id>/affordances.json`): at each turn start the bot
   credits the presses that ran since the previous turn start (all sources) to the previous turn's
   screen. "Nothing changed" uses the exact pixel hash, not the fingerprint: 38% of same-fingerprint
@@ -173,10 +183,12 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - If the current run's game isn't playable (missing ROM) or the pointer is broken, startup falls
     back to the newest playable run. Never let it crash-loop.
   - The run that is playing can't be archived.
-  - Per-run switches live in `runs/<id>/settings.json`. There are two: `memory_diffs` (default
+  - Per-run switches live in `runs/<id>/settings.json`. There are four: `memory_diffs` (default
     on: the turn prompt lists the memory bytes that changed) and `affordances` (default on: the
     turn prompt shows the "On this screen before" line; when off, the brief's sentences about it
-    are removed too, `brief.AFFORDANCE_TEXT`; recording continues while it is off). The admin
+    are removed too, `brief.AFFORDANCE_TEXT`; recording continues while it is off),
+    `rules_reminder` (default on: new screens quote the brief's RULES) and `goal_staleness`
+    (default on: the stale-goal line). The admin
     page writes it (`POST /settings`) and every turn reads it, so a flip applies from the next
     turn; when off, the brief's sentences about the memory list are reworded too
     (`brief.MEMORY_DIFF_TEXT`).
