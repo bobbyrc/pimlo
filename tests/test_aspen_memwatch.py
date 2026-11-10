@@ -12,17 +12,27 @@ if not os.path.exists("/bin/sh"):
 SCRIPT = Path(__file__).resolve().parent.parent / "deploy" / "aspen" / "aspen-memwatch.sh"
 
 
-def run(state, *args, level=1, swap=100):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("MEMWATCH_", "SWAP_"))}
+def run_proc(state, *args, level=1, swap=100, secrets=None):
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("MEMWATCH_", "SWAP_")) and k != "NTFY_ACCESS_TOKEN"
+    }
+    # Default to a missing secrets file so a real token on the host never leaks into tests.
     env.update(
         MEMWATCH_DRY="1",
         MEMWATCH_STATE=str(state),
         MEMWATCH_PRESSURE=str(level),
         MEMWATCH_SWAP_MB=str(swap),
+        MEMWATCH_SECRETS=str(secrets or state / "no-secrets.env"),
     )
-    proc = subprocess.run(
+    return subprocess.run(
         ["/bin/sh", str(SCRIPT), *args], env=env, capture_output=True, text=True, check=True
     )
+
+
+def run(state, *args, level=1, swap=100):
+    proc = run_proc(state, *args, level=level, swap=swap)
     return [line.split("|") for line in proc.stdout.splitlines() if "POST|" in line]
 
 
@@ -61,3 +71,20 @@ def test_test_flag_posts_without_touching_state(tmp_path):
     assert len(posts) == 1
     assert posts[0][1] == "aspen-memwatch: test"
     assert not (tmp_path / "state").exists()
+
+
+def test_token_from_secrets_file_is_used_and_never_printed(tmp_path):
+    secrets = tmp_path / "secrets.env"
+    secrets.write_text('OTHER_KEY=x\nNTFY_ACCESS_TOKEN="tk_test"\n')
+    proc = run_proc(tmp_path, level=2, swap=100, secrets=secrets)
+    posts = [line.split("|") for line in proc.stdout.splitlines() if "POST|" in line]
+    assert len(posts) == 1
+    assert posts[0][-1] == "auth"
+    assert "tk_test" not in proc.stdout
+    assert "tk_test" not in proc.stderr
+
+
+def test_no_token_and_missing_secrets_file_posts_noauth(tmp_path):
+    posts = run(tmp_path, level=2, swap=100)
+    assert len(posts) == 1
+    assert posts[0][-1] == "noauth"

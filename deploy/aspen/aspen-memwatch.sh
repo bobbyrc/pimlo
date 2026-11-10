@@ -1,12 +1,21 @@
 #!/bin/sh
 # Posts to ntfy when aspen's macOS memory pressure or swap use crosses an alert line, and again when it clears.
-# Runs every 60 s from the LaunchAgent com.bcraig.aspen-memwatch; state lives in ~/.local/state/aspen-memwatch.
+# Runs every 60 s from LaunchAgent com.bcraig.aspen-memwatch; state in ~/.local/state/aspen-memwatch. ntfy access token: NTFY_ACCESS_TOKEN in env or ~/.config/pimlo/secrets.env (mode 600).
 # Owner rule 10: aspen serves LLMs only; this small housekeeping job is the allowed exception.
 
 SWAP_ALERT_MB=${SWAP_ALERT_MB:-8192}
 SWAP_CLEAR_MB=${SWAP_CLEAR_MB:-6144}
 state_dir=${MEMWATCH_STATE:-$HOME/.local/state/aspen-memwatch}
 url=${MEMWATCH_NTFY:-https://ntfy.sh/your-topic}
+token=${NTFY_ACCESS_TOKEN:-}
+secrets_file=${MEMWATCH_SECRETS:-$HOME/.config/pimlo/secrets.env}
+if [ -z "$token" ] && [ -f "$secrets_file" ]; then
+  token=$(sed -n 's/^NTFY_ACCESS_TOKEN=//p' "$secrets_file" | head -n 1)
+  case $token in
+    \"*\") token=${token#\"}; token=${token%\"} ;;
+    \'*\') token=${token#\'}; token=${token%\'} ;;
+  esac
+fi
 
 if [ -n "${MEMWATCH_PRESSURE:-}" ]; then
   level=$MEMWATCH_PRESSURE
@@ -27,8 +36,13 @@ esac
 post() {
   # $1 title, $2 priority, $3 tags, $4 message; prints a POST line in dry-run mode
   if [ "${MEMWATCH_DRY:-0}" = 1 ]; then
-    echo "POST|$1|$2|$4"
+    auth=noauth
+    [ -n "$token" ] && auth=auth
+    echo "POST|$1|$2|$4|$auth"
     rc=0
+  elif [ -n "$token" ]; then
+    /usr/bin/curl -fsS -m 10 -H "Authorization: Bearer $token" -H "Title: $1" -H "Priority: $2" -H "Tags: $3" -d "$4" "$url" >/dev/null
+    rc=$?
   else
     /usr/bin/curl -fsS -m 10 -H "Title: $1" -H "Priority: $2" -H "Tags: $3" -d "$4" "$url" >/dev/null
     rc=$?
