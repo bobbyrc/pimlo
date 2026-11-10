@@ -115,8 +115,8 @@ def _turn_line(t: Turn, texts: dict[str, str]) -> str:
         return " ".join(s.split())[:n]  # one line per turn, whatever the model wrote
 
     changed = {True: "yes", False: "no", None: "not yet"}[t.screen_changed]
+    # old thought left out: the model copied it instead of reading the screen (docs/measurements/2026-11-thought-lag.md)
     return prompts.fill(texts["turn_line"], {
-        "thought": clip(t.thought, 160),
         "pressed": ", ".join(t.buttons) or "-",
         "expected": clip(t.expect, 120) or "-",
         "changed": changed,

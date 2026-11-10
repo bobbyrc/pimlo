@@ -337,6 +337,65 @@ def test_clock_ordinal_and_ago_helpers():
     assert ov._ago(7200) == "2 h ago"
 
 
+def _spy_labels(monkeypatch):
+    texts = []
+    real = ov._label
+
+    def spy(d, x, y, text, *a, **kw):
+        texts.append(text)
+        return real(d, x, y, text, *a, **kw)
+
+    monkeypatch.setattr(ov, "_label", spy)
+    return texts
+
+
+def _spy_ages(monkeypatch):
+    ages = []
+    real = ov._age
+    monkeypatch.setattr(ov, "_age", lambda sec: ages.append(sec) or real(sec))
+    return ages
+
+
+def test_age_helper():
+    assert ov._age(4.7) == "4 s ago"
+    assert ov._age(0) == "0 s ago"
+    assert ov._age(-3) == "0 s ago"
+    assert ov._age(600) == "10 min ago"
+
+
+def test_header_says_thinking_only_while_a_turn_is_in_flight(monkeypatch):
+    texts = _spy_labels(monkeypatch)
+    ov.render_layer(OverlayState(thought="x", thinking_since=NOW - 3, turn_t=NOW - 4), NOW)
+    assert "Thinking" in texts and "Last thought" in texts and "Last turn" not in texts
+    texts.clear()
+    ov.render_layer(OverlayState(thought="x", turn_t=NOW - 4), NOW)
+    assert "Last turn" in texts and "Last thought" in texts and "Thinking" not in texts
+
+
+def test_last_thought_age_only_while_in_flight(monkeypatch):
+    ages = _spy_ages(monkeypatch)
+    ov.render_layer(OverlayState(thought="x", thinking_since=NOW - 3, turn_t=NOW - 4), NOW)
+    assert len(ages) == 1 and ages[0] == pytest.approx(4.0)
+    ages.clear()
+    ov.render_layer(OverlayState(thought="x", turn_t=NOW - 4), NOW)
+    assert ages == []
+
+
+def test_escalated_previous_thought_also_shows_age(monkeypatch):
+    texts = _spy_labels(monkeypatch)
+    ages = _spy_ages(monkeypatch)
+    ov.render_layer(OverlayState(thought="x", escalated=True, escalate_reason="stuck",
+                                 thinking_since=NOW - 23, turn_t=NOW - 60), NOW)
+    assert "Previous thought" in texts
+    assert len(ages) == 1 and ages[0] == pytest.approx(60.0)
+
+
+def test_no_caption_without_a_thought(monkeypatch):
+    texts = _spy_labels(monkeypatch)
+    ov.render_layer(OverlayState(thinking_since=NOW - 1), NOW)
+    assert "Last thought" not in texts
+
+
 def test_full_state_renders_under_120_ms():
     s = _full()
     ov.render_layer(s, NOW)  # warm-up: font, icon and mark caches

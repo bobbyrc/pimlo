@@ -1153,16 +1153,40 @@ def test_next_turn_screenshot_is_settled_after_presses(tmp_path):
     assert checked >= 2
 
 
-def test_other_triggers_still_start_a_turn_while_presses_are_queued(tmp_path):
-    for setup in (
-        lambda b: setattr(b, "_turn_now", True),
-        lambda b: setattr(b, "_stuck_pending", True),
-        lambda b: setattr(b, "_handed_back", True),
-        lambda b: setattr(b, "_last_turn_t", -1000.0),  # the turn_every_s timer has expired
-    ):
+TRIGGER_SETUPS = (
+    lambda b: setattr(b, "_turn_now", True),
+    lambda b: setattr(b, "_stuck_pending", True),
+    lambda b: setattr(b, "_handed_back", True),
+    lambda b: setattr(b, "_last_turn_t", -1000.0),  # the turn_every_s timer has expired
+)
+
+
+def test_other_triggers_wait_for_the_settle_too(tmp_path):
+    for setup in TRIGGER_SETUPS:
+        pending = [5]
+        bot = _bot_with_queue(tmp_path, pending)
+        setup(bot)
+        assert bot._want_turn(_obs(100), 0.0) is False
+        pending[0] = 0
+        assert bot._want_turn(_obs(101), 0.0) is False
+        assert bot._want_turn(_obs(101 + SETTLE_FRAMES), 0.0) is True
+
+
+def test_with_the_fast_loop_active_other_triggers_do_not_wait(tmp_path):
+    for setup in TRIGGER_SETUPS:
         bot = _bot_with_queue(tmp_path, [5])
+        bot.fast_loop = object()
+        bot.notebook.fast = object()
         setup(bot)
         assert bot._want_turn(_obs(100), 0.0) is True
+
+
+def test_with_the_fast_loop_active_a_settled_queue_alone_starts_no_turn(tmp_path):
+    bot = _bot_with_queue(tmp_path, [0])
+    bot.fast_loop = object()
+    bot.notebook.fast = object()
+    assert bot._want_turn(_obs(100), 0.0) is False
+    assert bot._want_turn(_obs(100 + SETTLE_FRAMES), 0.0) is False
 
 
 def test_turns_without_presses_do_not_wait_again(tmp_path):
