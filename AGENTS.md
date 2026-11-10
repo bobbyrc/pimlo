@@ -123,10 +123,12 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - **Eviction:** it protects the 5 newest entries, then drops the lowest votes and least recently
     confirmed first. Evicting by `(votes, created)` killed every new 2-vote entry at once.
   - **Votes** are capped at 20, so superstitions can be voted out.
-  - **Stuck escalations halve votes** (owner-approved 2026-11-09): on each escalation for being
+  - **Stuck escalations halve votes** (owner-approved 2026-11-09): on an escalation for being
     stuck, every entry except the 5 newest keeps half its votes (rounded down, at least 1); entries
     that still work are voted back up. Without it, near-copies of one false lesson held 20 votes
     each for hours and the bot stayed in a dead end (`docs/measurements/2026-11-stuck-analysis.md`).
+    Halving acts at most once per 100 turns (`notebook.HALVE_EVERY`, 2026-11-10): it ran 15.6 times
+    an hour and kept every entry at 1 vote (`docs/measurements/2026-11-notebook-health.md`).
   - **At most 2 adds per turn.**
   - **Dedupe** needs word Jaccard ≥ 0.75 and no button or number in the difference ("Press A…" and
     "Press B…" are different facts). A duplicate add is rejected and is **not** a vote: re-adding a
