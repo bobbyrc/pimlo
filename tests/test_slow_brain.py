@@ -9,7 +9,7 @@ from pimlo.config import Settings
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
 from pimlo.planner_client import PlannerError, PlanResult
 from pimlo.buttons import Press
-from pimlo.slow_brain import (SCHEMA, SYSTEM, TurnInput, SlowBrain, Turn, _PressWatcher, _is_no_reply,
+from pimlo.slow_brain import (SCHEMA, SYSTEM, SlowDecision, TurnInput, SlowBrain, Turn, _PressWatcher, _is_no_reply,
                              _press_counts, _top_level_fields, build_prompt, build_sections, parse, serve_reads)
 
 GAME_WORDS = re.compile(r"\b(pok[eé]mon|gym|trainer|route|badge|oak|pallet|red|blue|town|battle)\b", re.I)
@@ -149,19 +149,19 @@ def test_prompt_turns_exact_format():
               notebook=["add lesson: x", "vote l3 +1"])
     u = _turn(1, thought="wait", buttons=["START"], expect="", screen_changed=None, notebook=[])
     text, _ = build_prompt(inp(recent_turns=[t, u]))
-    assert "Your recent turns (oldest first):\n" in text
-    assert ("- thought: turn at it | pressed: A, B+UP | expected: menu opens | screen changed after: yes"
-            " | notebook: add lesson: x; vote l3 +1\n"
-            "- thought: wait | pressed: START | expected: - | screen changed after: not yet | notebook: -") in text
+    assert "Your recent turns (oldest first; they show earlier screens, not this one):\n" in text
+    assert ("- pressed: A, B+UP | expected: menu opens | screen changed after: yes | notebook: add lesson: x; vote l3 +1\n"
+            "- pressed: START | expected: - | screen changed after: not yet | notebook: -") in text
+    assert "turn at it" not in text and "thought:" not in text
 
 
 def test_prompt_turns_last_six_and_truncated():
     turns = [_turn(i, thought="t" * 200, expect="e" * 200) for i in range(8)]
     text, _ = build_prompt(inp(recent_turns=turns))
-    section = text.split("Your recent turns (oldest first):\n")[1].split("\n\n")[0]
+    section = text.split("Your recent turns (oldest first; they show earlier screens, not this one):\n")[1].split("\n\n")[0]
     lines = section.split("\n")
     assert len(lines) == 6
-    assert lines[0].startswith("- thought: " + "t" * 160 + " | ") and "t" * 161 not in lines[0]
+    assert lines[0].startswith("- pressed: ") and "t" * 10 not in section
     assert ("expected: " + "e" * 120 + " |") in lines[0] and "e" * 121 not in lines[0]
 
 
@@ -423,6 +423,37 @@ def test_presses_are_handed_over_before_the_reply_finishes(tmp_path):
     assert d.presses == handed[0]
 
 
+def test_schema_accepts_wait_only_presses_and_rejects_empty_ones():
+    items = SCHEMA["properties"]["presses"]["items"]
+    def accepted(p): return any(set(b["required"]) <= p.keys() for b in items["anyOf"])
+    assert not accepted({}) and not accepted({"hold": 8})
+    assert accepted({"wait": 30}) and accepted({"buttons": ["A"], "hold": 8}) and accepted({"routine": "x"})
+    assert "minItems" not in items["anyOf"][0]["properties"]["buttons"]
+
+
+def test_parse_rejects_empty_press_with_feedback():
+    d = parse({"thought": "t", "presses": [{}]}, Notebook(), BUTTONS)
+    assert d.presses == [] and any('to do nothing, send {"wait": 30}' in p for p in d.problems)
+
+
+def test_parse_keeps_wait_only_press():
+    d = parse({"thought": "t", "presses": [{"wait": 30}, {"buttons": ["A"]}]}, Notebook(), BUTTONS)
+    assert d.presses == [Press(frozenset(), 0, 30), Press(frozenset({"A"}), 8, 0)] and d.problems == []
+
+
+def test_wait_only_presses_are_handed_over_early(tmp_path):
+    reply = '{"thought": "wait", "presses": [{"wait": 30}], "expect": "same screen", "notebook": []}'
+    handed = []
+    fake = StreamFake(reply)
+    fed_at = []
+    def on_presses(presses):
+        handed.append(presses)
+        fed_at.append(fake.fed)
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(on_presses=on_presses), False)
+    assert handed == [[Press(frozenset(), 0, 30)]] and fed_at[0] < reply.index('"expect"')
+    assert d.presses == handed[0]
+
+
 def test_unknown_routine_is_left_out_of_handed_over_presses(tmp_path):
     reply = ('{"thought": "t", "presses": [{"routine": "nope"}, {"buttons": ["A"], "hold": 2}], "expect": ""}')
     handed = []
@@ -464,3 +495,46 @@ def test_missing_comma_in_streamed_reply_hands_over_no_presses(tmp_path):
         inp(on_presses=lambda p: handed.append(p)), False)
     assert handed == [] and d.presses == []
     assert any(p.startswith("planner call failed") for p in d.problems)
+
+
+class RecordFake(Fake):
+    def __init__(self, data):
+        super().__init__()
+        self.data, self.users, self.systems = data, [], []
+
+    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+        self.users.append("\n\n".join(user) if isinstance(user, list) else user)
+        self.systems.append(system)
+        return PlanResult(self.data, None, 1.5, 7, 9, None)
+
+
+def test_success_decision_carries_prompt_and_answer(tmp_path):
+    data = {"thought": "look", "presses": []}
+    f = RecordFake(data)
+    d = SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path), False)
+    last = json.loads((tmp_path / "last_prompt.json").read_text(encoding="utf-8"))
+    assert d.prompt["user"] == f.users[0] == last["user"]
+    assert d.prompt["system"] == f.systems[0] == last["system"]
+    assert d.prompt["t"] == last["t"]
+    assert list(last) == ["t", "model", "system", "user"]
+    assert d.answer == data
+
+
+def test_planner_failure_decision_has_prompt_and_no_answer(tmp_path):
+    d = SlowBrain(Fake(PlannerError("boom")), Settings(data_dir=tmp_path)).take_turn(inp(), False)
+    assert d.prompt is not None and d.prompt["user"] and d.prompt["system"]
+    assert d.answer is None
+
+
+def test_cut_off_after_presses_answer_holds_thought_and_presses(tmp_path):
+    cut = PRESS_REPLY.index('"expect"')
+    fake = StreamFake(PRESS_REPLY, exc=PlannerError("boom"), cut=cut + len('"expect": "mo'))
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(on_presses=lambda p: None), False)
+    assert d.answer["thought"] == "go"
+    assert d.answer["presses"] == [{"buttons": ["UP"], "hold": 4}]
+    assert d.prompt is not None
+
+
+def test_slow_decision_positional_construction_defaults_to_none():
+    d = SlowDecision("t", [], [], [], [], "m", 0.0, None, None)
+    assert d.prompt is None and d.answer is None

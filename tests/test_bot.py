@@ -1,3 +1,4 @@
+import gzip
 import json
 import os
 import queue
@@ -13,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pimlo.bot import SETTLE_FRAMES, Bot
+from pimlo.bot import SETTLE_FRAMES, Bot, _fmt
 from pimlo.buttons import Press
 from pimlo.fast_brain import FastQuestion
 from pimlo.fast_loop import FastOutcome
@@ -404,6 +405,15 @@ def test_turn_events_and_png(tmp_path):
     turn = next(e for e in ev if e["kind"] == "turn")
     assert turn["buttons"] == ["B+UP"] and turn["goal"] is None
     assert turn["prompt_tokens"] is None and turn["completion_tokens"] is None
+
+
+def test_wait_only_turn_is_labelled_wait(tmp_path):
+    bot = Bot(FakeEmu(), SettingsBrain([Press(frozenset(), 0, 30)]), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn" in kinds(tmp_path))
+    stop_join(bot, t)
+    turn = next(e for e in events(tmp_path) if e["kind"] == "turn")
+    assert turn["buttons"] == ["wait 30"]
 
 
 def test_turn_writes_only_turn_event_kinds(tmp_path, monkeypatch):
@@ -1153,16 +1163,40 @@ def test_next_turn_screenshot_is_settled_after_presses(tmp_path):
     assert checked >= 2
 
 
-def test_other_triggers_still_start_a_turn_while_presses_are_queued(tmp_path):
-    for setup in (
-        lambda b: setattr(b, "_turn_now", True),
-        lambda b: setattr(b, "_stuck_pending", True),
-        lambda b: setattr(b, "_handed_back", True),
-        lambda b: setattr(b, "_last_turn_t", -1000.0),  # the turn_every_s timer has expired
-    ):
+TRIGGER_SETUPS = (
+    lambda b: setattr(b, "_turn_now", True),
+    lambda b: setattr(b, "_stuck_pending", True),
+    lambda b: setattr(b, "_handed_back", True),
+    lambda b: setattr(b, "_last_turn_t", -1000.0),  # the turn_every_s timer has expired
+)
+
+
+def test_other_triggers_wait_for_the_settle_too(tmp_path):
+    for setup in TRIGGER_SETUPS:
+        pending = [5]
+        bot = _bot_with_queue(tmp_path, pending)
+        setup(bot)
+        assert bot._want_turn(_obs(100), 0.0) is False
+        pending[0] = 0
+        assert bot._want_turn(_obs(101), 0.0) is False
+        assert bot._want_turn(_obs(101 + SETTLE_FRAMES), 0.0) is True
+
+
+def test_with_the_fast_loop_active_other_triggers_do_not_wait(tmp_path):
+    for setup in TRIGGER_SETUPS:
         bot = _bot_with_queue(tmp_path, [5])
+        bot.fast_loop = object()
+        bot.notebook.fast = object()
         setup(bot)
         assert bot._want_turn(_obs(100), 0.0) is True
+
+
+def test_with_the_fast_loop_active_a_settled_queue_alone_starts_no_turn(tmp_path):
+    bot = _bot_with_queue(tmp_path, [0])
+    bot.fast_loop = object()
+    bot.notebook.fast = object()
+    assert bot._want_turn(_obs(100), 0.0) is False
+    assert bot._want_turn(_obs(100 + SETTLE_FRAMES), 0.0) is False
 
 
 def test_turns_without_presses_do_not_wait_again(tmp_path):
@@ -1287,3 +1321,217 @@ def test_early_presses_are_settled_before_the_next_turn(tmp_path):
         assert later[0].obs.frame_no - last_held >= SETTLE_FRAMES - 1
         checked += 1
     assert checked >= 2
+
+
+class ArchivingBrain(FakeBrain):
+    """Every decision carries the prompt and raw answer that the history archive stores."""
+
+    def take_turn(self, inp, escalate):
+        d = super().take_turn(inp, escalate)
+        d.prompt = {"t": time.time(), "system": "SYS", "user": "USER TEXT"}
+        d.answer = {"thought": "hi"}
+        return d
+
+
+class PlannerDownBrain(FakeBrain):
+    def take_turn(self, inp, escalate):
+        d = super().take_turn(inp, escalate)
+        d.problems = ["planner call failed: connection refused"]
+        d.prompt = {"t": time.time(), "system": "SYS", "user": "USER TEXT"}
+        return d
+
+
+def archived(run_dir):
+    out = []
+    for p in sorted((run_dir / "history").glob("turns-*.jsonl")):
+        out += [json.loads(line) for line in p.read_text().splitlines()]
+    return out
+
+
+def test_events_rotation_archives_the_old_copy_first(tmp_path, monkeypatch):
+    monkeypatch.setattr("pimlo.bot.EVENTS_MAX_BYTES", 100)
+    (tmp_path / "events.jsonl.1").write_text('{"t": 1000.5, "kind": "old"}\n')
+    old = (tmp_path / "events.jsonl.1").read_bytes()
+    (tmp_path / "events.jsonl").write_text(json.dumps({"t": 2000.0, "kind": "y", "pad": "z" * 120}) + "\n")
+    current = (tmp_path / "events.jsonl").read_bytes()
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    bot._event("x")
+    assert gzip.decompress((tmp_path / "history" / "events-1000.jsonl.gz").read_bytes()) == old
+    assert (tmp_path / "events.jsonl.1").read_bytes() == current
+    assert kinds(tmp_path) == ["x"]
+
+
+def test_history_failure_does_not_stop_rotation_and_is_logged_once(tmp_path, monkeypatch):
+    monkeypatch.setattr("pimlo.bot.EVENTS_MAX_BYTES", 100)
+    (tmp_path / "history").write_text("not a folder")  # the archive cannot create its folder
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    logged, rotations = [], []
+    real_event, real_archive = bot._event, bot.history.archive_events
+
+    def record(kind, **fields):
+        logged.append((kind, fields))
+        real_event(kind, **fields)
+
+    def count_rotation():
+        rotations.append(1)
+        return real_archive()
+
+    monkeypatch.setattr(bot, "_event", record)
+    monkeypatch.setattr(bot.history, "archive_events", count_rotation)
+    for _ in range(5):
+        bot._event("x", pad="y" * 150)
+    assert len(rotations) == 4
+    assert (tmp_path / "events.jsonl.1").exists()
+    failed = [f for kind, f in logged if kind == "history_failed"]
+    assert len(failed) == 1 and failed[0]["error"]
+
+
+def test_successful_turn_is_archived_with_prompt_answer_and_frame(tmp_path):
+    bot = Bot(FakeEmu(), ArchivingBrain([A]), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn" in kinds(tmp_path))
+    bot.stop()
+    t.join(5)
+    assert bot.history.flush()
+    rec = archived(tmp_path)[0]
+    assert rec["user"] == "USER TEXT"
+    assert rec["answer"] == {"thought": "hi"}
+    assert rec["error"] is None
+    assert (rec["frame"]["w"], rec["frame"]["h"]) == (2, 2)  # FakeEmu.frame() is 2x2
+
+
+def test_planner_failure_is_archived_with_its_error(tmp_path):
+    bot = Bot(FakeEmu(), PlannerDownBrain(), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn_failed" in kinds(tmp_path))
+    bot.stop()
+    t.join(5)
+    assert bot.history.flush()
+    rec = archived(tmp_path)[0]
+    assert "planner call failed" in rec["error"]
+    assert rec["answer"] is None
+
+
+def test_append_failure_never_raises_and_is_logged_once(tmp_path):
+    (tmp_path / "history").write_text("not a folder")
+    bot = Bot(FakeEmu(), ArchivingBrain([A]), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and kinds(tmp_path).count("turn") >= 2)
+    assert bot.history.flush()  # the write failure is queued now; it surfaces on the next append
+    n = kinds(tmp_path).count("turn")
+    wait_until(lambda: kinds(tmp_path).count("turn") > n)
+    bot.stop()
+    t.join(5)
+    failed = [e for e in events(tmp_path) if e["kind"] == "history_failed"]
+    assert len(failed) == 1 and failed[0]["error"]
+    assert "fatal" not in kinds(tmp_path)
+
+
+def test_decision_without_prompt_archives_nothing(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain([A]), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn" in kinds(tmp_path))
+    bot.stop()
+    t.join(5)
+    assert not (tmp_path / "history").exists()
+
+
+def test_history_root_from_settings_is_used(tmp_path):
+    for root in (tmp_path / "hist", str(tmp_path / "hist")):
+        run_dir = tmp_path / ("run-" + type(root).__name__)
+        brain = ArchivingBrain([A])
+        brain.settings = SimpleNamespace(history_dir=root, slow_model="m", escalation_model="m2")
+        bot = Bot(FakeEmu(), brain, None, run_dir, realtime=False)
+        t = run_bg(bot)
+        wait_until(lambda: (run_dir / "events.jsonl").exists() and "turn" in kinds(run_dir))
+        stop_join(bot, t)
+        assert bot.history.flush()
+        assert not (run_dir / "history").exists()  # nothing under the run's own folder
+        segment = next((tmp_path / "hist" / run_dir.name).glob("turns-*.jsonl"))
+        assert json.loads(segment.read_text().splitlines()[0])["user"] == "USER TEXT"
+
+
+def test_turn_discarded_at_pause_is_archived_with_reason(tmp_path):
+    gate = threading.Event()
+
+    class GatedArchivingBrain(FakeBrain):
+        # only the first turn is held open and carries presses; later turns are empty
+        def take_turn(self, inp, escalate):
+            self.calls.append(escalate)
+            if len(self.calls) == 1:
+                gate.wait(5)
+                presses = [Press(frozenset({"UP"}), 3, 0)]
+            else:
+                presses = []
+            d = SlowDecision("t", presses, [], [], [], "m", 0.0, None, None)
+            d.prompt = {"t": time.time(), "system": "SYS", "user": "USER TEXT"}
+            d.answer = {"thought": "hi"}
+            return d
+
+    brain = GatedArchivingBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False, turn_every_s=1e9)
+    t = run_bg(bot)
+    wait_until(lambda: len(brain.calls) == 1)
+    bot.command("pause")
+    wait_until(lambda: bot.status()["paused"])
+    gate.set()
+    bot.command("resume")
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn_discarded" in kinds(tmp_path))
+    stop_join(bot, t)
+    assert bot.history.flush()
+    discarded = [r for r in archived(tmp_path) if r["error"] == "discarded: paused"]
+    assert len(discarded) == 1
+    assert discarded[0]["user"] == "USER TEXT" and discarded[0]["answer"] == {"thought": "hi"}
+
+
+def blocked_archive_dir(gate):
+    """Stands in for macOS holding a file call while a privacy dialog is open."""
+    def ensure_dir(self):
+        gate.wait(60)
+        raise PermissionError("denied")
+    return ensure_dir
+
+
+def test_stalled_history_write_does_not_hang_the_bot(tmp_path, monkeypatch):
+    gate = threading.Event()
+    monkeypatch.setattr("pimlo.history.HistoryArchive._ensure_dir", blocked_archive_dir(gate))
+    bot = Bot(FakeEmu(), ArchivingBrain([A]), None, tmp_path, realtime=False)
+    bot.history.stall_s = 0.2
+    t = run_bg(bot)
+    try:
+        wait_until(lambda: (tmp_path / "events.jsonl").exists() and kinds(tmp_path).count("turn") >= 3,
+                   timeout=10)
+        failed = [e for e in events(tmp_path) if e["kind"] == "history_failed"]
+        assert len(failed) == 1 and "stalled" in failed[0]["error"]
+    finally:
+        gate.set()
+    n = kinds(tmp_path).count("turn")
+    wait_until(lambda: kinds(tmp_path).count("turn") > n)
+    assert bot.history.flush()
+    stop_join(bot, t)
+    failed = [e for e in events(tmp_path) if e["kind"] == "history_failed"]
+    assert len(failed) == 1  # the PermissionError that ends the stall belongs to the same outage
+
+
+def test_rotation_while_history_is_stalled_does_not_block_the_bot(tmp_path, monkeypatch):
+    gate = threading.Event()
+    monkeypatch.setattr("pimlo.history.HistoryArchive._ensure_dir", blocked_archive_dir(gate))
+    monkeypatch.setattr("pimlo.bot.EVENTS_MAX_BYTES", 100)
+    (tmp_path / "events.jsonl.1").write_text('{"t": 1000.5, "kind": "old"}\n')
+    (tmp_path / "events.jsonl").write_text(json.dumps({"t": 2000.0, "kind": "y", "pad": "z" * 120}) + "\n")
+    current = (tmp_path / "events.jsonl").read_bytes()
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    bot.history.events_timeout_s = 0.2
+    try:
+        start = time.monotonic()
+        bot._event("x")
+        assert time.monotonic() - start < 1
+        assert (tmp_path / "events.jsonl.1").read_bytes() == current  # rotated without waiting for the archive
+        assert kinds(tmp_path) == ["history_failed", "x"]
+    finally:
+        gate.set()
+
+
+def test_actions_history_shows_wait_only_press_as_wait():
+    assert _fmt(Press(frozenset(), 0, 30), "slow") == "wait 30 (slow)"
+    assert _fmt(Press(frozenset({"B", "UP"}), 8, 4), "fast") == "B+UP hold 8 wait 4 (fast)"

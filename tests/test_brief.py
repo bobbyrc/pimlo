@@ -187,3 +187,7 @@ def test_player_brief_teaches_control_and_combinations():
     assert "Find out what you control: press one direction and watch what moves, or what the scene moves around." in text
     assert "compare it with each of its buttons pressed alone" in text
     assert re.search(r"\blook\b", text) is None
+
+
+def test_brief_says_how_to_do_nothing():
+    assert 'To do nothing this turn, send a press with only "wait", like {"wait": 30}.' in player_brief(BUTTONS, FPS)

@@ -78,6 +78,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     - stuck flag and notebook: `stuck, notebook_drop`;
     - admin commands: `command, command_failed, paused, resumed_play, run_switch, prompt_edit` (`prompt_edit` has `id` and `action` set|reset; logged only, never shown on stream);
     - operator chat: `operator, reply, operator_dropped, operator_undeliverable`.
+    - history archive: `history_failed` (`error`; logged once per outage, e.g. the archive drive is not mounted).
   - Runs written before the look → turn rename (2026-11-09) use `look_start, look, look_failed,
     look_discarded`; product readers map them with `progress.event_kind` (the standalone scripts in
     `docs/measurements/` keep their own copy of the map), and old files are never rewritten.
@@ -131,9 +132,11 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     entries) shared too few whole words for the word dedupe (`docs/measurements/2026-11-memory-tools-2.md`).
 - **Frame bus:** never truncate `frame.bin` while a reader has it mapped (SIGBUS). The writer only
   grows the file and zeroes the header.
-- **Turn screenshot settle:** a turn that starts because the press queue emptied first waits
-  `SETTLE_FRAMES` (30) game frames. Games take 5-25 frames to show a press, so a screenshot taken
-  at once showed the pre-press screen and the bot saw each menu toggle a turn late.
+- **Turn screenshot settle:** every turn waits until the press queue has been empty for
+  `SETTLE_FRAMES` (30) game frames, whatever started it (stuck flag, timer, operator, hand-back);
+  only while the notebook holds a fast question do those triggers skip it. Games take 5-25 frames to
+  show a press, so a screenshot taken at once showed the pre-press screen and the bot saw each menu
+  toggle a turn late.
 - **Stuck flag progress and goal age** (owner-approved 2026-11-09): progress is a turn screen not
   seen before by fingerprint (`screens.py`: difference hash, same screen within 4 bits, kept in
   `runs/<id>/screens.json`), or a change in a named byte. An exact hash of every frame counted
@@ -167,6 +170,22 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - A small model can invert an instruction: operator turns use the escalation model and must
     `reply`.
 - `apple.local` doesn't resolve from hyperion; use `apple.local.example.com`.
+- **History archive:** `PIMLO_HISTORY_DIR` (apple: `/Volumes/Data/pimlo/history`, the external SSD) holds
+  `<run id>/` with gzipped old event segments (kept forever) and hourly per-turn records (prompt, raw
+  answer, lossless frame; kept 90 days); unset, it is `runs/<id>/history/`. A path under
+  `/Volumes/<name>/` is used only while that volume is mounted (an unmounted drive leaves a missing
+  or stale plain folder that would put the archive on the internal disk); otherwise archiving is
+  skipped with one `history_failed` and resumes by itself. Records link to turns by time; no event
+  field carries them.
+- **macOS privacy (TCC) on external drives:** the first time a launchd-started process touches a
+  removable volume (`/Volumes/Data`), macOS shows a "Removable Volumes" consent dialog on apple's
+  screen and holds the file call until someone answers it. The PR #22 deploy (2026-11-09 22:13)
+  froze on its first turn this way: `tccd` logged `AUTHREQ_PROMPTING ...
+  kTCCServiceSystemPolicyRemovableVolumes` for pimlo's Python, and the grant is attributed to the
+  responsible binary, `/opt/homebrew/Cellar/uv/<version>/bin/uv`, so a `brew upgrade uv` asks
+  again. ssh sessions are exempt, so testing over ssh lies (like the Local Network gotcha). The
+  archive therefore writes on its own thread: a held call becomes one `history_failed` ("stalled"),
+  never a hung turn. Check with `log show --predicate 'subsystem == "com.apple.TCC"' --last 30m`.
 
 ## Where to look
 
@@ -178,6 +197,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | What's left | `tasks/todo.md` |
 | Live behaviour | apple `~/.local/share/pimlo/runs/<id>/events.jsonl` (`runs/current` names the run), admin `/events` |
 | Operator conversation | `runs/<id>/operator.jsonl`, admin `/chat` |
+| What pimlo saw, thought and did at turn N | `uv run python -m pimlo.replay <run_dir> --turn N` (or `--at TIME`, `--list`, `--png out.png`); `docs/measurements/2026-11-run-log.md` |
 | Model performance | `docs/measurements/2026-11-fast-vision.md`, `2026-11-bonsai-*.md` |
 | Whether a change helped play | `docs/measurements/2026-11-memory-tools.md`, `2026-11-operator-chat.md` (method: 16-min windows, screenshots every 2 min) |
 | Repetition, stuck trips by cause, 27B use | `docs/measurements/memory_tools.py thoughts`, `2026-11-memory-tools-2.md` |

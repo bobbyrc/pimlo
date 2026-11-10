@@ -36,18 +36,17 @@ SCHEMA = {
         "presses": {
             "type": "array",
             "maxItems": 12,
-            "items": {
-                "type": "object",
-                "properties": {
-                    "buttons": {
-                        "type": "array",
-                        "items": {"type": "string", "enum": ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START", "SELECT"]},
-                    },
+            # each press needs buttons, a wait or a routine, so {} can't be sent; empty buttons stay allowed
+            # (minItems 1 made the model invent a button when it meant to wait)
+            "items": {"anyOf": [
+                {"type": "object", "properties": {
+                    "buttons": {"type": "array", "items": {"type": "string", "enum": ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START", "SELECT"]}},
                     "hold": {"type": "integer"},
                     "wait": {"type": "integer"},
-                    "routine": {"type": "string"},
-                },
-            },
+                }, "required": ["buttons"]},
+                {"type": "object", "properties": {"wait": {"type": "integer"}}, "required": ["wait"]},
+                {"type": "object", "properties": {"routine": {"type": "string"}}, "required": ["routine"]},
+            ]},
         },
         "notebook": {"type": "array", "items": {"type": "object"}},
         "read": {
@@ -108,6 +107,8 @@ class SlowDecision:
     completion_tokens: int | None
     expect: str = ""
     reply: str = ""  # answer to the operator, shown on stream and in the chat
+    prompt: dict | None = None  # {"t": time the prompt was built, "system": str, "user": str}
+    answer: object = None  # the model's raw JSON answer (res.data); partial on a cut-off reply; None on failure
 
 
 def _turn_line(t: Turn, texts: dict[str, str]) -> str:
@@ -115,8 +116,8 @@ def _turn_line(t: Turn, texts: dict[str, str]) -> str:
         return " ".join(s.split())[:n]  # one line per turn, whatever the model wrote
 
     changed = {True: "yes", False: "no", None: "not yet"}[t.screen_changed]
+    # old thought left out: the model copied it instead of reading the screen (docs/measurements/2026-11-thought-lag.md)
     return prompts.fill(texts["turn_line"], {
-        "thought": clip(t.thought, 160),
         "pressed": ", ".join(t.buttons) or "-",
         "expected": clip(t.expect, 120) or "-",
         "changed": changed,
@@ -358,9 +359,10 @@ class SlowBrain:
             texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS))})
         sections = build_sections(inp, texts)
         text = "\n\n".join(sections)
+        prompt = {"t": time.time(), "system": system, "user": text}
         png = grid_png(inp.obs.frame)
         if inp.run_dir is not None:  # the exact prompt of the latest turn, for the admin page
-            record = {"t": time.time(), "model": model, "system": system, "user": text}
+            record = {"t": prompt["t"], "model": model, "system": system, "user": text}
             try:
                 _write_last_prompt(inp.run_dir / "last_prompt.json", record)
             except (OSError, ValueError) as e:  # ValueError: a lone surrogate in operator text
@@ -373,13 +375,17 @@ class SlowBrain:
             res = client.complete_json(system, sections, png, schema, reasoning="off", on_partial=watcher.feed)
         except PlannerError as e:
             if watcher.presses:  # already handed to the bot: report the cut-off as feedback, keep the presses
-                d = parse({"thought": watcher.thought, "presses": watcher.items}, inp.notebook, BUTTONS)
+                partial = {"thought": watcher.thought, "presses": watcher.items}
+                d = parse(partial, inp.notebook, BUTTONS)
                 d.model = model
                 d.problems = [*prompt_problems, *d.problems,
                               f"your reply was cut off after its presses ({e}); the rest of it was lost"]
+                d.prompt, d.answer = prompt, partial
                 return d
-            return SlowDecision("", [], [], [], [*prompt_problems, f"planner call failed: {e}"], model, 0.0, None, None)
+            return SlowDecision("", [], [], [], [*prompt_problems, f"planner call failed: {e}"], model, 0.0, None, None,
+                                prompt=prompt)
         d = parse(res.data, inp.notebook, BUTTONS)
+        d.prompt, d.answer = prompt, res.data
         # a reply only answers a new operator message; junk replies crowded out the operator's directions
         if not inp.operator_new or _is_no_reply(d.reply):
             d.reply = ""

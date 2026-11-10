@@ -74,8 +74,8 @@ class GameLoop:
             p.validate(self.emu.buttons)
         items = []
         for p in presses:
-            items += [(p.buttons, (source, p) if i == 0 else None) for i in range(p.hold)]
-            items += [(frozenset(), None)] * p.wait
+            frames = [p.buttons] * p.hold + [frozenset()] * p.wait
+            items += [(b, (source, p) if i == 0 else None) for i, b in enumerate(frames)]  # marker on the press's first frame
         with self._lock:
             self._queue.extend(items)
 

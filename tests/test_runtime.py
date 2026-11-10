@@ -235,3 +235,22 @@ def test_failing_audio_sink_is_dropped_and_loop_keeps_running():
     assert len(calls) == 1
     assert g.audio_sink is None
     assert g.error is None
+
+
+def test_wait_only_press_steps_empty_frames_and_is_logged():
+    g = GameLoop(FakeEmu(), realtime=False)
+    g.submit([Press(frozenset(), 0, 3), Press(frozenset({"A"}), 1, 0)], "slow")
+    g.start()
+    wait_until(lambda: g.latest().frame_no >= 10)
+    g.stop()
+    assert g.emu.steps[:4] == [frozenset()] * 3 + [frozenset({"A"})]
+    assert [(f, s, p.buttons, p.wait) for f, s, p in g.pressed_log()] == [
+        (0, "slow", frozenset(), 3),
+        (3, "slow", frozenset({"A"}), 0),
+    ]
+
+
+def test_pending_counts_wait_only_frames():
+    g = GameLoop(FakeEmu(), realtime=False)
+    g.submit([Press(frozenset(), 0, 7)], "slow")
+    assert g.pending() == 7
