@@ -262,6 +262,7 @@
   let latestStart = null; // newest turn_start event, for the model name in the header
 
   async function pollStatus() {
+    const gen = settingGen; // a reply to a request sent before a save must not undo it
     let st;
     try {
       st = await api("/status");
@@ -275,7 +276,7 @@
     status = st;
     renderHeader();
     syncModelCurrent(st);
-    syncSettings(st);
+    syncSettings(st, gen);
     renderChat(false); // the typing indicator depends on the status
   }
 
@@ -848,12 +849,14 @@
   }
 
   // ---------- run settings ----------
-  // The switch shows what /status reports; while a change is being saved the poll leaves it alone.
+  // The switch shows what /status reports. While a change is being saved, and for any status reply
+  // requested before the last save started or finished, the poll leaves it alone (settingGen).
   let settingSaving = false;
+  let settingGen = 0;
 
-  function syncSettings(st) {
+  function syncSettings(st, gen) {
     const cb = $("set-memory-diffs");
-    if (!cb || settingSaving) return;
+    if (!cb || settingSaving || gen !== settingGen) return;
     const v = st && st.settings ? st.settings.memory_diffs : undefined;
     if (typeof v !== "boolean") {
       cb.disabled = true; // an older service without settings
@@ -866,6 +869,7 @@
   async function setMemoryDiffs(value) {
     const cb = $("set-memory-diffs");
     settingSaving = true;
+    settingGen++;
     cb.disabled = true;
     try {
       const res = await post("/settings", { name: "memory_diffs", value });
@@ -878,6 +882,7 @@
       }
     } finally {
       settingSaving = false;
+      settingGen++;
       cb.disabled = false;
     }
   }
