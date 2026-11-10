@@ -28,10 +28,14 @@ disagree, the spec wins and this file should be fixed.
    screen, another seen screen, a change on the same screen, or nothing; the prompt line also lists
    the buttons not pressed there yet; approved 2026-11-09 under the owner's overnight mandate,
    toggleable). Under the overnight mandate (2026-11-10), toggleable generic aids are approved:
-   contradiction marks and the untried-first affordance wording (both per-run switches, default off
-   until a replay shows a benefit), repeat presses (a press may carry `"repeat": N`, run until a
-   repetition leaves the screen unchanged; approved 2026-11-10 under the overnight mandate, behind
-   the run setting `repeat_presses`), and the movement summary (how far the view scrolled, in grid cells, over the last 10 turns and since the goal was set, measured from frames by phase correlation; approved 2026-11-10 under the owner's overnight mandate, run setting `movement_summary`, default off, for owner review). Anything else that helps the bot needs the owner's approval.
+   contradiction marks and the untried-first affordance wording (both per-run switches, default off:
+   the 2026-11-10 replay showed no benefit), repeat presses (a press may carry `"repeat": N`, run
+   until a repetition leaves the screen unchanged; approved 2026-11-10 under the overnight mandate,
+   behind the run setting `repeat_presses`), and the movement summary (how far the view scrolled, in
+   grid cells, over the last 10 turns and since the goal was set, measured from frames by phase
+   correlation; approved 2026-11-10 under the owner's overnight mandate, run setting
+   `movement_summary`, default off, for owner review). Anything else that helps the bot needs the
+   owner's approval.
    **Owner review required (built default off, 2026-11-10):** the forced exploration tap (run setting `forced_explore`; see Gotchas, Forced exploration, and its RISK) and the button-labels brief sentence (`button_labels_note`).
 7. **Models:** Bonsai 2 9B is the default slow brain. The 27B is the escalation model, used when the
    bot is stuck twice in a row and on every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
@@ -255,10 +259,12 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     `rules_reminder` (default off: new screens quote the brief's RULES; a 10-vs-10 replay of the
     naming turn showed no effect, `docs/measurements/2026-11-focus-shift.md`), `goal_staleness`
     (default on: the stale-goal line), `repeat_presses` (default on: a press may carry
-    `repeat`; see the repeat-presses gotcha), `contradiction_marks` (default off: a notebook entry naming a
+    `repeat`; see the repeat-presses gotcha), `contradiction_marks` (default off; a 30-record replay showed no benefit,
+    docs/measurements/2026-11-evidence-over-belief.md: a notebook entry naming a
     button that, pressed alone on this screen, did nothing 5+ times and never anything else gets the
     note "(on this screen: X → nothing changed N×)"; the brief's sentence about it is removed while
-    off, `brief.CONTRADICTION_TEXT`) and `affordance_untried_first` (default off: the "On this screen
+    off, `brief.CONTRADICTION_TEXT`) and `affordance_untried_first` (default off; no benefit in the
+    same replay, slightly more presses of the failed button: the "On this screen
     before" line leads with untried buttons and counts, without naming, the press sets that only did
     nothing). The admin
     page writes it (`POST /settings`) and every turn reads it, so a flip applies from the next
