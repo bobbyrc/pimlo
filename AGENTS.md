@@ -177,6 +177,15 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   or stale plain folder that would put the archive on the internal disk); otherwise archiving is
   skipped with one `history_failed` and resumes by itself. Records link to turns by time; no event
   field carries them.
+- **macOS privacy (TCC) on external drives:** the first time a launchd-started process touches a
+  removable volume (`/Volumes/Data`), macOS shows a "Removable Volumes" consent dialog on apple's
+  screen and holds the file call until someone answers it. The PR #22 deploy (2026-11-09 22:13)
+  froze on its first turn this way: `tccd` logged `AUTHREQ_PROMPTING ...
+  kTCCServiceSystemPolicyRemovableVolumes` for pimlo's Python, and the grant is attributed to the
+  responsible binary, `/opt/homebrew/Cellar/uv/<version>/bin/uv`, so a `brew upgrade uv` asks
+  again. ssh sessions are exempt, so testing over ssh lies (like the Local Network gotcha). The
+  archive therefore writes on its own thread: a held call becomes one `history_failed` ("stalled"),
+  never a hung turn. Check with `log show --predicate 'subsystem == "com.apple.TCC"' --last 30m`.
 
 ## Where to look
 

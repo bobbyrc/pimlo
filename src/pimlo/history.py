@@ -1,7 +1,9 @@
 """History archive: closed event-log segments (gzipped, kept forever) and one JSON line per model
 turn (full prompt, answer and a small lossless PNG of the screen) in hourly segment files, gzipped
-once the hour is over and deleted after TURN_RETENTION_DAYS. Never raises: the bot runs unattended,
-so a failure is reported once per outage (a returned message) and the bot carries on."""
+once the hour is over and deleted after TURN_RETENTION_DAYS. Never raises and never blocks: all disk
+I/O runs on one background thread, so a write the OS holds (an external drive, a privacy prompt)
+cannot freeze the bot. Callers only enqueue. A failure or a stalled write is reported once per
+outage as a returned message, from a later append_turn, archive_events or poll()."""
 
 import base64
 import calendar
@@ -10,8 +12,10 @@ import hashlib
 import io
 import json
 import os
+import queue
 import re
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -94,16 +98,33 @@ def _gzip_to(src: Path, dest: Path) -> None:
     os.replace(tmp, dest)
 
 
+STALL_S = 10.0           # a worker job blocked this long is reported as a stall
+EVENTS_TIMEOUT_S = 5.0   # archive_events waits at most this long for the copy of events.jsonl.1
+MAX_PENDING = 64         # queued jobs; beyond this new turn records are dropped (counted)
+
+
 class HistoryArchive:
     def __init__(self, run_dir: Path, root: Path | None = None,
-                 retention_days: float = TURN_RETENTION_DAYS) -> None:
+                 retention_days: float = TURN_RETENTION_DAYS, *, stall_s: float = STALL_S,
+                 events_timeout_s: float = EVENTS_TIMEOUT_S,
+                 max_pending: int = MAX_PENDING) -> None:
         self.run_dir = run_dir
         self.root = root
         self.retention_days = retention_days
         self.dir = root / run_dir.name if root is not None else run_dir / SUBDIR
+        self.stall_s = stall_s
+        self.events_timeout_s = events_timeout_s
+        self.max_pending = max_pending
         self._segment: str | None = None  # raw turn segment this object last wrote
         self._seen: set[tuple[str, str]] = set()  # system/frame shas stored in that segment
+        self._lock = threading.Lock()  # guards _failing, which both threads touch
         self._failing = False
+        self._jobs: queue.Queue = queue.Queue(maxsize=max_pending)
+        self._msgs: queue.SimpleQueue = queue.SimpleQueue()  # failures for the caller to poll
+        self._busy_since: float | None = None  # monotonic start of the worker's current job
+        self._stall_reported_for: float | None = None  # the _busy_since already reported
+        self._worker: threading.Thread | None = None
+        self.dropped = 0
 
     def _ensure_dir(self) -> None:
         if self.root is None:
@@ -120,16 +141,89 @@ class HistoryArchive:
                     f"history dir {self.root} is not available ({mount} is not mounted)")
         self.dir.mkdir(parents=True, exist_ok=True)
 
-    def _fail(self, e: Exception) -> str | None:
-        if self._failing:
-            return None
-        self._failing = True
-        return f"{type(e).__name__}: {e}"
+    def _fail(self, e: Exception | str) -> str | None:
+        msg = e if isinstance(e, str) else f"{type(e).__name__}: {e}"
+        with self._lock:
+            if self._failing:
+                return None
+            self._failing = True
+        return msg
+
+    def _ok(self) -> None:
+        with self._lock:
+            self._failing = False
+
+    def _ensure_worker(self) -> None:
+        if self._worker is None:
+            self._worker = threading.Thread(target=self._run, name="history-archive", daemon=True)
+            self._worker.start()
+
+    def _run(self) -> None:
+        while True:
+            job, done = self._jobs.get()
+            self._busy_since = time.monotonic()
+            try:
+                err = job()
+            except Exception as e:  # never let one bad record kill the writer silently; it is reported
+                err = self._fail(f"history archive error: {type(e).__name__}: {e}")
+            finally:
+                self._busy_since = None
+            if err:  # queued before done is set, so a waiter that polls sees it
+                self._msgs.put(err)
+            if done is not None:
+                done.set()
+
+    def _submit(self, job, done: threading.Event | None = None) -> bool:
+        self._ensure_worker()
+        try:
+            self._jobs.put_nowait((job, done))
+            return True
+        except queue.Full:
+            self.dropped += 1
+            return False
+
+    def _stalled(self) -> bool:
+        b = self._busy_since
+        return b is not None and time.monotonic() - b > self.stall_s
+
+    def poll(self) -> str | None:
+        """Failures reported by the worker since the last call, and a stall report if a write is stuck."""
+        msgs = []
+        while True:
+            try:
+                msgs.append(self._msgs.get_nowait())
+            except queue.Empty:
+                break
+        b = self._busy_since
+        if self._stalled() and b != self._stall_reported_for:
+            self._stall_reported_for = b
+            m = self._fail(f"history archive stalled: a write to {self.dir} has been blocked for over {self.stall_s:g} s (a macOS privacy prompt or a hung drive?); new records are dropped while it lasts")
+            if m is not None:
+                msgs.append(m)
+        return "; ".join(msgs) or None
+
+    def flush(self, timeout: float = 5.0) -> bool:
+        """Wait until every job queued so far has run. For tests and shutdown."""
+        done = threading.Event()
+        if not self._submit(lambda: None, done):
+            return False
+        return done.wait(timeout)
 
     def append_turn(self, *, t: float, model: str | None, escalated: bool, system: str,
                     user: str, frame: np.ndarray | None, answer: dict | None,
                     latency_s: float | None, prompt_tokens: int | None,
                     completion_tokens: int | None, error: str | None) -> str | None:
+        kw = dict(t=t, model=model, escalated=escalated, system=system, user=user,
+                  frame=None if frame is None else np.array(frame, copy=True),  # the emulator reuses its buffer
+                  answer=answer, latency_s=latency_s, prompt_tokens=prompt_tokens,
+                  completion_tokens=completion_tokens, error=error)
+        self._submit(lambda: self._append_turn_sync(**kw))
+        return self.poll()
+
+    def _append_turn_sync(self, *, t: float, model: str | None, escalated: bool, system: str,
+                          user: str, frame: np.ndarray | None, answer: dict | None,
+                          latency_s: float | None, prompt_tokens: int | None,
+                          completion_tokens: int | None, error: str | None) -> str | None:
         try:
             self._ensure_dir()
             name = f"turns-{time.strftime('%Y%m%d-%H', time.gmtime(t))}.jsonl"
@@ -176,25 +270,44 @@ class HistoryArchive:
                 prune(self.dir, time.time(), self.retention_days, current=name)
         except (OSError, ValueError) as e:
             return self._fail(e)
-        self._failing = False
+        self._ok()
         return None
 
     def archive_events(self) -> str | None:
+        if not (self.run_dir / "events.jsonl.1").exists():
+            return self.poll()
+        done = threading.Event()
+        if self._submit(self._archive_events_sync, done) and not self._stalled():
+            if not done.wait(self.events_timeout_s):
+                m = self._fail(f"history archive did not copy events.jsonl.1 within "
+                               f"{self.events_timeout_s:g} s; rotating without it")
+                return m or self.poll()
+        return self.poll()
+
+    def _archive_events_sync(self) -> str | None:
         src = self.run_dir / "events.jsonl.1"
-        if not src.exists():
+        try:  # one handle for the name and the bytes: a rotation may replace the path at any time
+            f = open(src, "rb")
+        except FileNotFoundError:
             return None
+        except OSError as e:
+            return self._fail(e)
         try:
-            self._ensure_dir()
-            with open(src, "rb") as f:
+            with f:
+                self._ensure_dir()
                 first = f.readline(1_000_000)
-            try:
-                t0 = int(json.loads(first)["t"])
-            except (ValueError, KeyError, TypeError, OverflowError):  # OverflowError: "t": Infinity
-                t0 = int(src.stat().st_mtime)
-            dest = self.dir / f"events-{t0}.jsonl.gz"
-            if not dest.exists():
-                _gzip_to(src, dest)
+                try:
+                    t0 = int(json.loads(first)["t"])
+                except (ValueError, KeyError, TypeError, OverflowError):  # OverflowError: "t": Infinity
+                    t0 = int(os.fstat(f.fileno()).st_mtime)
+                dest = self.dir / f"events-{t0}.jsonl.gz"
+                if not dest.exists():
+                    f.seek(0)
+                    tmp = dest.with_name(dest.name + ".tmp")
+                    with gzip.open(tmp, "wb", compresslevel=6) as g:
+                        shutil.copyfileobj(f, g)
+                    os.replace(tmp, dest)
         except (OSError, ValueError) as e:
             return self._fail(e)
-        self._failing = False
+        self._ok()
         return None
