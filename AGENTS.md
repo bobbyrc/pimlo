@@ -76,7 +76,9 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     - turns: `turn_start, turn, turn_failed, turn_discarded, escalate` (escalate has `reason` when it is `operator`);
     - fast layer: `fast, handback`;
     - stuck flag and notebook: `stuck, notebook_drop`;
-    - admin commands: `command, command_failed, paused, resumed_play, run_switch, prompt_edit` (`prompt_edit` has `id` and `action` set|reset; logged only, never shown on stream);
+    - admin commands: `command, command_failed, paused, resumed_play, run_switch, prompt_edit,
+      setting` (`prompt_edit` has `id` and `action` set|reset; `setting` has `name` and `value`,
+      one per flip of a per-run switch; both logged only, never shown on stream);
     - operator chat: `operator, reply, operator_dropped, operator_undeliverable`.
     - history archive: `history_failed` (`error`; logged once per outage, e.g. the archive drive is not mounted).
   - Runs written before the look → turn rename (2026-11-09) use `look_start, look, look_failed,
@@ -162,6 +164,10 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - If the current run's game isn't playable (missing ROM) or the pointer is broken, startup falls
     back to the newest playable run. Never let it crash-loop.
   - The run that is playing can't be archived.
+  - Per-run switches live in `runs/<id>/settings.json` (`memory_diffs`, default on: the turn
+    prompt lists the memory bytes that changed). The admin page writes it (`POST /settings`) and
+    every turn reads it, so a flip applies from the next turn; when off, the brief's sentences
+    about that list are reworded too (`brief.MEMORY_DIFF_TEXT`).
 - **Operator chat:** messages live in `runs/<id>/operator.jsonl`.
   - `delivered` marker lines record what has reached the model, so pending messages survive
     restarts.
