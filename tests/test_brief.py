@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from pimlo import slow_brain
-from pimlo.brief import fast_brief, fast_user, player_brief
+from pimlo.brief import fast_brief, fast_user, player_brief, without_contradiction_marks
 from pimlo.buttons import Press
 from pimlo.config import Settings
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
@@ -115,7 +115,7 @@ def test_slow_brain_system_prompt(tmp_path):
     assert slow_brain.SYSTEM == player_brief(BUTTONS, FPS)
     rec = Recorder()
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_turn_input(), False)
-    assert rec.systems == [slow_brain.SYSTEM]
+    assert rec.systems == [without_contradiction_marks(slow_brain.SYSTEM)]  # switch off by default
     rec = Recorder()
     SlowBrain(rec, Settings(data_dir=tmp_path), system="X").take_turn(_turn_input(), False)
     assert rec.systems == ["X"]
@@ -161,6 +161,11 @@ def test_brief_has_edit_and_merge_after_forget():
     assert lines[i + 2] == MERGE_LINE
 
 
+HYGIENE = (' Write entries as plain statements of what you saw: an add, edit or merge whose text or evidence asks a '
+           'question or thinks aloud (a "?", a sentence starting with "Wait", "let me", "maybe I should") is refused, '
+           'and so is a text that is only a name or an id. The notebook shows each entry\'s id and votes itself; do '
+           'not write them into the text.')
+
 TURN_CAP = (' Add at most 2 new entries per turn; the 5 newest are kept while you test them, and after that the '
             'lowest-voted, least recently confirmed entries are dropped when the notebook is full.')
 
@@ -168,7 +173,8 @@ TURN_CAP = (' Add at most 2 new entries per turn; the 5 newest are kept while yo
 def test_brief_documents_vote_cap_on_add_line():
     lines = player_brief(BUTTONS, FPS).split("\n")
     add = [line for line in lines if line.startswith('{"op": "add"')]
-    assert len(add) == 1 and add[0].endswith("New entries start with 2 votes." + VOTE_CAP + TURN_CAP)
+    assert len(add) == 1 and ("New entries start with 2 votes." + VOTE_CAP + TURN_CAP) in add[0]
+    assert add[0].endswith(HYGIENE)
 
 
 def test_brief_says_add_at_most_two_and_evidence_is_optional():
@@ -282,6 +288,43 @@ def test_rules_section_matches_heading_with_trailing_spaces():
 def test_rules_section_handles_crlf_line_endings():
     from pimlo.brief import rules_section
     assert rules_section("intro\r\n\r\nRULES\r\nbe kind\r\nalso this\r\n\r\nend") == "be kind also this"
+
+
+def test_brief_has_notebook_hygiene_on_the_add_line():
+    from pimlo.brief import PLAYER
+    assert PLAYER.count(HYGIENE.strip()) == 1
+    assert HYGIENE.strip() in player_brief(BUTTONS, FPS)
+
+
+def test_brief_with_contradiction_marks_has_the_sentence():
+    from pimlo.brief import _CONTRADICTION_SENTENCE
+    text = player_brief(BUTTONS, FPS)
+    assert _CONTRADICTION_SENTENCE in text
+    assert "(on this screen: B → nothing changed 6×)" in text
+    assert text.split("\n").count(_CONTRADICTION_SENTENCE) == 1  # its own line in EVIDENCE
+
+
+def test_brief_without_contradiction_marks():
+    from pimlo.brief import _CONTRADICTION_SENTENCE, without_contradiction_marks
+    base = player_brief(BUTTONS, FPS)
+    off = without_contradiction_marks(base)
+    assert _CONTRADICTION_SENTENCE not in off
+    assert "nothing changed 6×" not in off
+    assert "To test an idea" in off
+    for w in GAME_WORDS:
+        assert w not in off.lower()
+
+
+def test_brief_without_affordances_and_contradiction_marks_in_either_order():
+    from pimlo.brief import _AFFORDANCE_SENTENCE, _CONTRADICTION_SENTENCE
+    from pimlo.brief import without_affordances, without_contradiction_marks
+    base = player_brief(BUTTONS, FPS)
+    both = without_contradiction_marks(without_affordances(base))
+    assert both == without_affordances(without_contradiction_marks(base))
+    for s in (_AFFORDANCE_SENTENCE, _CONTRADICTION_SENTENCE, "On this screen before"):
+        assert s not in both
+    assert "\n\n\n" not in both and ", ," not in both and "  " not in both
+    assert "Judge a turn by your" in both and "\nTo test an idea" in both
 
 
 def test_brief_with_repeat_presses_on_has_the_sentence_once():

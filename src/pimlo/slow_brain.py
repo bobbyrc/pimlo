@@ -15,11 +15,12 @@ from pathlib import Path
 
 from pimlo import prompts, run_settings
 from pimlo.screens import Visit, prompt_line
-from pimlo.affordances import ActionStats, prompt_line as affordance_line
-from pimlo.brief import RULES_FALLBACK, player_brief, rules_section, without_affordances, without_memory_diffs, without_repeat
+from pimlo.affordances import ActionStats, contradicted, prompt_line as affordance_line, prompt_line_untried_first as affordance_line_untried_first
+from pimlo.brief import (RULES_FALLBACK, player_brief, rules_section, without_affordances, without_contradiction_marks,
+                         without_memory_diffs, without_repeat)
 from pimlo.buttons import Press
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
-from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook, _press, parse_address
+from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook, _press, named_buttons, parse_address
 from pimlo.planner_client import PlannerClient, PlannerError
 from pimlo.runtime import FPS
 from pimlo.screen import grid_png
@@ -191,13 +192,31 @@ def _press_counts(turns: list[Turn]) -> str:
     return line
 
 
+def _contradiction_marks(inp: TurnInput, texts: dict[str, str]) -> dict[str, str] | None:
+    """{entry id: mark} for notebook entries whose text names a button that did nothing on this screen (affordances.contradicted);
+    one mark per entry, for its named button with the most "nothing changed" presses (first in BUTTONS order on a tie). None if none."""
+    bad = contradicted(inp.affordances or [], BUTTONS)
+    if not bad:
+        return None
+    marks = {}
+    for e in inp.notebook.entries.values():
+        hit = [b for b in named_buttons(e.text, BUTTONS) if b in bad]
+        if hit:
+            b = max(hit, key=lambda x: bad[x])
+            marks[e.id] = prompts.fill(texts["turn_contradiction_mark"], {"button": b, "count": str(bad[b])})
+    return marks or None
+
+
 def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_diffs: bool = True,
-                   affordances: bool = True, rules_reminder: bool = True, goal_staleness: bool = True) -> list[str]:
+                   affordances: bool = True, rules_reminder: bool = True, goal_staleness: bool = True,
+                   contradiction_marks: bool = False, untried_first: bool = False) -> list[str]:
     """The turn prompt as up to three groups (operator, notebook, the rest), each joined by a blank line.
     memory_diffs=False leaves out the memory bytes that changed (an admin-page switch).
     affordances=False leaves out the "on this screen before" line (an admin-page switch).
     rules_reminder=False leaves out the RULES quote on new screens (an admin-page switch).
-    goal_staleness=False leaves out the "goal has not changed" line (an admin-page switch)."""
+    goal_staleness=False leaves out the "goal has not changed" line (an admin-page switch).
+    contradiction_marks=True notes, on notebook entries naming a button that did nothing here 5+ times, that it did (needs affordances).
+    untried_first=True words the affordance line with untried buttons first and failed press sets counted, not named."""
     texts = prompts.defaults() if texts is None else texts
     parts = []
     latest = bool(inp.operator_latest) and not inp.operator_new  # shown above; its history entry is dropped
@@ -220,7 +239,8 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
                          for w, t in history[-MAX_OPERATOR_HISTORY:])
         parts.append(prompts.fill(texts["turn_operator_history"], {"history": hist}))
     op_end = len(parts)
-    if rendered := inp.notebook.render():
+    marks = _contradiction_marks(inp, texts) if affordances and contradiction_marks else None
+    if rendered := inp.notebook.render(marks):
         parts.append(prompts.fill(texts["turn_notebook"], {"notebook": rendered}))
     nb_end = len(parts)
     if inp.recent_turns:
@@ -244,7 +264,11 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
         rules = rules_section(brief) or RULES_FALLBACK
         parts.append(prompts.fill(texts["turn_rules_reminder"], {"rules": rules}))
     if affordances and inp.affordances:
-        line = affordance_line(inp.affordances, BUTTONS, texts["turn_affordances"], pressed=inp.affordance_pressed)
+        if untried_first:
+            line = affordance_line_untried_first(inp.affordances, BUTTONS, texts["turn_affordances_untried_first"],
+                                                 pressed=inp.affordance_pressed)
+        else:
+            line = affordance_line(inp.affordances, BUTTONS, texts["turn_affordances"], pressed=inp.affordance_pressed)
         if line is not None:
             parts.append(line)
     if inp.stuck:
@@ -445,13 +469,17 @@ class SlowBrain:
         settings = run_settings.load(inp.run_dir)  # read every turn: the admin switches apply next turn
         memory_diffs, affordances = settings["memory_diffs"], settings["affordances"]
         rules_reminder, goal_staleness = settings["rules_reminder"], settings["goal_staleness"]
+        contradiction_marks, untried_first = settings["contradiction_marks"], settings["affordance_untried_first"]
         if not memory_diffs:
             system = without_memory_diffs(system)
         if not affordances:
             system = without_affordances(system)
         if not settings["repeat_presses"]:
             system = without_repeat(system)
-        sections = build_sections(inp, texts, memory_diffs, affordances, rules_reminder, goal_staleness)
+        if not (affordances and contradiction_marks):
+            system = without_contradiction_marks(system)
+        sections = build_sections(inp, texts, memory_diffs, affordances, rules_reminder, goal_staleness,
+                                  contradiction_marks=contradiction_marks, untried_first=untried_first)
         text = "\n\n".join(sections)
         prompt = {"t": time.time(), "system": system, "user": text}
         png = grid_png(inp.obs.frame)

@@ -15,6 +15,11 @@ _AFFORDANCE_SENTENCE = (
     "It only reports what happened before; it is not advice, and a press can act differently another time, "
     "for example when it came too early."
 )
+_CONTRADICTION_SENTENCE = (
+    "When a notebook entry names a button that, pressed alone on this screen, did nothing at least 5 times and "
+    "never anything else, the entry is shown with a note like (on this screen: B → nothing changed 6×): what the "
+    "entry says about that button does not hold on this screen."
+)
 
 # The sentence the repeat switch (run setting repeat_presses) adds under CONTROLS and removes again.
 _REPEAT_SENTENCE = (
@@ -41,12 +46,12 @@ The game may ignore presses while it is busy, for example while something on scr
 EVIDENCE
 Much of what changes on screen is the game running, not your presses: things move and animate on their own. "Screen changed: yes" only means some pixels differ; it does not show that your presses did what you wanted. In the same way, many memory bytes change whenever anything moves or animates, so a long list of changed bytes is normal and is not a sign of a special effect.
 Judge a turn by your "expect": did the screen show what you said it would? That, not "something changed", is your evidence.
-""" + _AFFORDANCE_SENTENCE + """
+""" + _AFFORDANCE_SENTENCE + "\n" + _CONTRADICTION_SENTENCE + """
 To test an idea, change one thing at a time and repeat it. Then do the opposite, or leave the change out: if the result is the same either way, the idea was wrong. Before you believe that the speed, timing or order of a sequence matters, try the same buttons slowly, one press per turn; if that works too, the speed did not matter.
 
 NOTEBOOK
 Your notebook is your only memory between turns. Keep it short and truthful. Change it with a list of operations in "notebook":
-{"op": "add", "kind": "belief" | "lesson" | "place", "text": "...", "evidence": "..." (optional)} adds an entry. Beliefs are how you think the game works, lessons are what worked or failed, places are where things are. Write a belief only after you have tested it, and say in evidence what you saw and how many times. New entries start with 2 votes. Adding something you already know adds nothing; vote for it instead. An add about the same thing as an entry of the same kind is refused: edit that entry to hold what you learned, so there is one entry per topic. Votes stop at 20, so a belief that keeps failing can always be voted out. Add at most 2 new entries per turn; the 5 newest are kept while you test them, and after that the lowest-voted, least recently confirmed entries are dropped when the notebook is full.
+{"op": "add", "kind": "belief" | "lesson" | "place", "text": "...", "evidence": "..." (optional)} adds an entry. Beliefs are how you think the game works, lessons are what worked or failed, places are where things are. Write a belief only after you have tested it, and say in evidence what you saw and how many times. New entries start with 2 votes. Adding something you already know adds nothing; vote for it instead. An add about the same thing as an entry of the same kind is refused: edit that entry to hold what you learned, so there is one entry per topic. Votes stop at 20, so a belief that keeps failing can always be voted out. Add at most 2 new entries per turn; the 5 newest are kept while you test them, and after that the lowest-voted, least recently confirmed entries are dropped when the notebook is full. Write entries as plain statements of what you saw: an add, edit or merge whose text or evidence asks a question or thinks aloud (a "?", a sentence starting with "Wait", "let me", "maybe I should") is refused, and so is a text that is only a name or an id. The notebook shows each entry's id and votes itself; do not write them into the text.
 {"op": "vote", "id": "b3", "delta": 1} when you relied on an entry and what you expected happened, or "delta": -1 when it did not. Doing the same thing again is not a reason to vote. An entry at 0 votes is deleted.
 {"op": "forget", "id": "b3"} deletes an entry.
 {"op": "edit", "id": "l3", "text": "...", "evidence": "..."} rewrites an entry you got partly wrong; it keeps its votes.
@@ -87,6 +92,9 @@ AFFORDANCE_TEXT: tuple[tuple[str, str], ...] = (
     ("\n" + _AFFORDANCE_SENTENCE, ""),
 )
 
+# The brief's sentence about contradiction marks, and its replacement for when the owner turns them off
+# (run setting contradiction_marks).
+CONTRADICTION_TEXT: tuple[tuple[str, str], ...] = (("\n" + _CONTRADICTION_SENTENCE, ""),)
 # The brief's sentence about repeated presses, with its replacement for when the owner turns the repeat switch
 # off on the admin page (run setting repeat_presses).
 REPEAT_TEXT: tuple[tuple[str, str], ...] = (
@@ -123,6 +131,13 @@ def without_repeat(brief: str) -> str:
     # shortcut: matches the default sentence exactly, as without_affordances does; upgrade to placeholders
     # if the brief is ever overridden while the switch is off.
     for on, off in REPEAT_TEXT:
+        brief = brief.replace(on, off)
+    return brief
+
+
+def without_contradiction_marks(brief: str) -> str:
+    """The brief without the contradiction-mark sentence (CONTRADICTION_TEXT), for when the switch is off."""
+    for on, off in CONTRADICTION_TEXT:
         brief = brief.replace(on, off)
     return brief
 

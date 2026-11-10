@@ -856,6 +856,8 @@
     { name: "rules_reminder", label: "Rules on new screens", helper: "On a screen pimlo has never seen, its rules are quoted before it chooses" },
     { name: "goal_staleness", label: "Stale goal nudge", helper: "After 3 stuck spells under one goal, pimlo is asked to pick a different goal" },
     { name: "repeat_presses", label: "Repeat presses", helper: "pimlo may repeat a press up to 16 times; repeats stop when the screen stops changing" },
+    { name: "contradiction_marks", label: "Contradiction marks", helper: "Notebook entries naming a button that did nothing on this screen 5+ times get a note saying so" },
+    { name: "affordance_untried_first", label: "Untried buttons first", helper: "The button-effects line leads with untried buttons and counts, without naming, the presses that did nothing" },
   ];
   const settingId = (name) => "set-" + name.replace(/_/g, "-");  // memory_diffs -> set-memory-diffs (unchanged id)
 

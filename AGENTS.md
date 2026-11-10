@@ -27,9 +27,11 @@ disagree, the spec wins and this file should be fixed.
    action memory (for each screen fingerprint, what each turn's set of presses led to there: a new
    screen, another seen screen, a change on the same screen, or nothing; the prompt line also lists
    the buttons not pressed there yet; approved 2026-11-09 under the owner's overnight mandate,
-   toggleable), repeat presses (a press may carry `"repeat": N`, run until a repetition leaves the
-   screen unchanged; approved 2026-11-10 under the overnight mandate, behind the run setting
-   `repeat_presses`). Anything else that helps the bot needs the owner's approval.
+   toggleable). Under the overnight mandate (2026-11-10), toggleable generic aids are approved:
+   contradiction marks and the untried-first affordance wording (both per-run switches, default off:
+   the 2026-11-10 replay showed no benefit), repeat presses (a press may carry `"repeat": N`, run
+   until a repetition leaves the screen unchanged; approved 2026-11-10 under the overnight mandate,
+   behind the run setting `repeat_presses`). Anything else that helps the bot needs the owner's approval.
 7. **Models:** Bonsai 2 9B is the default slow brain. The 27B is the escalation model, used when the
    bot is stuck twice in a row and on every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
    The admin page hot-swaps models per role without a restart.
@@ -149,6 +151,13 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     entry of the same kind is ≥ 0.45 is refused ("same topic as l7"), with no button or number
     exception; the bot must edit that entry instead. Rewordings of one lesson (19 of 25 live
     entries) shared too few whole words for the word dedupe (`docs/measurements/2026-11-memory-tools-2.md`).
+  - **Entry hygiene** (2026-11-10): add, edit and merge strip a copied render prefix ("p6 [2] ")
+    with a note, and refuse a one-word text ("p2_cabinet_x_minus_1_y_plus_0") and thinking aloud
+    in text or evidence: a "?" outside quotes, a sentence starting with "wait" plus punctuation
+    ("Wait —", "Wait,"; not "Wait, then" or "wait 30 frames"), "let me", "maybe I should". The brief
+    states the rule (owner rule 2). There is no length cap: 140 characters would have refused 33-46%
+    of real adds. Prefix echoes were 9-15% of adds overnight
+    (`docs/measurements/2026-11-evidence-over-belief.md`).
 - **Frame bus:** never truncate `frame.bin` while a reader has it mapped (SIGBUS). The writer only
   grows the file and zeroes the header.
 - **Turn screenshot settle:** every turn waits until the press queue has been empty for
@@ -164,7 +173,10 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   (`docs/measurements/2026-11-move-and-see.md`).
 - **Stuck flag progress and goal age** (owner-approved 2026-11-09): progress is a turn screen not
   seen before by fingerprint (`screens.py`: difference hash, same screen within 4 bits, kept in
-  `runs/<id>/screens.json`), or a change in a named byte. An exact hash of every frame counted
+  `runs/<id>/screens.json`), or a change in a named byte. A near-blank fingerprint (at most 4 bits
+  set) matches only an identical one (`screens.nearest`, also used by action memory): fades,
+  letterboxes and screens with no left-to-right brightness rise all hash near 0, and the live run's
+  bucket 0 had absorbed 777 of 2,748 visits (2026-11-10). An exact hash of every frame counted
   6,393 "new" screens in 58 minutes while the bot walked ground it knew, so the flag rarely
   tripped. The exact hash still drives the "screen changed" yes/no. Every 200 turns under one goal
   topic also count as a trip (reason `goal`); a reworded goal (char-trigram cosine >= 0.45, the
@@ -203,14 +215,21 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - If the current run's game isn't playable (missing ROM) or the pointer is broken, startup falls
     back to the newest playable run. Never let it crash-loop.
   - The run that is playing can't be archived.
-  - Per-run switches live in `runs/<id>/settings.json`. There are five: `memory_diffs` (default
+  - Per-run switches live in `runs/<id>/settings.json`. There are seven: `memory_diffs` (default
     on: the turn prompt lists the memory bytes that changed) and `affordances` (default on: the
     turn prompt shows the "On this screen before" line; when off, the brief's sentences about it
     are removed too, `brief.AFFORDANCE_TEXT`; recording continues while it is off),
     `rules_reminder` (default off: new screens quote the brief's RULES; a 10-vs-10 replay of the
-    naming turn showed no effect, `docs/measurements/2026-11-focus-shift.md`) and `goal_staleness`
-    (default on: the stale-goal line) and `repeat_presses` (default on: a press may carry
-    `repeat`; see the repeat-presses gotcha). The admin
+    naming turn showed no effect, `docs/measurements/2026-11-focus-shift.md`), `goal_staleness`
+    (default on: the stale-goal line), `repeat_presses` (default on: a press may carry
+    `repeat`; see the repeat-presses gotcha), `contradiction_marks` (default off; a 30-record replay showed no benefit,
+    docs/measurements/2026-11-evidence-over-belief.md: a notebook entry naming a
+    button that, pressed alone on this screen, did nothing 5+ times and never anything else gets the
+    note "(on this screen: X → nothing changed N×)"; the brief's sentence about it is removed while
+    off, `brief.CONTRADICTION_TEXT`) and `affordance_untried_first` (default off; no benefit in the
+    same replay, slightly more presses of the failed button: the "On this screen
+    before" line leads with untried buttons and counts, without naming, the press sets that only did
+    nothing). The admin
     page writes it (`POST /settings`) and every turn reads it, so a flip applies from the next
     turn; when off, the brief's sentences about the memory list are reworded too
     (`brief.MEMORY_DIFF_TEXT`).
@@ -254,4 +273,5 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | Whether a change helped play | `docs/measurements/2026-11-memory-tools.md`, `2026-11-operator-chat.md` (method: 16-min windows, screenshots every 2 min) |
 | Repetition, stuck trips by cause, 27B use | `docs/measurements/memory_tools.py thoughts`, `2026-11-memory-tools-2.md` |
 | What each press did on a screen | `src/pimlo/affordances.py`, `runs/<id>/affordances.json`, `docs/measurements/2026-11-affordances.md` |
+| Notebook belief vs screen evidence | `docs/measurements/2026-11-evidence-over-belief.md`, `docs/measurements/evidence_replay.py` |
 | Image scale, repeat presses | `docs/measurements/2026-11-move-and-see.md` |

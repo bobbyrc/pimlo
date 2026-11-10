@@ -9,13 +9,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from pimlo import prompts
-from pimlo.screens import FUZZY_BITS
+from pimlo.screens import FUZZY_BITS, nearest
 
 VERSION = 1  # file rows are [fingerprint, last_turn, action rows, sorted pressed buttons]
 MAX_SCREENS = 5000  # past this, the least recently used screens are forgotten
 MAX_ACTIONS = 16  # per screen; past this, its least recently used press set is forgotten
 MAX_KEY_PRESSES = 4  # a press set longer than this is cut to its first 4 presses
 SHOW_ACTIONS = 8  # press sets shown in the prompt line, most recent first
+MARK_MIN = 5  # a button that did nothing this many times on a screen, and nothing else ever, contradicts an entry naming it
 OUTCOMES = ("new", "other", "changed", "nothing")
 OUTCOME_WORDS = {
     "new": "a new screen",
@@ -126,20 +127,13 @@ class Affordances:
         self._screens = screens
 
     def _nearest(self, fp: int) -> int | None:
-        best = None
-        best_d = FUZZY_BITS + 1
-        for key in self._screens:
-            d = (key ^ fp).bit_count()
-            if d < best_d:
-                best, best_d = key, d
-        return best
+        return nearest(self._screens, fp)
 
     def record(self, before_fp: int, key: str, result: str, pressed: Iterable[str] = ()) -> None:
         """Count that press set `key` made on screen `before_fp` led to `result`, and add `pressed`
         (the buttons of that press set, see pressed_buttons) to the screen's pressed set.
         Raises ValueError if result not in OUTCOMES (programmer error, not model output).
-        Steps: self.turn += 1. Find the stored screen whose fingerprint has the smallest Hamming
-        distance to before_fp, if that distance <= FUZZY_BITS (ties: the first stored). If none,
+        Steps: self.turn += 1. Find the stored screen screens.nearest picks for before_fp. If none,
         store a new screen under before_fp. Set that screen's last_turn = self.turn. Add `pressed`
         to its pressed set. Get or create its ActionStats for key (new: all four counts 0);
         counts[result] += 1; last_turn = self.turn.
@@ -214,22 +208,15 @@ def _is_count(x: object) -> bool:
     return isinstance(x, int) and not isinstance(x, bool) and x >= 0
 
 
-def prompt_line(stats: Sequence[ActionStats], buttons: Sequence[str], template: str,
-                pressed: Iterable[str] = ()) -> str | None:
-    """The one prompt line for this turn's screen, or None when stats is empty.
-    actions = "; ".join over the first SHOW_ACTIONS stats (in the given order) of
-      f"{s.key} → " + ", ".join(f"{OUTCOME_WORDS[o]} {s.counts[o]}×" for o in OUTCOMES if s.counts[o])
-    untried = the buttons, in the given order, that appear in NO key of ALL stats (not only the
-    shown ones) and are not in `pressed` (the screen's pressed set, see Affordances.pressed; it
-    covers presses whose press sets were evicted or cut to MAX_KEY_PRESSES). A key's buttons: split
-    it on " then ", split each part on "+", ignore the parts "wait" and "…". untried text =
-    ", ".join(those) or "none"."""
-    if not stats:
-        return None
-    actions = "; ".join(
-        f"{s.key} → " + ", ".join(f"{OUTCOME_WORDS[o]} {s.counts[o]}×" for o in OUTCOMES if s.counts[o])
-        for s in stats[:SHOW_ACTIONS]
-    )
+def _action_text(s: ActionStats) -> str:
+    return f"{s.key} → " + ", ".join(f"{OUTCOME_WORDS[o]} {s.counts[o]}×" for o in OUTCOMES if s.counts[o])
+
+
+def _untried(stats: Sequence[ActionStats], buttons: Sequence[str], pressed: Iterable[str]) -> str:
+    """The buttons, in the given order, that appear in NO key of ALL stats and are not in `pressed`
+    (the screen's pressed set, see Affordances.pressed; it covers presses whose press sets were
+    evicted or cut to MAX_KEY_PRESSES). A key's buttons: split it on " then ", split each part on
+    "+", ignore the parts "wait" and "…". Text = ", ".join(those) or "none"."""
     tried = {
         b
         for s in stats
@@ -238,5 +225,50 @@ def prompt_line(stats: Sequence[ActionStats], buttons: Sequence[str], template: 
         if b not in ("wait", "…", "")
     }
     tried |= set(pressed)
-    untried = ", ".join(b for b in buttons if b not in tried) or "none"
-    return prompts.fill(template, {"actions": actions, "untried": untried})
+    return ", ".join(b for b in buttons if b not in tried) or "none"
+
+
+def prompt_line(stats: Sequence[ActionStats], buttons: Sequence[str], template: str,
+                pressed: Iterable[str] = ()) -> str | None:
+    """The one prompt line for this turn's screen, or None when stats is empty.
+    actions = "; ".join over the first SHOW_ACTIONS stats (in the given order) of _action_text(s).
+    untried = _untried(stats, buttons, pressed)."""
+    if not stats:
+        return None
+    actions = "; ".join(_action_text(s) for s in stats[:SHOW_ACTIONS])
+    return prompts.fill(template, {"actions": actions, "untried": _untried(stats, buttons, pressed)})
+
+
+def _worked(s: ActionStats) -> bool:
+    return bool(s.counts["new"] or s.counts["other"] or s.counts["changed"])
+
+
+def prompt_line_untried_first(stats: Sequence[ActionStats], buttons: Sequence[str], template: str,
+                              pressed: Iterable[str] = ()) -> str | None:
+    """The affordance line worded so the press sets that only ever did nothing are counted, not named
+    (naming a button can prime a small model to press it again). None when stats is empty.
+    untried = as in prompt_line (_untried). worked = the stats (given order) with any "new", "other" or
+    "changed" count; actions = "; ".join over the first SHOW_ACTIONS of them, formatted exactly as in
+    prompt_line (all non-zero outcomes, including "nothing changed"), or "none". nothing = str(number of
+    stats, over ALL stats, whose only non-zero outcome is "nothing")."""
+    if not stats:
+        return None
+    worked = [s for s in stats if _worked(s)]
+    actions = "; ".join(_action_text(s) for s in worked[:SHOW_ACTIONS]) or "none"
+    nothing = sum(1 for s in stats if s.counts["nothing"] and not _worked(s))
+    return prompts.fill(template, {"untried": _untried(stats, buttons, pressed), "actions": actions,
+                                   "nothing": str(nothing)})
+
+
+def contradicted(stats: Sequence[ActionStats], buttons: Sequence[str], n: int = MARK_MIN) -> dict[str, int]:
+    """Buttons whose single-button press set on this screen (a stat whose key is exactly the button name,
+    e.g. "SELECT") led to "nothing" at least n times and never to "new", "other" or "changed":
+    {button: its nothing count}, with keys in `buttons` order. Combination keys ("A+B", "A then B") never
+    count."""
+    by_key = {s.key: s for s in stats}
+    out: dict[str, int] = {}
+    for b in buttons:
+        s = by_key.get(b)
+        if s is not None and s.counts["nothing"] >= n and not _worked(s):
+            out[b] = s.counts["nothing"]
+    return out

@@ -661,6 +661,84 @@ def test_take_turn_honours_rules_reminder_and_goal_staleness_switches(tmp_path):
     assert "has not changed in" not in rec.users[-1]
 
 
+def _contra_stats(nothing=6):
+    from pimlo.affordances import ActionStats
+    return [ActionStats("SELECT", {"new": 0, "other": 0, "changed": 0, "nothing": nothing}, 1)]
+
+
+def _marks_notebook(lesson="SELECT confirms the choice"):
+    notebook = Notebook()
+    notebook.apply([{"op": "add", "kind": "lesson", "text": lesson},
+                    {"op": "add", "kind": "place", "text": "A dialogue box at the bottom"}], 1.0)
+    return notebook
+
+
+def test_contradiction_marks_default_off_leave_the_notebook_alone():
+    text = "\n\n".join(build_sections(inp(notebook=_marks_notebook(), affordances=_contra_stats())))
+    assert "l1 [2] SELECT confirms the choice ()" in text
+    assert "(on this screen:" not in text
+
+
+def test_contradiction_marks_on_note_only_the_entry_naming_the_button():
+    text = "\n\n".join(build_sections(inp(notebook=_marks_notebook(), affordances=_contra_stats()),
+                                     contradiction_marks=True))
+    assert "l1 [2] SELECT confirms the choice () (on this screen: SELECT → nothing changed 6×)" in text
+    assert "p1 [2] A dialogue box at the bottom ()" in text
+    assert "A dialogue box at the bottom () (" not in text
+
+
+def test_contradiction_marks_need_the_affordance_switch_and_stats():
+    text = "\n\n".join(build_sections(inp(notebook=_marks_notebook(), affordances=_contra_stats()),
+                                     affordances=False, contradiction_marks=True))
+    assert "(on this screen:" not in text
+    text = "\n\n".join(build_sections(inp(notebook=_marks_notebook(), affordances=_contra_stats(nothing=4)),
+                                     contradiction_marks=True))
+    assert "(on this screen:" not in text
+
+
+def test_contradiction_mark_for_the_button_with_most_nothing_presses_only_once():
+    from pimlo.affordances import ActionStats
+    stats = [ActionStats("SELECT", {"new": 0, "other": 0, "changed": 0, "nothing": 6}, 1),
+             ActionStats("DOWN", {"new": 0, "other": 0, "changed": 0, "nothing": 9}, 2)]
+    text = "\n\n".join(build_sections(inp(notebook=_marks_notebook("SELECT and DOWN both do nothing here"),
+                                          affordances=stats), contradiction_marks=True))
+    line = next(p for p in text.split("\n") if p.startswith("l1 "))
+    assert line.count("(on this screen:") == 1
+    assert "(on this screen: DOWN → nothing changed 9×)" in line
+
+
+def test_untried_first_line_leads_with_untried_buttons_and_hides_the_nothing_only_press():
+    from pimlo.affordances import ActionStats
+    stats = [ActionStats("SELECT", {"new": 0, "other": 0, "changed": 0, "nothing": 6}, 1),
+             ActionStats("UP", {"new": 1, "other": 0, "changed": 0, "nothing": 0}, 2)]
+    text = "\n\n".join(build_sections(inp(affordances=stats), untried_first=True))
+    line = next(p for p in text.split("\n\n") if p.startswith("On this screen before (this run)"))
+    assert line.startswith("On this screen before (this run): buttons not pressed here yet: "
+                           "A, B, START, DOWN, LEFT, RIGHT. What your other presses from here led to: ")
+    assert "Press sets you sent from here that changed nothing: 1." in line
+    assert "SELECT" not in line
+
+
+def test_untried_first_off_keeps_the_old_line():
+    from pimlo.affordances import ActionStats
+    stats = [ActionStats("SELECT", {"new": 0, "other": 0, "changed": 0, "nothing": 6}, 1)]
+    text = "\n\n".join(build_sections(inp(affordances=stats)))
+    assert "On this screen before (what each set of presses you sent from here led to, this run): " \
+        "SELECT → nothing changed 6×. Buttons not pressed on this screen yet: " in text
+
+
+def test_take_turn_sends_contradiction_sentence_only_when_switched_on(tmp_path):
+    from pimlo.brief import _CONTRADICTION_SENTENCE
+    rec = RecordFake({"thought": "x", "presses": []})
+    turn = inp(run_dir=tmp_path, affordances=_contra_stats(), notebook=_marks_notebook())
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
+    assert _CONTRADICTION_SENTENCE not in rec.systems[-1]
+    (tmp_path / "settings.json").write_text('{"contradiction_marks": true}')
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
+    assert _CONTRADICTION_SENTENCE in rec.systems[-1]
+    assert "(on this screen: SELECT → nothing changed 6×)" in rec.users[-1]
+
+
 def test_turn_line_shows_repeat_outcomes_after_the_buttons():
     t = _turn(0, buttons=["LEFT"], repeats=("LEFT x8 ran 3 of 8: the screen did not change after repeat 3, so it stopped",))
     text, _ = build_prompt(inp(recent_turns=[t]))

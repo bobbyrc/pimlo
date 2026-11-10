@@ -9,14 +9,14 @@ from pimlo.buttons import Press
 from pimlo.fast_brain import FastQuestion
 from pimlo.notebook import (
     HALVE_EVERY, REPEAT_TURNS, TOMBSTONES, Entry, Notebook, Tombstone, _is_duplicate, _press,
-    _topic_similarity, describe_op, parse_address,
+    _topic_similarity, describe_op, named_buttons, parse_address,
 )
 
 
 def _distinct(n: int) -> list[str]:
-    """n texts that are different topics: each is its own random 30-letter word, so no two are similar."""
+    """n texts that are different topics: each is its own random 30-letter word in a short sentence, so no two are similar."""
     rng = random.Random(7)
-    return ["".join(rng.choice(string.ascii_lowercase) for _ in range(30)) for _ in range(n)]
+    return ["".join(rng.choice(string.ascii_lowercase) for _ in range(30)) + " is here" for _ in range(n)]
 
 
 EMPTY = "each option must describe the game state in which that button is right; empty options give the fast helper nothing to choose between"
@@ -113,19 +113,19 @@ def test_save_is_atomic(tmp_path, monkeypatch):
 
 def test_round_trip(tmp_path):
     n = Notebook()
-    n.apply([{"op": "add", "kind": "place", "text": "t", "evidence": "e"},
+    n.apply([{"op": "add", "kind": "place", "text": "t is here", "evidence": "e"},
              {"op": "name", "name": "hp", "address": "0xC000"},
              {"op": "routine", "name": "r", "presses": [{"buttons": ["A", "B"], "hold": 2, "wait": 3}]},
              {"op": "fast", "question": "q {hp}", "options": {"UP": "{hp}", "DOWN": "x"}}, {"op": "goal", "text": "g"}], 1.0)
     p = tmp_path / "nb.json"; n.save(p); m = Notebook.load(p)
     assert (m.entries, m.routines, m.named, m.fast, m.goal) == (n.entries, n.routines, n.named, n.fast, n.goal)
-    m.apply([{"op": "add", "kind": "place", "text": "t2", "evidence": "e"}], 2.0)
+    m.apply([{"op": "add", "kind": "place", "text": "river bank", "evidence": "e"}], 2.0)
     assert set(m.entries) == {"p1", "p2"}
 
 
 JUNK = [0, None, {}, [], ["b1"], {"a": 1}, 1.5, True]  # 0: a vote delta of 0 is junk, any other int is a valid vote
 GOOD = {
-    "add": {"kind": "belief", "text": "t", "evidence": "e"}, "vote": {"id": "b1", "delta": 1},
+    "add": {"kind": "belief", "text": "t is here", "evidence": "e"}, "vote": {"id": "b1", "delta": 1},
     "forget": {"id": "b1"}, "goal": {"text": "g"},
     "routine": {"name": "r", "presses": [{"buttons": ["A"], "hold": 1, "wait": 0}]},
     "name": {"name": "hp", "address": "0xC000"},
@@ -154,7 +154,7 @@ def _cases():
 
 @pytest.mark.parametrize("bad", list(_cases()), ids=lambda b: repr(b)[:60])
 def test_apply_never_raises_on_junk_fields(bad):
-    n = Notebook(); n.apply([{"op": "add", "kind": "belief", "text": "t", "evidence": "e"}], 1.0)
+    n = Notebook(); n.apply([{"op": "add", "kind": "belief", "text": "t is here", "evidence": "e"}], 1.0)
     before = _snapshot(n)
     assert len(n.apply([bad], 2.0)) == 1 and _snapshot(n) == before
 
@@ -277,7 +277,7 @@ def test_merge_caps_summed_votes_at_20():
     n = Notebook()
     _lessons(n, "wall blocks the way north", "rapid button presses fix menus")
     n.entries["l1"].votes, n.entries["l2"].votes = 15, 12
-    assert n.apply([{"op": "merge", "ids": ["l1", "l2"], "text": "t", "evidence": "e"}], 2.0) == []
+    assert n.apply([{"op": "merge", "ids": ["l1", "l2"], "text": "t is here", "evidence": "e"}], 2.0) == []
     assert n.entries["l1"].votes == 20
 
 
@@ -863,6 +863,135 @@ def test_file_saved_before_these_fields_loads_with_defaults(tmp_path):
     p.write_text(json.dumps(d))
     m = Notebook.load(p)
     assert (m.turns, m._last_halve, m.tombstones) == (0, None, {})
+
+
+def test_add_strips_a_copied_render_prefix_and_says_so():
+    n = Notebook()
+    errs = n.apply([{"op": "add", "kind": "lesson", "text": "p6 [2] White room continues", "evidence": "e"}], 1.0)
+    assert n.entries["l1"].text == "White room continues"
+    assert len(errs) == 1 and "removed 'p6 [2]'" in errs[0]
+
+
+def test_add_that_is_only_a_render_prefix_is_refused():
+    n = Notebook()
+    errs = n.apply([{"op": "add", "kind": "lesson", "text": "p6 [2] ", "evidence": "e"}], 1.0)
+    assert len(errs) == 1 and "only an id" in errs[0] and n.entries == {}
+
+
+def test_add_that_is_a_bare_identifier_is_refused():
+    n = Notebook()
+    errs = n.apply([{"op": "add", "kind": "belief", "text": "p2_cabinet_x_minus_1_y_plus_0", "evidence": "e"}], 1.0)
+    assert len(errs) == 1 and "single word or bare name" in errs[0] and n.entries == {}
+
+
+@pytest.mark.parametrize("text, evidence", [
+    ("Maybe SELECT works?", "e"),
+    ("SELECT opens the menu", "worked once before?"),
+    ("Wait — the notebook says DOWN scrolls", "e"),
+    ("Let me re-read the menu", "e"),
+    ("Maybe I should press B", "e"),
+])
+def test_add_that_thinks_aloud_is_refused(text, evidence):
+    n = Notebook()
+    errs = n.apply([{"op": "add", "kind": "lesson", "text": text, "evidence": evidence}], 1.0)
+    assert len(errs) == 1 and "reads as thinking aloud" in errs[0] and n.entries == {}
+
+
+@pytest.mark.parametrize("text", [
+    "Wait — the notebook says DOWN scrolls",
+    "Wait, DOWN did nothing",
+    "DOWN scrolls. Wait... no",
+    "re-read — wait, LEFT moves",
+    "Wait: LEFT moves",
+])
+def test_sentence_starting_with_wait_as_a_thought_is_refused(text):
+    n = Notebook()
+    errs = n.apply([{"op": "add", "kind": "lesson", "text": text, "evidence": "e"}], 1.0)
+    assert len(errs) == 1 and "reads as thinking aloud ('wait')" in errs[0] and n.entries == {}
+
+
+@pytest.mark.parametrize("text", [
+    "Dialogue says 'Are you ready?' after A",
+    "Sequential presses: A then wait, then SELECT",
+    "Wait 30 frames, then press A",
+    "Wait for the text to finish, then press A",
+    "Hold A, wait 30 frames, then press B",
+    "DOWN didn't move the cursor",
+    "Wait, then press A",
+    "Press A. Wait.",
+    "Press A. Wait",
+])
+def test_add_that_states_a_fact_is_accepted(text):
+    n = Notebook()
+    assert n.apply([{"op": "add", "kind": "lesson", "text": text, "evidence": "e"}], 1.0) == []
+    assert n.entries["l1"].text == text
+
+
+def test_edit_strips_a_copied_render_prefix_and_says_so():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north")
+    errs = n.apply([{"op": "edit", "id": "l1", "text": "l1 [2] wall blocks north", "evidence": "e"}], 2.0)
+    assert n.entries["l1"].text == "wall blocks north"
+    assert len(errs) == 1 and "removed 'l1 [2]'" in errs[0]
+
+
+def test_edit_that_thinks_aloud_is_refused_and_changes_nothing():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north")
+    before = _state(n)
+    errs = n.apply([{"op": "edit", "id": "l1", "text": "Wait, is the wall real?", "evidence": "e"}], 2.0)
+    assert len(errs) == 1 and errs[0].startswith("edit: text reads as thinking aloud")
+    assert _state(n) == before
+
+
+def test_merge_that_thinks_aloud_is_refused_and_keeps_both_entries():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north", "rapid button presses fix menus")
+    before = _state(n)
+    errs = n.apply([{"op": "merge", "ids": ["l1", "l2"], "text": "Let me think about walls", "evidence": "e"}], 3.0)
+    assert len(errs) == 1 and errs[0].startswith("merge: text reads as thinking aloud")
+    assert _state(n) == before
+
+
+@pytest.mark.parametrize("text, names", [
+    ("Pressing A while adjacent does nothing", ["A"]),
+    ("A dialogue box at bottom", []),
+    ("SELECT confirms", ["SELECT"]),
+    ("selected item", []),
+    ("A+B works", ["A", "B"]),
+    ("press B then UP", ["B", "UP"]),
+    ("the A button opens it", ["A"]),
+    ("A press opens it", ["A"]),
+    ("Press START to open the menu", ["START"]),
+    ("compress A to fit", []),
+    ("withhold A", []),
+    ("A pressure plate", []),
+    ("A buttoned door", []),
+    ("the sign says 'PRESS START'", []),
+    ('Dialogue: "SHUT DOWN"', []),
+])
+def test_named_buttons_finds_names_not_articles_or_words(text, names):
+    assert named_buttons(text) == names
+
+
+def test_render_marks_go_at_the_end_of_that_entry_line_only():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north", "rapid button presses fix menus")
+    plain = n.render()
+    mark = "(on this screen: SELECT → nothing changed 6×)"
+    marked = n.render(marks={"l1": mark})
+    assert marked == plain.replace("l1 [2] wall blocks the way north (e)", f"l1 [2] wall blocks the way north (e) {mark}")
+
+
+def test_render_marks_count_toward_the_cap_and_unknown_ids_change_nothing():
+    n = Notebook()
+    _lessons(n, "wall blocks the way north", "rapid button presses fix menus")
+    plain = n.render()
+    assert n.render(marks={}) == plain and n.render(marks={"l9": "x"}) == plain
+    mark = "(on this screen: SELECT)"
+    n.cap_chars = len(plain)
+    assert n.render(marks={"l1": mark}).endswith("rapid button presses fix menus (e)")
+    assert len(n.render(marks={"l1": mark})) == len(plain) + len(mark) + 1
 
 
 def test_press_accepts_repeat_and_rejects_bad_repeat():
