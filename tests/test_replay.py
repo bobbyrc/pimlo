@@ -491,6 +491,7 @@ def test_turn_round_trip_through_real_writer(tmp_path, capsys, monkeypatch):
         assert archive.append_turn(t=t, model="m1", escalated=False, system="SYS", user=user,
                                    frame=frame, answer={"thought": thought}, latency_s=1.0,
                                    prompt_tokens=1, completion_tokens=1, error=None) is None
+    assert archive.flush()  # records are written on the archive's worker thread
     out_png = tmp_path / "out.png"
 
     assert main([str(run), "--turn", "2", "--png", str(out_png)]) == 0

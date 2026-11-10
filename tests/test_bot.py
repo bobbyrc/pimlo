@@ -1383,6 +1383,7 @@ def test_successful_turn_is_archived_with_prompt_answer_and_frame(tmp_path):
     wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn" in kinds(tmp_path))
     bot.stop()
     t.join(5)
+    assert bot.history.flush()
     rec = archived(tmp_path)[0]
     assert rec["user"] == "USER TEXT"
     assert rec["answer"] == {"thought": "hi"}
@@ -1396,6 +1397,7 @@ def test_planner_failure_is_archived_with_its_error(tmp_path):
     wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn_failed" in kinds(tmp_path))
     bot.stop()
     t.join(5)
+    assert bot.history.flush()
     rec = archived(tmp_path)[0]
     assert "planner call failed" in rec["error"]
     assert rec["answer"] is None
@@ -1406,6 +1408,9 @@ def test_append_failure_never_raises_and_is_logged_once(tmp_path):
     bot = Bot(FakeEmu(), ArchivingBrain([A]), None, tmp_path, realtime=False)
     t = run_bg(bot)
     wait_until(lambda: (tmp_path / "events.jsonl").exists() and kinds(tmp_path).count("turn") >= 2)
+    assert bot.history.flush()  # the write failure is queued now; it surfaces on the next append
+    n = kinds(tmp_path).count("turn")
+    wait_until(lambda: kinds(tmp_path).count("turn") > n)
     bot.stop()
     t.join(5)
     failed = [e for e in events(tmp_path) if e["kind"] == "history_failed"]
@@ -1431,6 +1436,7 @@ def test_history_root_from_settings_is_used(tmp_path):
         t = run_bg(bot)
         wait_until(lambda: (run_dir / "events.jsonl").exists() and "turn" in kinds(run_dir))
         stop_join(bot, t)
+        assert bot.history.flush()
         assert not (run_dir / "history").exists()  # nothing under the run's own folder
         segment = next((tmp_path / "hist" / run_dir.name).glob("turns-*.jsonl"))
         assert json.loads(segment.read_text().splitlines()[0])["user"] == "USER TEXT"
@@ -1463,6 +1469,55 @@ def test_turn_discarded_at_pause_is_archived_with_reason(tmp_path):
     bot.command("resume")
     wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn_discarded" in kinds(tmp_path))
     stop_join(bot, t)
+    assert bot.history.flush()
     discarded = [r for r in archived(tmp_path) if r["error"] == "discarded: paused"]
     assert len(discarded) == 1
     assert discarded[0]["user"] == "USER TEXT" and discarded[0]["answer"] == {"thought": "hi"}
+
+
+def blocked_archive_dir(gate):
+    """Stands in for macOS holding a file call while a privacy dialog is open."""
+    def ensure_dir(self):
+        gate.wait(60)
+        raise PermissionError("denied")
+    return ensure_dir
+
+
+def test_stalled_history_write_does_not_hang_the_bot(tmp_path, monkeypatch):
+    gate = threading.Event()
+    monkeypatch.setattr("pimlo.history.HistoryArchive._ensure_dir", blocked_archive_dir(gate))
+    bot = Bot(FakeEmu(), ArchivingBrain([A]), None, tmp_path, realtime=False)
+    bot.history.stall_s = 0.2
+    t = run_bg(bot)
+    try:
+        wait_until(lambda: (tmp_path / "events.jsonl").exists() and kinds(tmp_path).count("turn") >= 3,
+                   timeout=10)
+        failed = [e for e in events(tmp_path) if e["kind"] == "history_failed"]
+        assert len(failed) == 1 and "stalled" in failed[0]["error"]
+    finally:
+        gate.set()
+    n = kinds(tmp_path).count("turn")
+    wait_until(lambda: kinds(tmp_path).count("turn") > n)
+    assert bot.history.flush()
+    stop_join(bot, t)
+    failed = [e for e in events(tmp_path) if e["kind"] == "history_failed"]
+    assert len(failed) == 1  # the PermissionError that ends the stall belongs to the same outage
+
+
+def test_rotation_while_history_is_stalled_does_not_block_the_bot(tmp_path, monkeypatch):
+    gate = threading.Event()
+    monkeypatch.setattr("pimlo.history.HistoryArchive._ensure_dir", blocked_archive_dir(gate))
+    monkeypatch.setattr("pimlo.bot.EVENTS_MAX_BYTES", 100)
+    (tmp_path / "events.jsonl.1").write_text('{"t": 1000.5, "kind": "old"}\n')
+    (tmp_path / "events.jsonl").write_text(json.dumps({"t": 2000.0, "kind": "y", "pad": "z" * 120}) + "\n")
+    current = (tmp_path / "events.jsonl").read_bytes()
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    bot.history.events_timeout_s = 0.2
+    try:
+        start = time.monotonic()
+        bot._event("x")
+        assert time.monotonic() - start < 1
+        assert (tmp_path / "events.jsonl.1").read_bytes() == current  # rotated without waiting for the archive
+        assert kinds(tmp_path) == ["history_failed", "x"]
+    finally:
+        gate.set()

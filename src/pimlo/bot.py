@@ -444,6 +444,8 @@ class Bot:
         return self._settled(obs)
 
     def _start_turn(self, obs, t: float) -> None:
+        if err := self.history.poll():  # a stalled or failing archive is reported even between records
+            self._event_quiet("history_failed", error=err)
         visit = self.screens.visit(fingerprint(obs.frame))
         if visit.new:
             self.stuck.on_progress()  # reaching a screen never seen before is progress
