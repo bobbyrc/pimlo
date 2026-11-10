@@ -1,10 +1,19 @@
+import random
+import string
 from dataclasses import asdict
 
 import pytest
 
 from pimlo.buttons import Press
 from pimlo.fast_brain import FastQuestion
-from pimlo.notebook import Entry, Notebook, _press, describe_op, parse_address
+from pimlo.notebook import Entry, Notebook, _is_duplicate, _press, _topic_similarity, describe_op, parse_address
+
+
+def _distinct(n: int) -> list[str]:
+    """n texts that are different topics: each is its own random 30-letter word, so no two are similar."""
+    rng = random.Random(7)
+    return ["".join(rng.choice(string.ascii_lowercase) for _ in range(30)) for _ in range(n)]
+
 
 EMPTY = "each option must describe the game state in which that button is right; empty options give the fast helper nothing to choose between"
 TWO = "a fast question needs at least 2 options to choose between"
@@ -60,7 +69,7 @@ def test_good_ops():
 
 def test_cap_drops_lowest_votes_first():
     n = Notebook(cap_chars=300)
-    for i in range(20): n.apply([{"op": "add", "kind": "lesson", "text": f"{chr(97 + i) * 4} lesson " * 3, "evidence": "e"}], float(i))
+    for i, text in enumerate(_distinct(20)): n.apply([{"op": "add", "kind": "lesson", "text": text, "evidence": "e"}], float(i))
     n.apply([{"op": "vote", "id": "l20", "delta": 1}], 30.0)
     dropped = n.enforce_cap(); assert "l20" in n.entries and dropped and len(n.render()) <= 300
 
@@ -153,8 +162,8 @@ def test_enforce_cap_keeps_lessons_when_routines_are_full():
     n = Notebook()
     for i in range(40):
         n.apply([{"op": "routine", "name": f"r{i}", "presses": [{"buttons": ["A", "B"], "hold": 8, "wait": 0}] * 12}], 1.0)
-    for w in ["apple", "banana", "cherry", "durian", "elderberry"]:
-        n.apply([{"op": "add", "kind": "lesson", "text": f"{w} rule", "evidence": "e"}], 1.0)
+    for text in _distinct(5):
+        n.apply([{"op": "add", "kind": "lesson", "text": text, "evidence": "e"}], 1.0)
     assert n.enforce_cap() == []
     assert sum(e.kind == "lesson" for e in n.entries.values()) == 5
 
@@ -301,16 +310,65 @@ def test_vote_is_capped_at_20():
     assert n.entries["l1"].votes == 20
 
 
+SAME_TOPIC_L1 = "same topic as l1; not added. Edit l1 to hold what you learned (one entry per topic), or vote it"
+
+
 @pytest.mark.parametrize("first, second", [
     ("Press A to open the menu", "Press B to open the menu"),
     ("Door 1 is locked", "Door 2 is locked"),
-    ("Hold A to fight the boss now", "Hold B to fight the boss now"),  # similar enough to need the button rule
+    ("Hold A to fight the boss now", "Hold B to fight the boss now"),
 ])
-def test_button_or_number_difference_is_a_new_fact(first, second):
+def test_button_or_number_difference_is_the_same_topic(first, second):
     n = Notebook()
     n.apply([{"op": "add", "kind": "lesson", "text": first, "evidence": "e"}], 1.0)
-    assert n.apply([{"op": "add", "kind": "lesson", "text": second, "evidence": "e"}], 2.0) == []
-    assert [e.text for e in n.entries.values()] == [first, second]
+    assert n.apply([{"op": "add", "kind": "lesson", "text": second, "evidence": "e"}], 2.0) == [f"add: {SAME_TOPIC_L1}"]
+    assert [e.text for e in n.entries.values()] == [first]
+
+
+def test_reworded_copy_of_a_lesson_is_refused_as_the_same_topic():
+    first = "NPC at house door requires facing EAST and pressing A while adjacent"
+    second = "NPC at house door requires moving AWAY then TOWARDS (RIGHT) and pressing A while adjacent facing east"
+    assert _topic_similarity(first, second) >= 0.45
+    assert not _is_duplicate(first, second)
+    n = Notebook()
+    n.apply([{"op": "add", "kind": "lesson", "text": first, "evidence": "e"}], 1.0)
+    before = _state(n)
+    assert n.apply([{"op": "add", "kind": "lesson", "text": second, "evidence": "e"}], 2.0) == [f"add: {SAME_TOPIC_L1}"]
+    assert _state(n) == before and n.entries["l1"].votes == 2
+
+
+def test_unrelated_texts_are_both_added():
+    n = Notebook()
+    n.apply([{"op": "add", "kind": "lesson", "text": "The door is locked", "evidence": "e"}], 1.0)
+    assert n.apply([{"op": "add", "kind": "lesson", "text": "The menu opens with START", "evidence": "e"}], 2.0) == []
+    assert [e.text for e in n.entries.values()] == ["The door is locked", "The menu opens with START"]
+
+
+def test_topic_matching_is_per_kind():
+    n = Notebook()
+    n.apply([{"op": "add", "kind": "lesson", "text": "wall blocks the way north", "evidence": "e"}], 1.0)
+    assert n.apply([{"op": "add", "kind": "place", "text": "wall blocks the way north", "evidence": "e"}], 2.0) == []
+    assert set(n.entries) == {"l1", "p1"}
+
+
+def test_topic_refusal_does_not_use_the_turn_limit():
+    n = Notebook()
+    _lessons(n, "NPC at house door requires facing EAST and pressing A while adjacent")
+    errs = n.apply([
+        {"op": "add", "kind": "lesson", "text": "NPC at house door requires moving AWAY then TOWARDS (RIGHT) and pressing A while adjacent facing east", "evidence": "e"},
+        {"op": "add", "kind": "lesson", "text": "Walls block movement", "evidence": "e"},
+        {"op": "add", "kind": "lesson", "text": "Talk to people by pressing A next to them", "evidence": "e"},
+    ], 2.0)
+    assert errs == [f"add: {SAME_TOPIC_L1}"]
+    assert [e.text for e in n.entries.values()] == [
+        "NPC at house door requires facing EAST and pressing A while adjacent",
+        "Walls block movement", "Talk to people by pressing A next to them"]
+
+
+def test_topic_similarity_is_zero_for_texts_without_three_characters():
+    assert _topic_similarity("", "wall blocks the way north") == 0.0
+    assert _topic_similarity("a", "a") == 0.0
+    assert _topic_similarity("wall blocks the way north", "ab") == 0.0
 
 
 def test_rephrasing_with_only_filler_words_is_a_duplicate():
@@ -393,7 +451,7 @@ def test_name_op_accepts_hex_without_prefix():
 
 def _old_lessons(n, count, votes_of):
     for i in range(1, count + 1):
-        n.apply([{"op": "add", "kind": "lesson", "text": f"lesson {chr(96 + i) * 3} rule", "evidence": "e"}], float(i))
+        n.apply([{"op": "add", "kind": "lesson", "text": _distinct(count)[i - 1], "evidence": "e"}], float(i))
         n.entries[f"l{i}"].votes = votes_of(i)
 
 
@@ -485,9 +543,8 @@ def test_vote_accepts_any_nonzero_int_and_applies_its_sign():
 
 
 def _spaced_lessons(n, count):
-    words = ["wall", "river", "ledge", "fence", "rock", "tree", "sign", "gate"]
-    for i in range(count):
-        n.apply([{"op": "add", "kind": "lesson", "text": f"{words[i]} blocks the path", "evidence": "e"}], float(i + 1))
+    for i, text in enumerate(_distinct(count)):
+        n.apply([{"op": "add", "kind": "lesson", "text": text, "evidence": "e"}], float(i + 1))
 
 
 def test_halve_votes_spares_five_newest_and_keeps_at_least_one():

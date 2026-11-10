@@ -5,6 +5,7 @@ import socket
 import threading
 import time
 import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass
 
 
@@ -19,6 +20,24 @@ def _remaining(deadline: float) -> float:
     return left
 
 
+def _messages(system: str, user_text: str | list[str], image_png: bytes | None) -> list[dict]:
+    """A list is one user message per part; only the last part carries the image."""
+    if isinstance(user_text, str):
+        parts = [user_text]
+    else:
+        if not user_text:
+            raise ValueError("user_text must not be empty")
+        parts = user_text
+    messages = [{"role": "system", "content": system}]
+    messages += [{"role": "user", "content": part} for part in parts[:-1]]
+    last = [{"type": "text", "text": parts[-1]}]
+    if image_png is not None:
+        url = "data:image/png;base64," + base64.b64encode(image_png).decode()
+        last.append({"type": "image_url", "image_url": {"url": url}})
+    messages.append({"role": "user", "content": last})
+    return messages
+
+
 @dataclass(frozen=True)
 class PlanResult:
     data: dict
@@ -27,6 +46,25 @@ class PlanResult:
     prompt_tokens: int | None
     completion_tokens: int | None
     tokens_per_s: float | None
+
+
+def _plan_result(content, reasoning, latency_s, usage: dict, timings: dict) -> PlanResult:
+    if not content:
+        raise PlannerError("planner returned empty content")
+    try:
+        data = json.loads(content)
+    except (ValueError, TypeError) as e:
+        raise PlannerError(f"planner content is not JSON: {e}") from e
+    if not isinstance(data, dict):
+        raise PlannerError("planner content is not a JSON object")
+    return PlanResult(
+        data=data,
+        reasoning=reasoning,
+        latency_s=latency_s,
+        prompt_tokens=usage.get("prompt_tokens"),
+        completion_tokens=usage.get("completion_tokens"),
+        tokens_per_s=timings.get("predicted_per_second"),
+    )
 
 
 class PlannerClient:
@@ -38,8 +76,12 @@ class PlannerClient:
         self.api_key = api_key
         self.timeout_s = timeout_s
 
-    def _post(self, payload: bytes, headers: dict, deadline: float) -> bytes:
-        """POST and return the 200 body. deadline (monotonic) bounds the whole call."""
+    def _post(self, payload: bytes, headers: dict, deadline: float,
+              on_line: Callable[[bytes], None] | None = None) -> bytes:
+        """POST and return the 200 body. deadline (monotonic) bounds the whole call.
+
+        With on_line, each raw line of the body is passed to it as it arrives and b"" is returned.
+        """
         url = urllib.parse.urlsplit(self.base_url)
         conn = http.client.HTTPConnection(url.hostname, url.port, timeout=_remaining(deadline))
         timed_out = threading.Event()
@@ -63,7 +105,12 @@ class PlannerClient:
             resp = conn.getresponse()
             if resp.status != 200:
                 raise PlannerError(f"planner returned HTTP {resp.status}")
-            body = resp.read()  # IncompleteRead if the server closes before Content-Length
+            if on_line is None:
+                body = resp.read()  # IncompleteRead if the server closes before Content-Length
+            else:
+                for line in resp:
+                    on_line(line)
+                body = b""
             if timed_out.is_set():  # shutdown ended a read that returned partial data
                 raise PlannerError("planner call exceeded timeout_s")
             return body
@@ -79,24 +126,19 @@ class PlannerClient:
     def complete_json(
         self,
         system: str,
-        user_text: str,
+        user_text: str | list[str],
         image_png: bytes | None,
         schema: dict,
         max_tokens: int = 16384,
         reasoning: str = "on",
+        on_partial: Callable[[str], None] | None = None,
     ) -> PlanResult:
         if reasoning not in ("on", "off"):
             raise ValueError(f"reasoning must be 'on' or 'off', not {reasoning!r}")
-        user_content = [{"type": "text", "text": user_text}]
-        if image_png is not None:
-            url = "data:image/png;base64," + base64.b64encode(image_png).decode()
-            user_content.append({"type": "image_url", "image_url": {"url": url}})
+        messages = _messages(system, user_text, image_png)
         body = {
             "model": self.model,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user_content},
-            ],
+            "messages": messages,
             "response_format": {
                 "type": "json_schema",
                 "json_schema": {"name": "plan", "schema": schema},
@@ -116,32 +158,63 @@ class PlannerClient:
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
 
+        if on_partial is None:
+            start = time.monotonic()
+            raw = self._post(json.dumps(body).encode(), headers, start + self.timeout_s)
+            latency_s = time.monotonic() - start
+            try:
+                msg = json.loads(raw)
+                message = msg["choices"][0]["message"]
+                content = message["content"]
+            except (ValueError, KeyError, IndexError, TypeError) as e:
+                raise PlannerError(f"malformed planner response: {e!r}") from e
+            usage = msg.get("usage") or {}
+            timings = msg.get("timings") or {}  # llama-server extension
+            return _plan_result(content, message.get("reasoning_content"), latency_s, usage, timings)
+
+        body |= {"stream": True, "stream_options": {"include_usage": True}}
+        pieces: list[str] = []
+        reasoning_pieces: list[str] = []
+        usage: dict = {}
+        timings: dict = {}
+
+        def on_line(line: bytes) -> None:
+            line = line.strip()
+            if not line.startswith(b"data:"):  # blank separators and ": keep-alive" comments
+                return
+            payload = line[len(b"data:"):].strip()
+            if payload == b"[DONE]":
+                return
+            try:
+                chunk = json.loads(payload)
+            except ValueError as e:
+                raise PlannerError(f"malformed stream chunk: {e}") from e
+            if not isinstance(chunk, dict):
+                raise PlannerError("malformed stream chunk")
+            if chunk.get("error") is not None:
+                raise PlannerError(f"planner stream error: {chunk['error']}")
+            if isinstance(chunk.get("usage"), dict):
+                usage.update(chunk["usage"])
+            if isinstance(chunk.get("timings"), dict):
+                timings.update(chunk["timings"])
+            choices = chunk.get("choices") or []
+            if not isinstance(choices, list):
+                raise PlannerError("malformed stream chunk")
+            for item in choices:
+                if not isinstance(item, dict):
+                    raise PlannerError("malformed stream chunk")
+                delta = item.get("delta") or {}
+                if not isinstance(delta, dict):
+                    raise PlannerError("malformed stream chunk")
+                if isinstance(delta.get("content"), str) and delta["content"]:
+                    pieces.append(delta["content"])
+                    on_partial("".join(pieces))
+                if isinstance(delta.get("reasoning_content"), str) and delta["reasoning_content"]:
+                    reasoning_pieces.append(delta["reasoning_content"])
+
         start = time.monotonic()
-        raw = self._post(json.dumps(body).encode(), headers, start + self.timeout_s)
+        self._post(json.dumps(body).encode(), headers, start + self.timeout_s, on_line)
         latency_s = time.monotonic() - start
-
-        try:
-            msg = json.loads(raw)
-            message = msg["choices"][0]["message"]
-            content = message["content"]
-        except (ValueError, KeyError, IndexError, TypeError) as e:
-            raise PlannerError(f"malformed planner response: {e!r}") from e
-        if not content:
-            raise PlannerError("planner returned empty content")
-        try:
-            data = json.loads(content)
-        except (ValueError, TypeError) as e:
-            raise PlannerError(f"planner content is not JSON: {e}") from e
-        if not isinstance(data, dict):
-            raise PlannerError("planner content is not a JSON object")
-
-        usage = msg.get("usage") or {}
-        timings = msg.get("timings") or {}  # llama-server extension
-        return PlanResult(
-            data=data,
-            reasoning=message.get("reasoning_content"),
-            latency_s=latency_s,
-            prompt_tokens=usage.get("prompt_tokens"),
-            completion_tokens=usage.get("completion_tokens"),
-            tokens_per_s=timings.get("predicted_per_second"),
+        return _plan_result(
+            "".join(pieces), "".join(reasoning_pieces) or None, latency_s, usage, timings
         )

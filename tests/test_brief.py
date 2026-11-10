@@ -99,7 +99,8 @@ class Recorder:
     def __init__(self):
         self.systems = []
 
-    def complete_json(self, system, user, img, schema, reasoning="on"):
+    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+        user = "\n\n".join(user) if isinstance(user, list) else user
         self.systems.append(system)
         return PlanResult({"thought": "x", "presses": []}, None, 1.5, 7, None, None)
 
@@ -142,8 +143,9 @@ EDIT_LINE = ('{"op": "edit", "id": "l3", "text": "...", "evidence": "..."} rewri
              'wrong; it keeps its votes.')
 MERGE_LINE = ('{"op": "merge", "ids": ["l3", "l7"], "text": "...", "evidence": "..."} combines entries that say '
               'the same thing into the first one.')
-VOTE_CAP = (' Adding something you already know adds nothing; vote for it instead. Votes stop at 20, so a belief '
-            'that keeps failing can always be voted out.')
+VOTE_CAP = (' Adding something you already know adds nothing; vote for it instead. An add about the same thing as an '
+            'entry of the same kind is refused: edit that entry to hold what you learned, so there is one entry per '
+            'topic. Votes stop at 20, so a belief that keeps failing can always be voted out.')
 REPLY_LINE = ('Reply in JSON on one line, without indentation, with "thought" (one short sentence), "presses", '
               '"expect" (one short sentence: what you expect the screen to show after your presses), and optionally '
               '"notebook", "read" and "reply" (your answer when your '

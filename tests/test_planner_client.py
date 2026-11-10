@@ -259,3 +259,137 @@ def test_dribbled_headers_respect_total_deadline(fake_server):
     with pytest.raises(PlannerError, match="exceeded timeout_s"):
         PlannerClient(fake_server.url, "m", None, 0.5).complete_json("s", "u", None, {})
     assert time.monotonic() - start < 1.5
+
+
+SSE_HEAD = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+
+
+def sse_line(chunk):
+    return b"data: " + json.dumps(chunk).encode() + b"\n\n"
+
+
+def delta(text):
+    return {"choices": [{"delta": {"content": text}}]}
+
+
+def test_streaming_reports_growing_prefixes_and_parses_final_usage(fake_server):
+    fake_server.reply_raw(
+        [SSE_HEAD]
+        + [sse_line(delta(p)) for p in ['{"goal"', ': "x', '"}']]
+        + [sse_line({"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 4}})]
+        + [b"data: [DONE]\n\n"]
+    )
+    seen = []
+    r = PlannerClient(fake_server.url, "m", None, 5).complete_json(
+        "s", "u", None, {}, on_partial=seen.append
+    )
+    assert seen == ['{"goal"', '{"goal": "x', '{"goal": "x"}']
+    assert r.data == {"goal": "x"}
+    assert (r.prompt_tokens, r.completion_tokens) == (9, 4)
+    assert fake_server.last.json["stream"] is True
+    assert fake_server.last.json["stream_options"] == {"include_usage": True}
+
+
+def test_non_streaming_body_has_no_stream_flags(fake_server):
+    PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
+    assert "stream" not in fake_server.last.json and "stream_options" not in fake_server.last.json
+
+
+def test_list_user_text_becomes_one_message_per_part(fake_server):
+    PlannerClient(fake_server.url, "m", None, 5).complete_json(
+        "sys", ["one", "two", "three"], b"png", {}
+    )
+    msgs = fake_server.last.json["messages"]
+    assert msgs[0] == {"role": "system", "content": "sys"}
+    assert msgs[1] == {"role": "user", "content": "one"}
+    assert msgs[2] == {"role": "user", "content": "two"}
+    assert msgs[3]["role"] == "user" and msgs[3]["content"][0] == {"type": "text", "text": "three"}
+    img = msgs[3]["content"][1]
+    assert img["type"] == "image_url"
+    assert img["image_url"]["url"] == "data:image/png;base64," + base64.b64encode(b"png").decode()
+    assert len(msgs) == 4
+
+
+def test_list_user_text_works_when_streaming(fake_server):
+    fake_server.reply_raw([SSE_HEAD, sse_line(delta('{"goal": "x"}')), b"data: [DONE]\n\n"])
+    seen = []
+    r = PlannerClient(fake_server.url, "m", None, 5).complete_json(
+        "sys", ["a", "b"], None, {}, on_partial=seen.append
+    )
+    assert r.data == {"goal": "x"} and seen[-1] == '{"goal": "x"}'
+    msgs = fake_server.last.json["messages"]
+    assert msgs[1] == {"role": "user", "content": "a"}
+    assert msgs[2]["content"] == [{"type": "text", "text": "b"}]
+
+
+def test_empty_user_text_list_raises_before_any_request(fake_server):
+    with pytest.raises(ValueError, match="user_text must not be empty"):
+        PlannerClient(fake_server.url, "m", None, 5).complete_json("s", [], None, {})
+    assert fake_server.last is None
+
+
+def test_malformed_stream_chunk_raises(fake_server):
+    fake_server.reply_raw([SSE_HEAD, b"data: {not json\n\n", b"data: [DONE]\n\n"])
+    with pytest.raises(PlannerError, match="malformed stream chunk"):
+        PlannerClient(fake_server.url, "m", None, 5).complete_json(
+            "s", "u", None, {}, on_partial=lambda _: None
+        )
+
+
+def test_error_chunk_in_stream_raises(fake_server):
+    fake_server.reply_raw([SSE_HEAD, sse_line({"error": "x"}), b"data: [DONE]\n\n"])
+    with pytest.raises(PlannerError, match="planner stream error"):
+        PlannerClient(fake_server.url, "m", None, 5).complete_json(
+            "s", "u", None, {}, on_partial=lambda _: None
+        )
+
+
+def test_stream_cut_before_json_complete_raises(fake_server):
+    # No [DONE] and no more data: the connection simply ends mid-object.
+    fake_server.reply_raw([SSE_HEAD, sse_line(delta('{"thought": "a"'))])
+    seen = []
+    with pytest.raises(PlannerError, match="not JSON"):
+        PlannerClient(fake_server.url, "m", None, 5).complete_json(
+            "s", "u", None, {}, on_partial=seen.append
+        )
+    assert seen == ['{"thought": "a"']
+
+
+def test_slow_drip_stream_respects_deadline(fake_server):
+    chunks = [SSE_HEAD] + [sse_line(delta(" ")) for _ in range(15)]
+    fake_server.reply_raw(chunks, interval_s=0.1)
+    start = time.monotonic()
+    with pytest.raises(PlannerError, match="timeout"):
+        PlannerClient(fake_server.url, "m", None, 0.3).complete_json(
+            "s", "u", None, {}, on_partial=lambda _: None
+        )
+    assert time.monotonic() - start < 1.5
+
+
+def test_streaming_http_error_raises(fake_server):
+    fake_server.reply({"error": "boom"}, status=500)
+    with pytest.raises(PlannerError, match="500"):
+        PlannerClient(fake_server.url, "m", None, 5).complete_json(
+            "s", "u", None, {}, on_partial=lambda _: None
+        )
+
+
+def test_non_data_stream_lines_are_ignored(fake_server):
+    fake_server.reply_raw(
+        [SSE_HEAD, b": ping\n", b"\n", sse_line(delta('{"goal": "x"}')), b"\n", b"data: [DONE]\n\n"]
+    )
+    seen = []
+    r = PlannerClient(fake_server.url, "m", None, 5).complete_json(
+        "s", "u", None, {}, on_partial=seen.append
+    )
+    assert r.data == {"goal": "x"} and seen == ['{"goal": "x"}']
+
+
+def test_null_error_field_in_stream_chunk_is_not_an_error(fake_server):
+    chunk = {"error": None, "choices": [{"delta": {"content": '{"goal": "x"}'}}]}
+    fake_server.reply_raw([SSE_HEAD, sse_line(chunk), b"data: [DONE]\n\n"])
+    r = PlannerClient(fake_server.url, "m", None, 5).complete_json(
+        "s", "u", None, {}, on_partial=lambda _: None
+    )
+    assert r.data == {"goal": "x"}
+

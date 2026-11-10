@@ -105,3 +105,71 @@ def test_signature_same_frame_same_string_different_frame_differs():
     other[10, 10, 0] = 1
     assert flag.signature(frame) == flag.signature(same)
     assert flag.signature(frame) != flag.signature(other)
+
+
+def test_goal_trip():
+    flag = StuckFlag(goal_limit=3)
+    flag.on_turn("g")
+    flag.on_turn("g")
+    assert not flag.tripped()
+    flag.on_turn("g")
+    assert flag.tripped()
+    assert flag.reason == "goal"
+
+
+def test_goal_change_restarts_count():
+    flag = StuckFlag(goal_limit=3)
+    flag.on_turn("g")
+    flag.on_turn("g")
+    flag.on_turn("h")
+    flag.on_turn("h")
+    assert not flag.tripped()
+    flag.on_turn("h")
+    assert flag.tripped()
+
+
+def test_every_goal_limit_turns_trips_again():
+    flag = StuckFlag(goal_limit=2)
+    results = []
+    for _ in range(6):
+        flag.on_turn("g")
+        results.append(flag.tripped())
+    assert results == [False, True, False, True, False, True]
+
+
+def test_on_progress_does_not_reset_goal_age():
+    flag = StuckFlag(goal_limit=3)
+    flag.on_turn("g")
+    flag.on_turn("g")
+    flag.on_progress()
+    flag.on_turn("g")
+    assert flag.tripped()
+
+
+def test_two_goal_trips_without_progress_escalate():
+    flag = StuckFlag(goal_limit=1)
+    flag.on_turn("g")
+    flag.on_turn("g")
+    assert flag.escalate()
+
+
+def test_press_trip_reasons():
+    flag = StuckFlag(repeat_limit=2, unchanged_limit=100)
+    flag.on_press(A, True, True)
+    flag.on_press(A, True, True)
+    assert flag.reason == "repeat"
+    flag = StuckFlag(repeat_limit=100, unchanged_limit=2)
+    flag.on_press(A, False, False)
+    flag.on_press(B, False, False)
+    assert flag.reason == "unchanged"
+    flag = StuckFlag(repeat_limit=2, unchanged_limit=2)
+    flag.on_press(A, False, False)
+    flag.on_press(A, False, False)  # both limits hit by the same press
+    assert flag.reason == "repeat"
+
+
+def test_empty_goal_counts():
+    flag = StuckFlag(goal_limit=3)
+    for _ in range(3):
+        flag.on_turn("")
+    assert flag.tripped()

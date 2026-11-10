@@ -16,7 +16,8 @@ from pimlo.slow_brain import SYSTEM, TurnInput, SlowBrain, Turn, build_prompt
 GOLDEN = Path(__file__).parent / "data" / "prompt_golden.json"
 IDS = [
     "player_brief", "turn_operator_latest", "turn_operator_new", "turn_operator_history", "turn_notebook",
-    "turn_recent", "turn_line", "turn_presses", "turn_actions", "turn_screen_changed", "turn_stuck", "turn_memory",
+    "turn_recent", "turn_line", "turn_presses", "turn_actions", "turn_screen_changed", "turn_screen_seen",
+    "turn_screen_new", "turn_stuck", "turn_memory",
     "turn_reads", "turn_problems", "turn_closing", "fast_failed_lesson",
 ]
 GAME_WORDS = re.compile(r"pok[eé]mon|game ?boy|nintendo|pallet|\boak\b|\bgym|badge|trainer", re.I)
@@ -58,7 +59,8 @@ class Recorder:
     def __init__(self):
         self.calls = []
 
-    def complete_json(self, system, user, img, schema, reasoning="on"):
+    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+        user = "\n\n".join(user) if isinstance(user, list) else user
         self.calls.append((self.model, system, user))
         return PlanResult({"thought": "x", "presses": []}, None, 1.5, 7, 9, None)
 
