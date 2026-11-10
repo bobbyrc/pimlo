@@ -353,6 +353,10 @@ def test_top_level_fields_stops_at_the_first_incomplete_field():
     assert _top_level_fields('{"a": 1,') == {"a": 1}
 
 
+def test_top_level_fields_needs_a_comma_between_members():
+    assert _top_level_fields('{"thought": "go" "presses": [{"buttons": ["A"]}]}') == {"thought": "go"}
+
+
 def test_top_level_fields_pretty_printed():
     text = '{\n  "thought": "a",\n  "presses": [\n    {"buttons": ["UP"], "hold": 2}\n  ],\n  "expect": "'
     assert _top_level_fields(text) == {"thought": "a", "presses": [{"buttons": ["UP"], "hold": 2}]}
@@ -427,3 +431,13 @@ def test_cut_off_before_presses_is_a_failed_call(tmp_path):
 def test_streaming_works_without_on_presses(tmp_path):
     d = SlowBrain(StreamFake(PRESS_REPLY), Settings(data_dir=tmp_path)).take_turn(inp(), False)
     assert len(d.presses) == 1 and d.problems == []
+
+
+def test_missing_comma_in_streamed_reply_hands_over_no_presses(tmp_path):
+    reply = '{"thought": "go" "presses": [{"buttons": ["UP"]}]}'
+    handed = []
+    fake = StreamFake(reply, exc=PlannerError("planner content is not JSON: x"))
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(
+        inp(on_presses=lambda p: handed.append(p)), False)
+    assert handed == [] and d.presses == []
+    assert any(p.startswith("planner call failed") for p in d.problems)

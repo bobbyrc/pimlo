@@ -383,3 +383,13 @@ def test_non_data_stream_lines_are_ignored(fake_server):
         "s", "u", None, {}, on_partial=seen.append
     )
     assert r.data == {"goal": "x"} and seen == ['{"goal": "x"}']
+
+
+def test_null_error_field_in_stream_chunk_is_not_an_error(fake_server):
+    chunk = {"error": None, "choices": [{"delta": {"content": '{"goal": "x"}'}}]}
+    fake_server.reply_raw([SSE_HEAD, sse_line(chunk), b"data: [DONE]\n\n"])
+    r = PlannerClient(fake_server.url, "m", None, 5).complete_json(
+        "s", "u", None, {}, on_partial=lambda _: None
+    )
+    assert r.data == {"goal": "x"}
+

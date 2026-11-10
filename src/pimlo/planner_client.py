@@ -191,7 +191,7 @@ class PlannerClient:
                 raise PlannerError(f"malformed stream chunk: {e}") from e
             if not isinstance(chunk, dict):
                 raise PlannerError("malformed stream chunk")
-            if "error" in chunk:
+            if chunk.get("error") is not None:
                 raise PlannerError(f"planner stream error: {chunk['error']}")
             if isinstance(chunk.get("usage"), dict):
                 usage.update(chunk["usage"])

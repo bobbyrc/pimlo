@@ -250,10 +250,14 @@ def _top_level_fields(text: str) -> dict:
     if i >= len(text) or text[i] != "{":
         return out
     i += 1
+    first = True
     while True:
         i = _ws(text, i)
-        if i < len(text) and text[i] == ",":
+        if not first:
+            if i >= len(text) or text[i] != ",":
+                return out  # members must be separated by commas; anything else is not (yet) valid JSON
             i = _ws(text, i + 1)
+        first = False
         if i >= len(text) or text[i] != '"':
             return out
         try:
