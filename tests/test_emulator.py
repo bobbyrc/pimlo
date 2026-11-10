@@ -29,6 +29,17 @@ def test_wrong_rom_hash_names_expected_sha(tmp_path, stub_integration):
     assert str(bad) in str(e.value)
 
 
+def test_unhashable_rom_is_a_rom_error(tmp_path, stub_integration, monkeypatch):
+    def too_big(*args, **kwargs):
+        raise ValueError("ROM is too big")
+
+    monkeypatch.setattr("pimlo.emulator.stable_retro.data.groom_rom", too_big)
+    big = tmp_path / "big.gb"
+    big.write_bytes(b"x" * 16)
+    with pytest.raises(RomError, match="unreadable"):
+        RetroEmulator("PokemonRed-GameBoy", stub_integration, big, tmp_path / "w")
+
+
 def test_missing_rom(tmp_path, stub_integration):
     with pytest.raises(RomError, match="missing"):
         RetroEmulator("PokemonRed-GameBoy", stub_integration, tmp_path / "nope.gb", tmp_path / "w")

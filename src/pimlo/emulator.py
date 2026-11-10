@@ -45,7 +45,10 @@ class RetroEmulator:
         expected = (integration_dir / "rom.sha").read_text().split()[0].lower()
         if not rom_path.is_file():
             raise RomError(f"ROM missing: expected SHA-1 {expected}, actual missing, path {rom_path}")
-        actual = rom_sha1(rom_path)
+        try:
+            actual = rom_sha1(rom_path)
+        except ValueError as e:  # stable-retro refuses ROMs over 32 MiB
+            raise RomError(f"ROM unreadable: {e}, path {rom_path}") from e
         if actual != expected:
             raise RomError(f"ROM SHA-1 mismatch: expected {expected}, actual {actual}, path {rom_path}")
         system = core_system(game)

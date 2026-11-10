@@ -1,5 +1,6 @@
 """Bot core modules must not import game knowledge, read RAM directly, or name a console."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -24,7 +25,10 @@ def test_no_game_knowledge(path):
     assert not hits, "\n".join(hits)
 
 
-CONSOLE_WORDS = ["GameBoy", "Game Boy", "Gameboy"]
+CONSOLE_NAMES = re.compile(
+    r"\b(Game ?Boy|Gameboy|GbColor|GbAdvance|GBA|Genesis|Mega ?Drive|SNES|Snes|Super Nintendo|NES|Nes|"
+    r"Nintendo|Sega|Atari|Atari2600|PlayStation|Saturn|PCEngine|NintendoDs)\b"
+)
 # Where a console may be named: game data, the core adapter's memory-map table, deployment config.
 CONSOLE_OK = {"games", "emulator.py", "config.py"}
 # Still carry compatibility names until the Platform is wired through them (phase B removes these).
@@ -42,5 +46,12 @@ CONSOLE_FILES = sorted(
 def test_no_console_named(path):
     hits = [f"{path.relative_to(SRC)}:{n}: {line.strip()!r}"
             for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1)
-            if any(w in line for w in CONSOLE_WORDS)]
+            if CONSOLE_NAMES.search(line)]
     assert not hits, "\n".join(hits)
+
+
+def test_console_pattern():
+    for text in ["a Game Boy game", "PokemonRed-GameBoy", "Sonic-Genesis", "Mario-Snes", "NES"]:
+        assert CONSOLE_NAMES.search(text), text
+    for text in ["Nest", "segment", "nested", "genesis of the idea", "Saturnine"]:
+        assert not CONSOLE_NAMES.search(text), text
