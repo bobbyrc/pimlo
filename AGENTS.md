@@ -131,9 +131,11 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     entries) shared too few whole words for the word dedupe (`docs/measurements/2026-11-memory-tools-2.md`).
 - **Frame bus:** never truncate `frame.bin` while a reader has it mapped (SIGBUS). The writer only
   grows the file and zeroes the header.
-- **Turn screenshot settle:** a turn that starts because the press queue emptied first waits
-  `SETTLE_FRAMES` (30) game frames. Games take 5-25 frames to show a press, so a screenshot taken
-  at once showed the pre-press screen and the bot saw each menu toggle a turn late.
+- **Turn screenshot settle:** every turn waits until the press queue has been empty for
+  `SETTLE_FRAMES` (30) game frames, whatever started it (stuck flag, timer, operator, hand-back);
+  only while the fast loop is active do those triggers skip it. Games take 5-25 frames to show a
+  press, so a screenshot taken at once showed the pre-press screen and the bot saw each menu toggle
+  a turn late.
 - **Stuck flag progress and goal age** (owner-approved 2026-11-09): progress is a turn screen not
   seen before by fingerprint (`screens.py`: difference hash, same screen within 4 bits, kept in
   `runs/<id>/screens.json`), or a change in a named byte. An exact hash of every frame counted
