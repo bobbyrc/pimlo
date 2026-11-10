@@ -5,8 +5,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from pimlo import prompts
+from pimlo import prompts, run_settings
 from pimlo.config import Settings
+from pimlo.motion import MotionSummary
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
 from pimlo.planner_client import PlannerError, PlanResult
 from pimlo.buttons import Press
@@ -636,6 +637,44 @@ def test_goal_stale_line_absent_below_threshold_without_goal_or_switched_off():
     assert "has not changed in" not in "\n\n".join(build_sections(inp(goal_trips=5)))
     text = "\n\n".join(build_sections(inp(notebook=_goal_notebook(), goal_trips=3), None, True, True, True, False))
     assert "has not changed in" not in text
+
+
+def _motion():
+    return MotionSummary(10, -48, -16, 112, None, 16, -96, -32, 144, "goal")
+
+
+def test_movement_line_after_screen_line_only_when_switched_on():
+    from pimlo.screens import prompt_line as screen_line
+    turn = inp(screen_visit=_new_screen(), motion=_motion())
+    text = "\n\n".join(build_sections(turn, movement_summary=True))
+    line = ("Your view moved over your last 10 turns: 3 left, 1 up net, 7 cells walked. "
+            "Since you set your goal 16 turns ago: 6 left, 2 up net, 9 cells walked.")
+    assert line in text.split("\n\n")
+    assert text.index(line) > text.index(screen_line(turn.screen_visit, prompts.defaults()))
+    assert "Your view moved" not in "\n\n".join(build_sections(turn))
+    assert "Your view moved" not in "\n\n".join(build_sections(inp(screen_visit=_new_screen()), movement_summary=True))
+
+
+def test_take_turn_movement_switch_default_off_then_on(tmp_path):
+    class UserRecorder(Fake):
+        def __init__(self):
+            super().__init__()
+            self.users, self.systems = [], []
+
+        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+            self.users.append("\n\n".join(user) if isinstance(user, list) else user)
+            self.systems.append(system)
+            return super().complete_json(system, user, img, schema, reasoning, on_partial)
+
+    rec = UserRecorder()
+    turn = inp(screen_visit=_new_screen(), motion=_motion(), run_dir=tmp_path)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
+    assert "The movement line" not in rec.systems[-1] and " how far the view has scrolled lately," not in rec.systems[-1]
+    assert "Your view moved" not in rec.users[-1]
+    run_settings.save(tmp_path, "movement_summary", True)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
+    assert "The movement line" in rec.systems[-1]
+    assert "Your view moved over your last" in rec.users[-1]
 
 
 def test_take_turn_honours_rules_reminder_and_goal_staleness_switches(tmp_path):

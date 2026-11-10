@@ -115,7 +115,7 @@ def test_slow_brain_system_prompt(tmp_path):
     assert slow_brain.SYSTEM == player_brief(BUTTONS, FPS)
     rec = Recorder()
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_turn_input(), False)
-    assert rec.systems == [without_contradiction_marks(slow_brain.SYSTEM)]  # switch off by default
+    assert rec.systems == [without_movement_summary(without_contradiction_marks(slow_brain.SYSTEM))]  # switch off by default
     rec = Recorder()
     SlowBrain(rec, Settings(data_dir=tmp_path), system="X").take_turn(_turn_input(), False)
     assert rec.systems == ["X"]

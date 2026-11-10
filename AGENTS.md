@@ -31,7 +31,7 @@ disagree, the spec wins and this file should be fixed.
    contradiction marks and the untried-first affordance wording (both per-run switches, default off
    until a replay shows a benefit), repeat presses (a press may carry `"repeat": N`, run until a
    repetition leaves the screen unchanged; approved 2026-11-10 under the overnight mandate, behind
-   the run setting `repeat_presses`). Anything else that helps the bot needs the owner's approval.
+   the run setting `repeat_presses`), and the movement summary (how far the view scrolled, in grid cells, over the last 10 turns and since the goal was set, measured from frames by phase correlation; approved 2026-11-10 under the owner's overnight mandate, run setting `movement_summary`, default off, for owner review). Anything else that helps the bot needs the owner's approval.
 7. **Models:** Bonsai 2 9B is the default slow brain. The 27B is the escalation model, used when the
    bot is stuck twice in a row and on every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
    The admin page hot-swaps models per role without a restart.
@@ -203,6 +203,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   non-daemon threads held the process open for up to 180 s.
 - **LM Studio logs** every request with the screenshot inline (~100 MB/day); pruned after 7 days by
   `deploy/aspen/com.bcraig.lmstudio-log-cleanup.plist`.
+- **Movement summary** (`motion.py`): phase correlation between every 4th changed frame, no window. The game scrolls 1 px per frame and 1 px shifts read as zero, and a Hann window weighted the screen centre where a still player sprite sits (both read most movement as zero). A blank frame between comparisons or a correlation peak below 0.1 counts as "the screen changed completely". Accuracy and limits: docs/measurements/2026-11-dead-reckoning.md.
 - **Worktree subagents** can't write files outside their worktree; have them return reports inline.
 - **Hex addresses:** the brief tells the model to write `C0F3`; `parse_address` must accept hex with or
   without `0x`. Python's `int(s, 0)` rejects bare hex, which silently broke every memory read and
@@ -266,6 +267,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | What pimlo saw, thought and did at turn N | `uv run python -m pimlo.replay <run_dir> --turn N` (or `--at TIME`, `--list`, `--png out.png`); `docs/measurements/2026-11-run-log.md` |
 | Model performance | `docs/measurements/2026-11-fast-vision.md`, `2026-11-bonsai-*.md` |
 | Whether a change helped play | `docs/measurements/2026-11-memory-tools.md`, `2026-11-operator-chat.md` (method: 16-min windows, screenshots every 2 min) |
+| How far the view moved (movement line) | `src/pimlo/motion.py`, `docs/measurements/2026-11-dead-reckoning.md` |
 | Repetition, stuck trips by cause, 27B use | `docs/measurements/memory_tools.py thoughts`, `2026-11-memory-tools-2.md` |
 | What each press did on a screen | `src/pimlo/affordances.py`, `runs/<id>/affordances.json`, `docs/measurements/2026-11-affordances.md` |
 | Notebook belief vs screen evidence | `docs/measurements/2026-11-evidence-over-belief.md`, `docs/measurements/evidence_replay.py` |

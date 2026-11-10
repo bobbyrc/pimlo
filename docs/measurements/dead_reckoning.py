@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from pimlo import motion
+from pimlo import motion, prompts
 from pimlo.bot import SETTLE_FRAMES
 from pimlo.buttons import REPEAT_SETTLE, Press, describe, shown
 from pimlo.config import load_settings
@@ -127,34 +127,6 @@ def sg(n: int) -> str:
     return f"{n:+d}" if n else "0"
 
 
-def summary_line(moves: list[Move], window: int = 10) -> str:
-    if not moves:
-        return "Your view has not moved yet."
-    recent = moves[-window:]
-    cut_idx = None
-    for i, m in enumerate(recent):
-        if m.cut:
-            cut_idx = i  # keep the newest
-    counted = recent if cut_idx is None else recent[cut_idx:]
-    n = len(counted)
-    net_dx = sum(m.dx for m in counted)
-    net_dy = sum(m.dy for m in counted)
-    cx, cy = round(net_dx / CELL_PX), round(net_dy / CELL_PX)
-    walked = round(sum(m.walked for m in counted) / CELL_PX)
-    parts = []
-    if cx != 0:
-        parts.append(f"{abs(cx)} {'right' if cx > 0 else 'left'}")
-    if cy != 0:
-        parts.append(f"{abs(cy)} {'down' if cy > 0 else 'up'}")
-    net = f"{', '.join(parts)} net" if parts else "no net movement"
-    if cut_idx is None:
-        span = "your last turn" if n == 1 else f"your last {n} turns"
-        return f"Your view moved over {span}: {net}, {walked} cells walked."
-    k = len(recent) - cut_idx
-    ago = "1 turn ago" if k == 1 else f"{k} turns ago"
-    return f"The screen changed completely {ago}. Since then your view moved: {net}, {walked} cells walked."
-
-
 def emulate(args: argparse.Namespace) -> None:
     s = load_settings()
     emu = RetroEmulator(s.game, INTEGRATION_DIR, s.rom_path, Path(tempfile.mkdtemp()))
@@ -172,6 +144,7 @@ def emulate(args: argparse.Namespace) -> None:
         rng = random.Random(args.seed)
         motion.frame_shift = spy
         stacked: list[str] = []
+        texts = prompts.defaults()
         args.out.parent.mkdir(parents=True, exist_ok=True)
         with args.out.open("w") as out:
             for si, state_path in enumerate(args.states):
@@ -184,7 +157,7 @@ def emulate(args: argparse.Namespace) -> None:
                 tracker.take()
                 truth0 = position(emu)
                 prev = np.array(emu.frame())
-                moves: list[Move] = []
+                odo = motion.Odometer()
                 for turn in range(args.turns):
                     if plans and rng.random() < 0.5:
                         plan = rng.choice(plans)
@@ -210,12 +183,13 @@ def emulate(args: argparse.Namespace) -> None:
                         "feeds": stepper.feeds, "feed_ms": stepper.feed_s * 1000,
                     }
                     out.write(json.dumps(row) + "\n")
-                    moves.append(move)
+                    odo.add(move, None)  # no goal in the emulator
                     if si == 0 and turn < 30:
                         tdx, tdy = truth1[1] - truth0[1], truth1[2] - truth0[2]
                         stacked.append(
                             f"t={turn} truth({sg(tdx)},{sg(tdy)}) map {truth1[0]} | "
-                            f"plan {'; '.join(row['plan'])} | {summary_line(moves)}")
+                            f"plan {'; '.join(row['plan'])} | "
+                            f"{motion.prompt_line(odo.summary(), texts)}")
                     truth0 = truth1
     finally:
         motion.frame_shift = orig
@@ -297,6 +271,9 @@ def report(rows: list[dict]) -> None:
     mc = [r for r in rows if r["_cat"] == "map_change"]
     print(f"\n== map_change: {len(mc)} turns")
     print(f"  B cut detected {pct(sum(bool(r['b_cut']) for r in mc), len(mc))}")
+    read_as_move = [r for r in mc if not r["b_cut"] and cells(r["b_dx"], r["b_dy"]) != (0, 0)]
+    print(f"  B nonzero net movement without a cut (room change read as movement) "
+          f"{pct(len(read_as_move), len(mc))}")
     missed = [r for r in mc if not r["b_cut"]][:10]
     print("  up to 10 with no cut detected:")
     for r in missed:
@@ -365,7 +342,8 @@ def archive(args: argparse.Namespace) -> None:
             frames.append((rec.get("answer"), img))
     print(f"frames decoded: {len(frames)} (records without a frame skipped: {skipped})")
 
-    moves: list[Move] = []
+    odo = motion.Odometer()
+    texts = prompts.defaults()
     shares = {"none": 0, "cut": 0, "nonzero": 0}
     for i in range(1, len(frames)):
         # The move from frame i-1 to frame i was caused by the answer recorded with frame i-1.
@@ -380,11 +358,11 @@ def archive(args: argparse.Namespace) -> None:
             m = Move(s[0], s[1], abs(s[0]) + abs(s[1]), False)
         if (m.dx, m.dy) != (0, 0) and cells(m.dx, m.dy) != (0, 0):
             shares["nonzero"] += 1
-        moves.append(m)
+        odo.add(m, None)
         if i <= args.show:
-            print(f"t={i} presses={press_labels(frames[i - 1][0])} | {summary_line(moves)}")
+            print(f"t={i} presses={press_labels(frames[i - 1][0])} | {motion.prompt_line(odo.summary(), texts)}")
 
-    n = len(moves)
+    n = max(len(frames) - 1, 0)
     print(f"\npairs: {n}")
     print(f"share None (flat frame, no position): {pct(shares['none'], n)}")
     print(f"share cut (peak below MIN_PEAK={motion.MIN_PEAK}): {pct(shares['cut'], n)}")
