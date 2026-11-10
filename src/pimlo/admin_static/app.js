@@ -853,23 +853,18 @@
   const RUN_SETTINGS = [
     { name: "memory_diffs", label: "Memory changes", helper: "Memory changes shown to pimlo each turn" },
     { name: "affordances", label: "Button effects", helper: "What each button did on this screen before, shown to pimlo" },
-    { name: "rules_reminder", label: "Rules on new screens", helper: "On a screen pimlo has never seen, its rules are quoted before it chooses" },
-    { name: "goal_staleness", label: "Stale goal nudge", helper: "After 3 stuck spells under one goal, pimlo is asked to pick a different goal" },
+    { name: "goal_staleness", label: "Stale goal line", helper: "After pimlo is stuck several times under one goal, the turn prompt states how long the goal has held and how often it was stuck" },
     { name: "repeat_presses", label: "Repeat presses", helper: "pimlo may repeat a press up to 16 times; repeats stop when the screen stops changing" },
-    { name: "contradiction_marks", label: "Contradiction marks", helper: "Notebook entries naming a button that did nothing on this screen 5+ times get a note saying so" },
-    { name: "affordance_untried_first", label: "Untried buttons first", helper: "The button-effects line leads with untried buttons and counts, without naming, the presses that did nothing" },
     { name: "movement_summary", label: "Movement summary", helper: "The turn prompt says how far the view scrolled, in grid cells, over the last 10 turns and since the goal was set" },
-    { name: "forced_explore", label: "Forced exploration (owner review)", helper: "After every 4th turn on one screen, the harness taps one button pimlo has not pressed on its own there; it can make choices pimlo did not intend" },
     { name: "button_labels_note", label: "Button names are labels", helper: "The brief says button names are only labels, so each button should be tested" },
     { name: "show_removed", label: "Recently removed entries", helper: "Under the notebook, pimlo sees the last 5 entries that left it, how and when" },
     { name: "halve_keeps_start", label: "Halving keeps 2 votes", helper: "A stuck halving never lowers a notebook entry below the 2 votes it started with" },
-    { name: "facts_location", label: "Fact: location", helper: "The turn prompt states the area name and position, read from the game's memory" },
-    { name: "facts_party", label: "Fact: party", helper: "The turn prompt states the lead creature's species, level and HP, and the party size" },
+    { name: "facts_location", label: "Fact: location", helper: "The turn prompt states the area id and position, read from the game's memory" },
     { name: "facts_player_marker", label: "Fact: which figure is pimlo", helper: "The turn prompt names the grid cell of the figure pimlo controls, and which way it faces" },
+    { name: "facts_entities", label: "Fact: entities", helper: "The turn prompt lists the entities the game keeps (for example party members) with their stats" },
+    { name: "facts_counters", label: "Fact: counters", helper: "The turn prompt states the counters the game keeps, such as money or a battle flag" },
     { name: "facts_dwell", label: "Fact: time in this area", helper: "The turn prompt says how long pimlo has been in this area and which positions it stood on over its last 200 turns" },
-    { name: "facts_money", label: "Fact: money", helper: "The turn prompt states pimlo's money" },
-    { name: "facts_badges", label: "Fact: badges", helper: "The turn prompt states how many badges pimlo holds" },
-    { name: "facts_battle", label: "Fact: battle state", helper: "The turn prompt says whether pimlo is in a battle, and which kind" },
+    { name: "facts_names", label: "Fact names", helper: "Names the game supplies (areas, entities, stats, counters) replace neutral ids such as \"area 38\" in the facts above" },
   ];
   const settingId = (name) => "set-" + name.replace(/_/g, "-");  // memory_diffs -> set-memory-diffs (unchanged id)
 

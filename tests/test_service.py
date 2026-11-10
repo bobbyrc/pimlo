@@ -380,7 +380,7 @@ def test_list_prompts_shape_and_defaults(tmp_path):
     rows = _prompt_svc(tmp_path).list_prompts()
     assert len(rows) == len(prompts.REGISTRY)
     assert set(rows[0]) == {"id", "title", "description", "placeholders", "default", "text", "overridden", "error"}
-    assert rows[0]["id"] == "player_brief" and rows[0]["placeholders"] == ["buttons", "fps", "memory"]
+    assert rows[0]["id"] == "player_brief" and rows[0]["placeholders"] == ["buttons", "fps", "memory", "grid_px"]
     assert all(r["overridden"] is False and r["text"] == r["default"] for r in rows)
 
 
@@ -394,7 +394,7 @@ def test_list_prompts_reports_broken_override_error(tmp_path):
 
 def test_set_prompt_writes_override_and_logs_without_text(tmp_path):
     svc = _prompt_svc(tmp_path)
-    text = "Rules for {buttons} at {fps} fps, {memory} edited."
+    text = "Rules for {buttons} at {fps} fps, {memory} edited, grid {grid_px}."
     svc.set_prompt("player_brief", text)
     assert prompts.get_text(tmp_path, "player_brief") == text
     row = next(r for r in svc.list_prompts() if r["id"] == "player_brief")
@@ -412,7 +412,7 @@ def test_set_prompt_missing_placeholder_raises_and_logs_nothing(tmp_path):
 
 def test_reset_prompt_removes_override_and_logs_reset(tmp_path):
     svc = _prompt_svc(tmp_path)
-    svc.set_prompt("player_brief", "Edited {buttons} {fps} {memory}")
+    svc.set_prompt("player_brief", "Edited {buttons} {fps} {memory} {grid_px}")
     svc.reset_prompt("player_brief")
     row = next(r for r in svc.list_prompts() if r["id"] == "player_brief")
     assert row["overridden"] is False and row["text"] == row["default"]
@@ -432,16 +432,16 @@ def test_unknown_prompt_id_raises_and_logs_nothing(tmp_path):
 
 def test_run_settings_default_in_status_and_flip_is_saved_and_logged(tmp_path):
     svc = _prompt_svc(tmp_path)
-    assert svc.status()["settings"] == {"memory_diffs": True, "affordances": True, "rules_reminder": False, "goal_staleness": True, "repeat_presses": True, "contradiction_marks": False, "affordance_untried_first": False, "movement_summary": False, "forced_explore": False, "button_labels_note": False, "show_removed": False, "halve_keeps_start": False, "facts_location": True, "facts_party": True, "facts_player_marker": True, "facts_dwell": True, "facts_money": False, "facts_badges": False, "facts_battle": False}
-    assert svc.set_run_setting("memory_diffs", False) == {"memory_diffs": False, "affordances": True, "rules_reminder": False, "goal_staleness": True, "repeat_presses": True, "contradiction_marks": False, "affordance_untried_first": False, "movement_summary": False, "forced_explore": False, "button_labels_note": False, "show_removed": False, "halve_keeps_start": False, "facts_location": True, "facts_party": True, "facts_player_marker": True, "facts_dwell": True, "facts_money": False, "facts_badges": False, "facts_battle": False}
+    assert svc.status()["settings"] == {"memory_diffs": True, "affordances": True, "goal_staleness": True, "repeat_presses": True, "movement_summary": False, "button_labels_note": False, "show_removed": False, "halve_keeps_start": False, "facts_location": False, "facts_player_marker": False, "facts_entities": False, "facts_counters": False, "facts_dwell": False, "facts_names": False}
+    assert svc.set_run_setting("memory_diffs", False) == {"memory_diffs": False, "affordances": True, "goal_staleness": True, "repeat_presses": True, "movement_summary": False, "button_labels_note": False, "show_removed": False, "halve_keeps_start": False, "facts_location": False, "facts_player_marker": False, "facts_entities": False, "facts_counters": False, "facts_dwell": False, "facts_names": False}
     assert svc.status()["settings"]["memory_diffs"] is False
-    assert json.loads((tmp_path / "settings.json").read_text()) == {"memory_diffs": False, "affordances": True, "rules_reminder": False, "goal_staleness": True, "repeat_presses": True, "contradiction_marks": False, "affordance_untried_first": False, "movement_summary": False, "forced_explore": False, "button_labels_note": False, "show_removed": False, "halve_keeps_start": False, "facts_location": True, "facts_party": True, "facts_player_marker": True, "facts_dwell": True, "facts_money": False, "facts_badges": False, "facts_battle": False}
+    assert json.loads((tmp_path / "settings.json").read_text()) == {"memory_diffs": False, "affordances": True, "goal_staleness": True, "repeat_presses": True, "movement_summary": False, "button_labels_note": False, "show_removed": False, "halve_keeps_start": False, "facts_location": False, "facts_player_marker": False, "facts_entities": False, "facts_counters": False, "facts_dwell": False, "facts_names": False}
     assert _prompt_events(tmp_path) == [{"t": 1.0, "kind": "setting", "name": "memory_diffs", "value": False}]
 
 
 def test_affordances_setting_flip_is_saved_and_logged(tmp_path):
     svc = _prompt_svc(tmp_path)
-    assert svc.set_run_setting("affordances", False) == {"memory_diffs": True, "affordances": False, "rules_reminder": False, "goal_staleness": True, "repeat_presses": True, "contradiction_marks": False, "affordance_untried_first": False, "movement_summary": False, "forced_explore": False, "button_labels_note": False, "show_removed": False, "halve_keeps_start": False, "facts_location": True, "facts_party": True, "facts_player_marker": True, "facts_dwell": True, "facts_money": False, "facts_badges": False, "facts_battle": False}
+    assert svc.set_run_setting("affordances", False) == {"memory_diffs": True, "affordances": False, "goal_staleness": True, "repeat_presses": True, "movement_summary": False, "button_labels_note": False, "show_removed": False, "halve_keeps_start": False, "facts_location": False, "facts_player_marker": False, "facts_entities": False, "facts_counters": False, "facts_dwell": False, "facts_names": False}
     assert svc.status()["settings"]["affordances"] is False
     assert _prompt_events(tmp_path) == [{"t": 1.0, "kind": "setting", "name": "affordances", "value": False}]
 

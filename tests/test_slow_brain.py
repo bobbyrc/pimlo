@@ -662,47 +662,17 @@ def _goal_notebook(goal="find the exit"):
     return notebook
 
 
-def test_rules_reminder_on_new_screen_quotes_the_rules():
-    text = "\n\n".join(build_sections(inp(screen_visit=_new_screen())))
-    assert "Choices on a new screen can be permanent" in text
-    assert "follow your rules: Whenever the game asks for a name, use pimlo." in text
-
-
-def test_rules_reminder_absent_on_seen_or_no_screen_or_switched_off():
-    from pimlo.screens import Visit
-    for kw in ({"screen_visit": Visit(False, 2, 3, 0)}, {"screen_visit": None}, {}):
-        assert "Choices on a new screen" not in "\n\n".join(build_sections(inp(**kw)))
-    text = "\n\n".join(build_sections(inp(screen_visit=_new_screen()), None, True, True, False))
-    assert "Choices on a new screen" not in text
-
-
-def test_rules_reminder_falls_back_when_override_brief_has_no_rules_heading():
-    texts = prompts.defaults()
-    texts["player_brief"] = "You are pimlo. No rules heading here."
-    text = "\n\n".join(build_sections(inp(screen_visit=_new_screen()), texts))
-    assert "follow your rules: the RULES section of your instructions" in text
-
-
-def test_rules_reminder_fills_placeholders_in_override_brief_rules():
-    texts = prompts.defaults()
-    texts["player_brief"] = "You are pimlo.\n\nRULES\nUse only {buttons}.\n\nReply in JSON."
-    text = "\n\n".join(build_sections(inp(screen_visit=_new_screen()), texts))
-    assert "follow your rules: Use only A," in text
-    assert "{buttons}" not in text
-
-
 def test_goal_stale_line_after_repeated_trips():
     text = "\n\n".join(build_sections(inp(notebook=_goal_notebook(), goal_trips=3, goal_age=40)))
-    assert ('Your goal "find the exit" has not changed in 40 turns, and you have been stuck 3 times under it.'
+    assert ('Your goal "find the exit" has been the same for 40 turns, and you have been stuck 3 times under it.'
             in text)
-    assert '{"op": "goal", "text": "..."}' in text
 
 
 def test_goal_stale_line_absent_below_threshold_without_goal_or_switched_off():
-    assert "has not changed in" not in "\n\n".join(build_sections(inp(notebook=_goal_notebook(), goal_trips=2)))
-    assert "has not changed in" not in "\n\n".join(build_sections(inp(goal_trips=5)))
-    text = "\n\n".join(build_sections(inp(notebook=_goal_notebook(), goal_trips=3), None, True, True, True, False))
-    assert "has not changed in" not in text
+    assert "has been the same for" not in "\n\n".join(build_sections(inp(notebook=_goal_notebook(), goal_trips=2)))
+    assert "has been the same for" not in "\n\n".join(build_sections(inp(goal_trips=5)))
+    text = "\n\n".join(build_sections(inp(notebook=_goal_notebook(), goal_trips=3), None, True, True, False))
+    assert "has been the same for" not in text
 
 
 def _motion():
@@ -743,7 +713,7 @@ def test_take_turn_movement_switch_default_off_then_on(tmp_path):
     assert "Your view moved over your last" in rec.users[-1]
 
 
-def test_take_turn_honours_rules_reminder_and_goal_staleness_switches(tmp_path):
+def test_take_turn_honours_goal_staleness_switch(tmp_path):
     from pimlo import run_settings
 
     class UserRecorder(Fake):
@@ -757,91 +727,19 @@ def test_take_turn_honours_rules_reminder_and_goal_staleness_switches(tmp_path):
 
     rec = UserRecorder()
     turn = inp(screen_visit=_new_screen(), notebook=_goal_notebook(), goal_trips=3, goal_age=40, run_dir=tmp_path)
-    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)  # defaults: reminder off, stale goal on
-    assert "Choices on a new screen" not in rec.users[-1] and "has not changed in 40" in rec.users[-1]
-    run_settings.save(tmp_path, "rules_reminder", True)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)  # default: stale goal on
+    assert "has been the same for 40" in rec.users[-1]
     run_settings.save(tmp_path, "goal_staleness", False)
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
-    assert "Choices on a new screen" in rec.users[-1]
-    assert "has not changed in" not in rec.users[-1]
+    assert "has been the same for" not in rec.users[-1]
 
 
-def _contra_stats(nothing=6):
-    from pimlo.affordances import ActionStats
-    return [ActionStats("SELECT", {"new": 0, "other": 0, "changed": 0, "nothing": nothing}, 1)]
-
-
-def _marks_notebook(lesson="SELECT confirms the choice"):
-    notebook = Notebook()
-    notebook.apply([{"op": "add", "kind": "lesson", "text": lesson},
-                    {"op": "add", "kind": "place", "text": "A dialogue box at the bottom"}], 1.0)
-    return notebook
-
-
-def test_contradiction_marks_default_off_leave_the_notebook_alone():
-    text = "\n\n".join(build_sections(inp(notebook=_marks_notebook(), affordances=_contra_stats())))
-    assert "l1 [2] SELECT confirms the choice ()" in text
-    assert "(on this screen:" not in text
-
-
-def test_contradiction_marks_on_note_only_the_entry_naming_the_button():
-    text = "\n\n".join(build_sections(inp(notebook=_marks_notebook(), affordances=_contra_stats()),
-                                     contradiction_marks=True))
-    assert "l1 [2] SELECT confirms the choice () (on this screen: SELECT → nothing changed 6×)" in text
-    assert "p1 [2] A dialogue box at the bottom ()" in text
-    assert "A dialogue box at the bottom () (" not in text
-
-
-def test_contradiction_marks_need_the_affordance_switch_and_stats():
-    text = "\n\n".join(build_sections(inp(notebook=_marks_notebook(), affordances=_contra_stats()),
-                                     affordances=False, contradiction_marks=True))
-    assert "(on this screen:" not in text
-    text = "\n\n".join(build_sections(inp(notebook=_marks_notebook(), affordances=_contra_stats(nothing=4)),
-                                     contradiction_marks=True))
-    assert "(on this screen:" not in text
-
-
-def test_contradiction_mark_for_the_button_with_most_nothing_presses_only_once():
-    from pimlo.affordances import ActionStats
-    stats = [ActionStats("SELECT", {"new": 0, "other": 0, "changed": 0, "nothing": 6}, 1),
-             ActionStats("DOWN", {"new": 0, "other": 0, "changed": 0, "nothing": 9}, 2)]
-    text = "\n\n".join(build_sections(inp(notebook=_marks_notebook("SELECT and DOWN both do nothing here"),
-                                          affordances=stats), contradiction_marks=True))
-    line = next(p for p in text.split("\n") if p.startswith("l1 "))
-    assert line.count("(on this screen:") == 1
-    assert "(on this screen: DOWN → nothing changed 9×)" in line
-
-
-def test_untried_first_line_leads_with_untried_buttons_and_hides_the_nothing_only_press():
-    from pimlo.affordances import ActionStats
-    stats = [ActionStats("SELECT", {"new": 0, "other": 0, "changed": 0, "nothing": 6}, 1),
-             ActionStats("UP", {"new": 1, "other": 0, "changed": 0, "nothing": 0}, 2)]
-    text = "\n\n".join(build_sections(inp(affordances=stats), untried_first=True))
-    line = next(p for p in text.split("\n\n") if p.startswith("On this screen before (this run)"))
-    assert line.startswith("On this screen before (this run): buttons not pressed on their own here yet: "
-                           "A, B, START, DOWN, LEFT, RIGHT. What your other presses from here led to: ")
-    assert "Press sets you sent from here that changed nothing: 1." in line
-    assert "SELECT" not in line
-
-
-def test_untried_first_off_keeps_the_old_line():
+def test_affordance_line_default_wording():
     from pimlo.affordances import ActionStats
     stats = [ActionStats("SELECT", {"new": 0, "other": 0, "changed": 0, "nothing": 6}, 1)]
     text = "\n\n".join(build_sections(inp(affordances=stats)))
     assert "On this screen before (what each set of presses you sent from here led to, this run): " \
         "SELECT → nothing changed 6×. Buttons not pressed on their own on this screen yet: " in text
-
-
-def test_take_turn_sends_contradiction_sentence_only_when_switched_on(tmp_path):
-    from pimlo.brief import _CONTRADICTION_SENTENCE
-    rec = RecordFake({"thought": "x", "presses": []})
-    turn = inp(run_dir=tmp_path, affordances=_contra_stats(), notebook=_marks_notebook())
-    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
-    assert _CONTRADICTION_SENTENCE not in rec.systems[-1]
-    (tmp_path / "settings.json").write_text('{"contradiction_marks": true}')
-    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
-    assert _CONTRADICTION_SENTENCE in rec.systems[-1]
-    assert "(on this screen: SELECT → nothing changed 6×)" in rec.users[-1]
 
 
 def test_turn_line_shows_repeat_outcomes_after_the_buttons():
@@ -851,19 +749,8 @@ def test_turn_line_shows_repeat_outcomes_after_the_buttons():
             "expected: expect 0 | screen changed after: yes | notebook: -") in text
 
 
-def test_turn_line_shows_the_harness_tap_after_the_presses():
-    text, _ = build_prompt(inp(recent_turns=[_turn(0, buttons=["UP"], explore="START")]))
-    assert ("- pressed: UP (then the harness pressed START once, because you had stayed on this screen "
-            "without pressing START on its own) | expected: expect 0 | screen changed after: yes | notebook: -") in text
-
-
-def test_turn_line_without_explore_is_unchanged():
-    text, _ = build_prompt(inp(recent_turns=[_turn(0, buttons=["UP"], explore="")]))
-    assert "- pressed: UP | expected: expect 0 | screen changed after: yes | notebook: -" in text
-
-
-def test_take_turn_forced_explore_and_labels_switches_default_off_then_on(tmp_path):
-    from pimlo.brief import _EXPLORE_SENTENCE, _LABELS_SENTENCE
+def test_take_turn_button_labels_switch_default_off_then_on(tmp_path):
+    from pimlo.brief import _LABELS_SENTENCE
 
     class SystemRecorder(Fake):
         def __init__(self):
@@ -877,11 +764,10 @@ def test_take_turn_forced_explore_and_labels_switches_default_off_then_on(tmp_pa
     rec = SystemRecorder()
     turn = inp(run_dir=tmp_path)
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
-    assert _EXPLORE_SENTENCE not in rec.systems[-1] and _LABELS_SENTENCE not in rec.systems[-1]
-    run_settings.save(tmp_path, "forced_explore", True)
+    assert _LABELS_SENTENCE not in rec.systems[-1]
     run_settings.save(tmp_path, "button_labels_note", True)
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
-    assert _EXPLORE_SENTENCE in rec.systems[-1] and _LABELS_SENTENCE in rec.systems[-1]
+    assert _LABELS_SENTENCE in rec.systems[-1]
 
 
 def test_turn_line_without_repeats_is_unchanged():
@@ -923,6 +809,9 @@ OP = [{"op": "goal", "text": "g"}]
 @pytest.mark.parametrize("key, canon, value", [
     ("notebook-op", "notebook", OP), ("notebook_op", "notebook", OP), ("expectates", "expect", "e"),
     ("expect-screen-changed", "expect", "e"), ("Thought", "thought", "t"), (" presses ", "presses", []),
+    ("notebook_ops", "notebook", OP), ("notes", "notebook", OP), ("expect_screen_changed", "expect", "e"),
+    ("expected", "expect", "e"), ("expectation", "expect", "e"), ("press", "presses", []),
+    ("thoughts", "thought", "t"), ("reads", "read", []), ("replies", "reply", "r"),
 ])
 def test_parse_accepts_misspelled_key_names(key, canon, value):
     data = {"thought": "t", "presses": []}
@@ -930,7 +819,8 @@ def test_parse_accepts_misspelled_key_names(key, canon, value):
     data[key] = value
     d = parse(data, Notebook(), BUTTONS)
     assert not any("unknown field" in p for p in d.problems)
-    assert {"notebook": d.ops, "expect": d.expect, "thought": d.thought, "presses": d.presses}[canon] == value
+    assert {"notebook": d.ops, "expect": d.expect, "thought": d.thought, "presses": d.presses, "read": d.reads,
+            "reply": d.reply}[canon] == value
 
 
 def test_parse_misspelled_notebook_and_expect_are_read():
@@ -938,6 +828,23 @@ def test_parse_misspelled_notebook_and_expect_are_read():
               Notebook(), BUTTONS)
     assert d.ops == [{"op": "goal", "text": "g"}] and d.expect == "e"
     assert not any("unknown field" in p for p in d.problems)
+
+
+def test_repaired_key_is_reported_as_read_as():
+    d = parse({"thought": "t", "presses": [], "expected": "e"}, Notebook(), BUTTONS)
+    assert d.expect == "e" and d.problems == ["field 'expected' read as 'expect'"]
+
+
+def test_repair_reads_near_misses_and_refuses_unrelated_keys():
+    from pimlo.slow_brain import _repair
+    assert _repair("raed") == "read"
+    assert _repair("mood") is None
+    assert _repair("xyz") is None
+
+
+def test_parse_reports_unrelated_key_as_unknown():
+    d = parse({"thought": "t", "presses": [], "xyz": 1}, Notebook(), BUTTONS)
+    assert d.problems == ["unknown field 'xyz' ignored; use: thought, presses, expect, notebook, read, reply"]
 
 
 def test_parse_reports_unknown_key_once():

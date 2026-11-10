@@ -1,4 +1,4 @@
-"""Slow brain: one observation plus the bot's own notebook -> one Bonsai call -> a parsed decision.
+"""Slow brain: one observation plus the bot's own notebook -> one planner call -> a parsed decision.
 
 Generic method text only; knows nothing about any game. A bad answer item is dropped and reported
 back in `problems` (fed into the next prompt); a failed call yields an empty decision, never raises.
@@ -16,14 +16,13 @@ from pathlib import Path
 from pimlo import game_facts, prompts, run_settings
 from pimlo.screens import Visit, prompt_line
 from pimlo.motion import MotionSummary, prompt_line as motion_line
-from pimlo.affordances import ActionStats, contradicted, prompt_line as affordance_line, prompt_line_untried_first as affordance_line_untried_first
-from pimlo.brief import (RULES_FALLBACK, player_brief, rules_section, without_affordances, without_button_labels_note,
-                         without_contradiction_marks, without_forced_explore, without_game_facts, without_memory_diffs,
-                         without_movement_summary, without_repeat, without_show_removed)
+from pimlo.affordances import ActionStats, prompt_line as affordance_line
+from pimlo.brief import (GRID_PX, player_brief, without_affordances, without_button_labels_note, without_game_facts,
+                         without_memory_diffs, without_movement_summary, without_repeat, without_show_removed)
 from pimlo.buttons import Press
 from pimlo.game_facts import DwellSummary
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
-from pimlo.notebook import BUTTONS, MAX_PRESSES, READABLE, Notebook, _press, named_buttons, parse_address
+from pimlo.notebook import BUTTONS, MAX_PRESSES, READABLE, Notebook, _press, parse_address
 from pimlo.planner_client import PlannerClient, PlannerError, ReplyCutOff
 from pimlo.runtime import FPS
 from pimlo.screen import grid_png
@@ -33,15 +32,11 @@ MAX_REPLY_TOKENS = 1024  # longest valid reply in 6,558 bench replies: 720 token
 CUT_OFF_TAIL_CHARS = 1000  # end of a cut-off reply's streamed text kept in the archived answer, to show what a runaway repeats
 MAX_RECENT_TURNS = 6
 PRESS_HISTORY_TURNS = 50  # recent turns kept for the press counts line
-GOAL_STALE_TRIPS = 3  # stuck trips under one goal topic before the turn prompt asks for a new goal (docs: fires at turn 35-126 in every live fixation stretch, later in productive goals)
+GOAL_STALE_TRIPS = 3  # stuck trips under one goal topic before the turn prompt states how long the goal has held (docs: fires at turn 35-126 in every live fixation stretch, later in productive goals)
 MAX_OPERATOR_HISTORY = 8
 MAX_HISTORY_CHARS = 300
 SYSTEM = player_brief(BUTTONS, FPS)
 KEYS = ("thought", "presses", "expect", "notebook", "read", "reply")
-# misspellings the model actually sent (benchmark: 49 of 55 escalation replies); each maps to a KEYS name
-_KEY_ALIASES = {"notebook_op": "notebook", "notebook_ops": "notebook", "notes": "notebook", "expectates": "expect",
-                "expect_screen_changed": "expect", "expected": "expect", "expectation": "expect", "press": "presses",
-                "thoughts": "thought", "reads": "read", "replies": "reply"}
 _PRESS_ITEM = {"anyOf": [
     {"type": "object", "properties": {
         "buttons": {"type": "array", "items": {"type": "string", "enum": ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START", "SELECT"]}},
@@ -116,7 +111,6 @@ class Turn:
     notebook: list[str]  # describe_op strings of the ops sent that turn
     goal: str = ""  # the notebook goal after this turn's ops
     repeats: tuple[str, ...] = ()  # repeat outcomes of this turn's presses (buttons.repeat_note), filled in at the next turn
-    explore: str = ""  # the button the harness tapped after this turn's presses (run setting forced_explore); "" = none
 
 
 @dataclass
@@ -141,7 +135,7 @@ class TurnInput:
     goal_age: int = 0  # turns under the current goal topic (StuckFlag.goal_age)
     goal_trips: int = 0  # stuck trips under the current goal topic (StuckFlag.goal_trips)
     motion: MotionSummary | None = None  # the view's movement over recent turns (motion.Odometer.summary); None = no line
-    game_facts: list[dict] = field(default_factory=list)  # the game's facts [{"key", "label", "value"}] (probe "facts"); each shown while run setting facts_<key> is on
+    game_facts: list[dict] = field(default_factory=list)  # the game plug-in's typed fact records (probe "facts"; see game_facts); each shown while run setting facts_<key> is on
     dwell: DwellSummary | None = None  # time and positions in the current area (game_facts.Dwell.summary); shown while facts_dwell is on
 
 
@@ -170,8 +164,6 @@ def _turn_line(t: Turn, texts: dict[str, str]) -> str:
     pressed = ", ".join(t.buttons) or "-"
     if t.repeats:
         pressed += " (" + "; ".join(t.repeats) + ")"
-    if t.explore:
-        pressed += " " + prompts.fill(texts["turn_explore"], {"button": t.explore})
     # old thought left out: the model copied it instead of reading the screen (docs/measurements/2026-11-thought-lag.md)
     return prompts.fill(texts["turn_line"], {
         "pressed": pressed,
@@ -202,36 +194,18 @@ def _press_counts(turns: list[Turn]) -> str:
     return line
 
 
-def _contradiction_marks(inp: TurnInput, texts: dict[str, str]) -> dict[str, str] | None:
-    """{entry id: mark} for notebook entries whose text names a button that did nothing on this screen (affordances.contradicted);
-    one mark per entry, for its named button with the most "nothing changed" presses (first in BUTTONS order on a tie). None if none."""
-    bad = contradicted(inp.affordances or [], BUTTONS)
-    if not bad:
-        return None
-    marks = {}
-    for e in inp.notebook.entries.values():
-        hit = [b for b in named_buttons(e.text, BUTTONS) if b in bad]
-        if hit:
-            b = max(hit, key=lambda x: bad[x])
-            marks[e.id] = prompts.fill(texts["turn_contradiction_mark"], {"button": b, "count": str(bad[b])})
-    return marks or None
-
-
 def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_diffs: bool = True,
-                   affordances: bool = True, rules_reminder: bool = True, goal_staleness: bool = True,
-                   contradiction_marks: bool = False, untried_first: bool = False,
+                   affordances: bool = True, goal_staleness: bool = True,
                    movement_summary: bool = False, facts_on: frozenset[str] = frozenset(),
-                   show_removed: bool = False) -> list[str]:
+                   show_removed: bool = False, facts_names: bool = False) -> list[str]:
     """The turn prompt as up to three groups (operator, notebook, the rest), each joined by a blank line.
     memory_diffs=False leaves out the memory bytes that changed (an admin-page switch).
     affordances=False leaves out the "on this screen before" line (an admin-page switch).
-    rules_reminder=False leaves out the RULES quote on new screens (an admin-page switch).
     goal_staleness=False leaves out the "goal has not changed" line (an admin-page switch).
-    contradiction_marks=True notes, on notebook entries naming a button that did nothing here 5+ times, that it did (needs affordances).
-    untried_first=True words the affordance line with untried buttons first and failed press sets counted, not named.
     movement_summary=True adds the view movement line (an admin-page switch).
     show_removed=True lists the last 5 entries that left the notebook, under it (an admin-page switch).
-    facts_on: the fact keys whose run setting facts_<key> is on; their game facts (and the time-here line for "dwell") are shown as one block."""
+    facts_on: the fact keys whose run setting facts_<key> is on; their game facts (and the time-here line for "dwell") are shown as one block.
+    facts_names: show the names the game supplies instead of neutral ids."""
     texts = prompts.defaults() if texts is None else texts
     parts = []
     latest = bool(inp.operator_latest) and not inp.operator_new  # shown above; its history entry is dropped
@@ -254,8 +228,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
                          for w, t in history[-MAX_OPERATOR_HISTORY:])
         parts.append(prompts.fill(texts["turn_operator_history"], {"history": hist}))
     op_end = len(parts)
-    marks = _contradiction_marks(inp, texts) if affordances and contradiction_marks else None
-    if rendered := inp.notebook.render(marks):
+    if rendered := inp.notebook.render():
         parts.append(prompts.fill(texts["turn_notebook"], {"notebook": rendered}))
     if show_removed and (removed := inp.notebook.removed_lines()):
         parts.append(prompts.fill(texts["turn_removed"], {"removed": removed}))
@@ -276,19 +249,12 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     parts.append(prompts.fill(texts["turn_screen_changed"], {"changed": "yes" if inp.screen_changed else "no"}))
     if inp.screen_visit is not None:
         parts.append(prompt_line(inp.screen_visit, texts))
-    if facts_on and (facts := game_facts.prompt_block(inp.game_facts, inp.dwell, facts_on, texts)):
+    if facts_on and (facts := game_facts.prompt_block(inp.game_facts, inp.dwell, facts_on, facts_names, texts)):
         parts.append(facts)
     if movement_summary and inp.motion is not None:
         parts.append(motion_line(inp.motion, texts))
-    if rules_reminder and inp.screen_visit is not None and inp.screen_visit.new:
-        brief = prompts.fill(texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS)), "memory": READABLE})
-        rules = rules_section(brief) or RULES_FALLBACK
-        parts.append(prompts.fill(texts["turn_rules_reminder"], {"rules": rules}))
     if affordances and inp.affordances:
-        if untried_first:
-            line = affordance_line_untried_first(inp.affordances, BUTTONS, texts["turn_affordances_untried_first"])
-        else:
-            line = affordance_line(inp.affordances, BUTTONS, texts["turn_affordances"])
+        line = affordance_line(inp.affordances, BUTTONS, texts["turn_affordances"])
         if line is not None:
             parts.append(line)
     if inp.stuck:
@@ -307,7 +273,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
         parts.append(prompts.fill(texts["turn_reads"], {"reads": inp.read_results}))
     if inp.feedback:
         parts.append(prompts.fill(texts["turn_problems"], {"problems": "\n".join(inp.feedback)}))
-    parts.append(prompts.fill(texts["turn_closing"], {}))
+    parts.append(prompts.fill(texts["turn_closing"], {"grid_px": str(GRID_PX)}))
     groups = [parts[:op_end], parts[op_end:nb_end], parts[nb_end:]]
     return ["\n\n".join(g) for g in groups if g]
 
@@ -416,22 +382,49 @@ class _PressWatcher:
             self.on_presses(list(self.presses))
 
 
+def _prefix_len(a: str, b: str) -> int:
+    n = 0
+    for x, y in zip(a, b):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
+def _edit_distance(a: str, b: str) -> int:
+    """Levenshtein distance."""
+    prev = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        cur = [i]
+        for j, y in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
+        prev = cur
+    return prev[-1]
+
+
+def _repair(n: str) -> str | None:
+    """The one reply key that n is a near miss of (sharing its first 4 letters, or within 2 edits), else None."""
+    hits = {k for k in KEYS if _prefix_len(n, k) >= 4 or _edit_distance(n, k) <= 2}
+    return hits.pop() if len(hits) == 1 else None
+
+
 def _key_name(k) -> str | None:
     if not isinstance(k, str):
         return None
     n = re.sub(r"[\s\-]+", "_", k.strip().lower())
-    return _KEY_ALIASES.get(n, n)
+    return n if n in KEYS else _repair(n)
 
 
 def normalise_keys(data: dict, problems: list[str]) -> dict:
-    """Maps misspelled top-level keys ("notebook-op", "Expect ") to KEYS; an exact key always wins, and unknown keys are reported."""
+    """Maps near-miss top-level keys ("notebook-op", "Expect ", "expected") to KEYS and reports each repair; an exact key always wins, and unknown keys are reported."""
     out = {k: v for k, v in data.items() if k in KEYS}
     for k, v in data.items():
         if k in KEYS:
             continue
         n = _key_name(k)
-        if n in KEYS and n not in out:
+        if n is not None and n not in out:
             out[n] = v
+            problems.append(f"field {k!r} read as {n!r}")
         else:
             problems.append(f"unknown field {k!r} ignored; use: {', '.join(KEYS)}")
     return out
@@ -487,35 +480,32 @@ class SlowBrain:
         client.model = model
         texts, prompt_problems = prompts.effective_texts(getattr(self.settings, "data_dir", None))
         system = self.system if self.system is not None else prompts.fill(
-            texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS)), "memory": READABLE})
+            texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS)), "memory": READABLE,
+                                    "grid_px": str(GRID_PX)})
         settings = run_settings.load(inp.run_dir)  # read every turn: the admin switches apply next turn
         memory_diffs, affordances = settings["memory_diffs"], settings["affordances"]
-        rules_reminder, goal_staleness = settings["rules_reminder"], settings["goal_staleness"]
-        contradiction_marks, untried_first = settings["contradiction_marks"], settings["affordance_untried_first"]
+        goal_staleness = settings["goal_staleness"]
         movement_summary = settings["movement_summary"]
         show_removed = settings["show_removed"]
         facts_on = game_facts.enabled(settings)
+        facts_names = game_facts.names_on(settings)
         if not memory_diffs:
             system = without_memory_diffs(system)
         if not affordances:
             system = without_affordances(system)
         if not settings["repeat_presses"]:
             system = without_repeat(system)
-        if not (affordances and contradiction_marks):
-            system = without_contradiction_marks(system)
         if not movement_summary:
             system = without_movement_summary(system)
-        if not settings["forced_explore"]:
-            system = without_forced_explore(system)
         if not settings["button_labels_note"]:
             system = without_button_labels_note(system)
         if not facts_on:
             system = without_game_facts(system)
         if not show_removed:
             system = without_show_removed(system)
-        sections = build_sections(inp, texts, memory_diffs, affordances, rules_reminder, goal_staleness,
-                                  contradiction_marks=contradiction_marks, untried_first=untried_first,
-                                  movement_summary=movement_summary, facts_on=facts_on, show_removed=show_removed)
+        sections = build_sections(inp, texts, memory_diffs, affordances, goal_staleness,
+                                  movement_summary=movement_summary, facts_on=facts_on, show_removed=show_removed,
+                                  facts_names=facts_names)
         text = "\n\n".join(sections)
         prompt = {"t": time.time(), "system": system, "user": text}
         png = grid_png(inp.obs.frame)

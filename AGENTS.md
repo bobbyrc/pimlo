@@ -9,14 +9,17 @@ disagree, the spec wins and this file should be fixed.
 
 1. **The bot learns the game itself.** Nothing may set it up for success: no game names, maps,
    characters, strategies, RAM addresses or genre hints may reach a model. Game data lives only in
-   `src/pimlo/games/` and is never imported by product modules (`tests/test_no_game_knowledge.py`).
+   `src/pimlo/games/` and is never imported by product modules (`tests/test_no_game_knowledge.py`,
+   which also fails on game or genre words in brief.py, prompts.py, game_facts.py or notebook.py).
    **Facts carve-out (owner ruling 2026-11-10):** the game integration may supply plain facts about the
-   current state (area and position, party, which figure is the player, money, badges, battle state),
-   shown each turn as one "Game facts" block, each fact behind its own run setting `facts_<key>`; the
-   product adds a generic time-in-area line (`facts_dwell`). Facts describe; never strategies, solutions,
-   hints about what to do next, milestones or next goals. Product code still contains no game words: it
-   renders what the game's probe supplies (`src/pimlo/game_facts.py`). The end goal stays that the bot
-   works these out from the video, so every fact can be switched off.
+   current state (area and position, which figure is the player, the entities the game lists with their
+   stats, counters such as money, badges or a battle flag), shown each turn as one "Game facts" block, each fact behind its own run
+   setting `facts_<key>`; the product adds a generic time-in-area line (`facts_dwell`). The game's
+   probe returns typed records, never sentences; `src/pimlo/game_facts.py` writes every word the model
+   sees. Names the game supplies show only behind `facts_names`. All facts default off. Facts describe;
+   never strategies, solutions, hints about what to do next, milestones or next goals. Product code
+   still contains no game words. The end goal stays that the bot works these out from the video, so
+   every fact can be switched off.
 2. **Interface documentation is not game knowledge.** The models must be told they are playing a
    game, that the goal is to beat it, exactly how presses work, and every tool they can use (with
    examples). A model that cannot use its own tools from the prompt alone is a bug in the prompt.
@@ -34,20 +37,19 @@ disagree, the spec wins and this file should be fixed.
    action memory (for each screen fingerprint, what each turn's set of presses led to there: a new
    screen, another seen screen, a change on the same screen, or nothing; the prompt line also lists
    the buttons not pressed there yet; approved 2026-11-09 under the owner's overnight mandate,
-   toggleable). Under the overnight mandate (2026-11-10), toggleable generic aids are approved:
-   contradiction marks and the untried-first affordance wording (both per-run switches, default off:
-   the 2026-11-10 replay showed no benefit), repeat presses (a press may carry `"repeat": N`, run
-   until a repetition leaves the screen unchanged; approved 2026-11-10 under the overnight mandate,
-   behind the run setting `repeat_presses`), and the movement summary (how far the view scrolled, in
-   grid cells, over the last 10 turns and since the goal was set, measured from frames by phase
-   correlation; approved 2026-11-10 under the owner's overnight mandate, run setting
-   `movement_summary`, default off, for owner review). Anything else that helps the bot needs the
-   owner's approval.
-   **Owner review required (built default off, 2026-11-10):** the forced exploration tap (run setting `forced_explore`; see Gotchas, Forced exploration, and its RISK) and the button-labels brief sentence (`button_labels_note`).
+   toggleable). Under the overnight mandate (2026-11-10), toggleable generic aids are approved: repeat
+   presses (a press may carry `"repeat": N`, run until a repetition leaves the screen unchanged;
+   approved 2026-11-10 under the overnight mandate, behind the run setting `repeat_presses`), and the
+   movement summary (how far the view scrolled, in grid cells, over the last 10 turns and since the
+   goal was set, measured from frames by phase correlation; approved 2026-11-10 under the owner's
+   overnight mandate, run setting `movement_summary`, default off, for owner review). Anything else
+   that helps the bot needs the owner's approval.
+   **Owner review required (built default off, 2026-11-10):** the button-labels brief sentence
+   (`button_labels_note`).
    **The harness never issues inputs (owner ruling 2026-11-10):** the model presses every button.
-   `forced_explore` goes against this: it stays off and is not to be extended; its code stays until the
-   owner decides to remove it. **Game facts** (rule 1's carve-out, 2026-11-10) are approved, per-fact
-   switches `facts_*`: location, party, player marker and dwell on; money, badges and battle off.
+   `forced_explore` was deleted 2026-11-10. **Game facts** (rule 1's carve-out, 2026-11-10) are
+   approved, per-fact switches `facts_*` (location, player marker, entities, counters, dwell, names),
+   all off by default.
 7. **Models:** Bonsai 2 9B is the default slow brain. The escalation model is Gemma 4 26B
    (`google/gemma-4-26b-a4b-qat`, set by the owner), used when the bot is stuck twice in a row and on
    every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
@@ -99,7 +101,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     - lifecycle: `start, resume, snapshot, fatal`;
     - turns: `turn_start, turn, turn_failed, turn_discarded, escalate` (escalate has `reason` when it is `operator`);
     - fast layer: `fast, handback`;
-    - harness: `explore` (`button`, `turns`; the forced exploration tap, run setting `forced_explore`, owner review required);
+    - harness: `explore` (`button`, `turns`; old runs only; nothing writes it since 2026-11-10);
     - stuck flag and notebook: `stuck, notebook_drop`;
     - repeat presses: `repeat` (`buttons`, `of`, `ran`, `stopped`: unchanged|limit; one per repeat press, logged when it ends; logged only, the overlay ignores it).
     - admin commands: `command, command_failed, paused, resumed_play, run_switch, prompt_edit,
@@ -127,6 +129,8 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   as `Ruling Rn: what — why — cost if wrong`. Keep `tasks/todo.md` current and add to
   `tasks/lessons.md` after any correction from the owner.
 - Measurements and experiment results go in `docs/measurements/` with the exact command to rerun.
+- **Grid size:** the brief and closing line say "a faint grid every {grid_px} pixels", filled from
+  `brief.GRID_PX` (16). Temporary: the platform-profile refactor will derive it from the platform.
 
 ## Gotchas (each one cost time)
 
@@ -134,9 +138,12 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   returns HTTP 400 and `"low"/"medium"` are silently ignored (27B then took 20+ min per call).
 - **Response schema keys:** the slow-brain SCHEMA sets `additionalProperties: false` everywhere;
   without it the escalation model (gemma-4-26b) misspelled "notebook" and "expect" in 49 of 55
-  replies, and those turns silently lost their ops. `parse()` also maps near-miss keys
-  (`slow_brain.normalise_keys`) and reports each unknown key as a problem. A new reply field or
-  op key must be added to SCHEMA, or the model cannot send it
+  replies, and those turns silently lost their ops. `parse()` also repairs near-miss top-level keys
+  generically (`slow_brain.normalise_keys`): an unknown key that shares a 4-character prefix with
+  exactly one reply key, or is within edit distance 2 of exactly one, is read as that key and reported
+  as a problem line ("field 'expected' read as 'expect'"); other unknown keys are reported as
+  problems. The old per-model alias list is gone. A new reply field or op key must be added to
+  SCHEMA, or the model cannot send it
   (`docs/measurements/2026-11-move-and-see.md`). The constrained grammar also fixes key order:
   notebook ops are an anyOf of one schema per op (`slow_brain._NOTEBOOK_OP`), each listing only its
   own fields in writing order. One flat op object put "name" before "text" for every op, so an
@@ -220,14 +227,11 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   tripped. The exact hash still drives the "screen changed" yes/no. Every 200 turns under one goal
   topic also count as a trip (reason `goal`); a reworded goal (char-trigram cosine >= 0.45, the
   notebook's topic test) is the same topic, so rewording no longer restarts the count (2026-11-10).
-- **Rules reminder and stale goal** (added 2026-11-10 under the owner's overnight mandate; per-run
-  switches `rules_reminder` (default off) and `goal_staleness` (default on), pending review):
-  on a turn whose screen is new, the turn prompt quotes the brief's RULES paragraph (taken from the
-  effective brief, so an override applies; without a RULES heading it points at the section
-  instead). In a fresh run the 9B met the naming menu as a new screen and took a preset name that
-  same turn. `StuckFlag` counts stuck trips and turns under the current goal topic
-  (`goal_trips`, `goal_age`); from 3 trips on, every turn says how long the goal has held and asks
-  for a goal that aims at something different. Live fixation stretches reached 3 trips at turn
+- **Stale goal** (added 2026-11-10 under the owner's overnight mandate; per-run switch
+  `goal_staleness`, default on, pending review): `StuckFlag` counts stuck trips and turns under the
+  current goal topic (`goal_trips`, `goal_age`). From 3 trips on, every turn states only a fact:
+  `Your goal "…" has been the same for N turns, and you have been stuck M times under it.` The
+  prompt no longer advises a change of goal. Live fixation stretches reached 3 trips at turn
   35-126; productive goals at 93-200. The counters live in memory, so a restart resets them.
 - **Action memory** (`affordances.py`, `runs/<id>/affordances.json`): at each turn start the bot
   credits the presses that ran since the previous turn start (all sources) to the previous turn's
@@ -241,40 +245,26 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   "UP then SELECT → same screen, something changed 28×" (UP moved the cursor) next to "SELECT →
   nothing changed 70×", so SELECT read as tried and useful. The file format and key scheme are
   unchanged.
-- **Forced exploration** (owner review required; built default off, run setting `forced_explore`):
-  after every 4th consecutive turn on one screen (a "stay", matched by screen fingerprint within 4
-  bits), the harness appends one tap (held 8 frames) after the bot's own presses. The tap is a
-  button not pressed alone during this stay, the least-pressed one first, ties in button order. It
-  repeats every 4 turns until every button has been pressed alone there. No tap while the fast loop
-  is active or on discarded or failed turns. Logged as `explore`; constants `EXPLORE_EVERY` and
-  `EXPLORE_HOLD` in `bot.py`.
-  - **RISK:** a forced tap can make an irreversible choice the model never intended: an A on a
-    yes/no prompt or a name list picks an answer, and a B on a text-entry screen deletes typed
-    characters. Mistakes stand (rule 5), so this ships off for the owner to decide. On the
-    2026-11-10 night-bench data (the 663 simulated taps), 227 landed on turns whose thought matched
-    a broad keyword proxy (menu, option, confirm, question, "?"), mostly ordinary menus and
-    dialogue. A strict proxy (question, ask, choice, choose, name, naming, yes/no) flagged 15; read
-    one by one, 2 of those were A taps on a name-choice list (treatment turn 140, ARM3 turn 1022)
-    that would have picked a name the model had not chosen. The model never chose those names; they
-    would have stood.
-  - **Evidence:** at K=4 the bot itself pressed an untried button on 2-18% of its trip turns (turns
-    at dwell 4, 8, ...). At dwell 4 or more, a first-ever press of an untried button left the screen
-    43-68% of the time, versus 2-13% for turns that only repeated tried buttons. Offline, the rule
-    would have tapped the button that really ended the stay earlier in 58 of 126 clean exits, saving
-    about 1,400 of 5,778 turns (an optimistic proxy), with 663 taps. Emulator: one A or B tap
-    advanced ARM3's intro dialogue (the bot spent 74 turns there), while on treatment's stairs A, B
-    and SELECT did nothing. See `docs/measurements/2026-11-forced-exploration.md`.
-  - **Limits:** the tap runs in the same turn as the bot's presses, so the affordance memory records them together (e.g. "UP then B") and that turn gives no on-its-own evidence for UP; recording UP alone would credit B's effect to UP. A failed or discarded turn still uses up its slot (turn 4 failing means the next tap is at turn 8).
-- **Game facts** (`game_facts.py`; probe result keys `facts` and `xy`): the probe runs every 8 frames on
-  the game thread and the progress collector keeps the latest valid result's facts and (area id, x, y); a
-  turn shows them as they were at most 7 frames before its screenshot (after the 30-frame settle nothing
-  has moved). An invalid probe (game not started) or a probe disabled by an error shows no facts. A game
-  fact whose key has no `facts_<key>` run setting is never shown: a new fact needs an entry in
-  `run_settings.DEFAULTS` and a switch in `admin_static/app.js`. The dwell line counts turns since the
-  area id last changed and the positions over the last 200 of them; it lives in memory, so a restart
-  starts it again. The player marker reads the player sprite's screen position and is left out while
-  the sprite is not drawn (image index 0xFF, e.g. under the save menu) or in battle. Facts never feed the
-  stuck flag, action memory or anything else. Measurements: `docs/measurements/2026-11-game-facts.md`.
+- **Game facts** (`game_facts.py`; the game's probe result key `facts` is a list of typed records): the
+  probe runs every 8 frames on the game thread and the progress collector keeps the latest valid
+  result's facts and (area id, x, y); a turn shows them as they were at most 7 frames before its
+  screenshot (after the 30-frame settle nothing has moved). Record shapes: `location` {area, name?, x,
+  y}; `player_marker` {col, row, facing?}; `entities` {entities: [{id, name?, stats: [{name?, value,
+  max?}]}]}; `counters` {counters: [{name, value}]}. Role-playing concepts are data, not product words:
+  Pokémon Red supplies its party as entities with "level" and "HP" stats, and money, badges and "in
+  battle" (0 or 1) as counters; `tests/test_no_game_knowledge.py` bans party, creature, level, HP and
+  battle in product text. The probe never supplies sentences: `game_facts.py` writes every word the
+  model sees. Names the game supplies (area, entity, stat and counter names) appear only while
+  `facts_names` is on; otherwise they are neutral ids ("area 38", "entity 4 (stat 1: 5, stat 2:
+  20/20)", "counter 1"). A game with no plug-in gets no facts block and no errors. An invalid probe (game not
+  started) or a probe disabled by an error shows no facts. A fact whose key has no `facts_<key>` run
+  setting is never shown: a new fact needs an entry in `run_settings.DEFAULTS` and a switch in
+  `admin_static/app.js`. The dwell line ("Time in this area") is product code computed from the
+  plug-in's area id: it counts turns since the area id last changed and the positions over the last 200
+  of them; it lives in memory, so a restart starts it again, and with no plug-in it is left out. The
+  player marker reads the player sprite's screen position and is left out while the sprite is not drawn
+  (image index 0xFF, e.g. under the save menu) or in battle. Facts never feed the stuck flag, action
+  memory or anything else. Measurements: `docs/measurements/2026-11-game-facts.md`.
 - **Stream audio:** the game loop writes samples to `runs/<id>/audio.bin`; the streamer is the
   clock and writes exactly rate/fps samples per video frame through a writer thread (one thread
   writing both ffmpeg pipes can deadlock).
@@ -307,30 +297,24 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - If the current run's game isn't playable (missing ROM) or the pointer is broken, startup falls
     back to the newest playable run. Never let it crash-loop.
   - The run that is playing can't be archived.
-  - Per-run switches live in `runs/<id>/settings.json`. There are nineteen: `memory_diffs` (default
+  - Per-run switches live in `runs/<id>/settings.json`. There are fourteen: `memory_diffs` (default
     on: the turn prompt lists the memory bytes that changed) and `affordances` (default on: the
     turn prompt shows the "On this screen before" line; when off, the brief's sentences about it
     are removed too, `brief.AFFORDANCE_TEXT`; recording continues while it is off),
-    `rules_reminder` (default off: new screens quote the brief's RULES; a 10-vs-10 replay of the
-    naming turn showed no effect, `docs/measurements/2026-11-focus-shift.md`), `goal_staleness`
-    (default on: the stale-goal line), `repeat_presses` (default on: a press may carry
-    `repeat`; see the repeat-presses gotcha), `contradiction_marks` (default off; a 30-record replay showed no benefit,
-    docs/measurements/2026-11-evidence-over-belief.md: a notebook entry naming a
-    button that, pressed alone on this screen, did nothing 5+ times and never anything else gets the
-    note "(on this screen: X → nothing changed N×)"; the brief's sentence about it is removed while
-    off, `brief.CONTRADICTION_TEXT`) and `affordance_untried_first` (default off; no benefit in the
-    same replay, slightly more presses of the failed button: the "On this screen
-    before" line leads with untried buttons and counts, without naming, the press sets that only did
-    nothing), `movement_summary` (default off: the movement line; see the movement-summary gotcha),
-    `forced_explore` (default off, owner review required, not to be extended: see Forced
-    exploration), `button_labels_note` (default off: the brief says button names are only labels),
-    `show_removed` (default off: under the notebook, the turn prompt lists the last 5 entries that
-    left it, newest first, with how and when; the brief's sentence about it is removed while off,
-    `brief.REMOVED_TEXT`), `halve_keeps_start` (default off: a stuck halving never lowers an entry
-    below the 2 votes it started with; see Stuck escalations halve votes)
-    and the seven game-fact switches `facts_location`, `facts_party`, `facts_player_marker`,
-    `facts_dwell` (default on), `facts_money`, `facts_badges`, `facts_battle` (default off; see
-    the Game facts gotcha). `run_settings.DEFAULTS` is the authoritative list. The admin
+    `goal_staleness` (default on: the stale-goal line), `repeat_presses` (default on: a press may
+    carry `repeat`; see the repeat-presses gotcha), `movement_summary` (default off: the movement
+    line; see the movement-summary gotcha), `button_labels_note` (default off: the brief says button
+    names are only labels), `show_removed` (default off: under the notebook, the turn prompt lists
+    the last 5 entries that left it, newest first, with how and when; the brief's sentence about it
+    is removed while off, `brief.REMOVED_TEXT`), `halve_keeps_start` (default off: a stuck halving
+    never lowers an entry below the 2 votes it started with; see Stuck escalations halve votes),
+    and the six game-fact switches `facts_location`, `facts_player_marker`, `facts_entities`,
+    `facts_counters`, `facts_dwell` and `facts_names`, all default off (see the Game
+    facts gotcha). `run_settings.DEFAULTS` is the authoritative list. Saved values win over the
+    defaults, so older runs keep what they saved. A `settings.json` that still holds a deleted key
+    (`forced_explore`, `rules_reminder`, `contradiction_marks`, `affordance_untried_first`,
+    `facts_money`, `facts_badges`, `facts_party`, `facts_battle`) loads fine; the key is dropped and
+    nothing is mapped to the new keys, so the defaults apply. The admin
     page writes it (`POST /settings`) and every turn reads it, so a flip applies from the next
     turn; when off, the brief's sentences about the memory list are reworded too
     (`brief.MEMORY_DIFF_TEXT`).
@@ -377,5 +361,4 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | What each press did on a screen | `src/pimlo/affordances.py`, `runs/<id>/affordances.json`, `docs/measurements/2026-11-affordances.md` |
 | Notebook belief vs screen evidence | `docs/measurements/2026-11-evidence-over-belief.md`, `docs/measurements/evidence_replay.py` |
 | Image scale, repeat presses | `docs/measurements/2026-11-move-and-see.md` |
-| Why the harness may tap a button, its risk | `docs/measurements/2026-11-forced-exploration.md`, `forced_exploration.py` |
 | Which models aspen keeps loaded, GPU offload, memory alerts | `deploy/aspen/README.md`, `docs/measurements/2026-11-aspen-memory.md` |

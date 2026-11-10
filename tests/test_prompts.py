@@ -7,8 +7,7 @@ import numpy as np
 import pytest
 
 from pimlo import prompts
-from pimlo.brief import (without_button_labels_note, without_contradiction_marks, without_forced_explore,
-                         without_movement_summary, without_show_removed)
+from pimlo.brief import GRID_PX, without_button_labels_note, without_game_facts, without_movement_summary, without_show_removed
 from pimlo.config import Settings
 from pimlo.notebook import BUTTONS, READABLE, Notebook
 from pimlo.planner_client import PlanResult
@@ -18,11 +17,11 @@ from pimlo.slow_brain import SYSTEM, TurnInput, SlowBrain, Turn, build_prompt
 GOLDEN = Path(__file__).parent / "data" / "prompt_golden.json"
 IDS = [
     "player_brief", "turn_operator_latest", "turn_operator_new", "turn_operator_history", "turn_notebook", "turn_removed",
-    "turn_recent", "turn_line", "turn_explore", "turn_presses", "turn_actions", "turn_screen_changed", "turn_screen_seen",
-    "turn_screen_new", "turn_game_facts", "turn_fact_dwell", "turn_motion", "turn_motion_cut", "turn_motion_goal", "turn_motion_since_cut",
-    "turn_rules_reminder", "turn_affordances", "turn_affordances_untried_first",
-    "turn_contradiction_mark", "turn_stuck", "turn_goal_stale", "turn_memory",
-    "turn_reads", "turn_problems", "turn_closing", "fast_failed_lesson",
+    "turn_recent", "turn_line", "turn_presses", "turn_actions", "turn_screen_changed", "turn_screen_seen",
+    "turn_screen_new", "turn_game_facts", "turn_fact_location", "turn_fact_player_marker", "turn_fact_entities",
+    "turn_fact_counter", "turn_fact_dwell", "turn_motion", "turn_motion_cut", "turn_motion_goal", "turn_motion_since_cut",
+    "turn_affordances", "turn_stuck", "turn_goal_stale", "turn_memory",
+    "turn_reads", "turn_problems", "turn_closing",
 ]
 GAME_WORDS = re.compile(r"pok[eé]mon|game ?boy|nintendo|pallet|\boak\b|\bgym|badge|trainer", re.I)
 
@@ -71,7 +70,7 @@ class Recorder:
 
 def test_prompts_match_golden():
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
-    assert without_show_removed(without_button_labels_note(without_forced_explore(without_movement_summary(without_contradiction_marks(SYSTEM))))) == golden["system"]  # the default turn sends this
+    assert without_show_removed(without_game_facts(without_button_labels_note(without_movement_summary(SYSTEM)))) == golden["system"]  # the default turn sends this
     for name, inp in _rich_inputs().items():
         assert build_prompt(inp)[0] == golden["user"][name], name
 
@@ -93,11 +92,11 @@ def test_defaults_keys_and_placeholders():
 
 
 def test_override_round_trip_and_file_location(tmp_path):
-    prompts.set_prompt(tmp_path, "turn_closing", "CLOSE NOW {x}")
-    assert (tmp_path / "prompts" / "turn_closing.txt").read_text(encoding="utf-8") == "CLOSE NOW {x}"
-    assert prompts.get_text(tmp_path, "turn_closing") == "CLOSE NOW {x}"
+    prompts.set_prompt(tmp_path, "turn_closing", "CLOSE NOW {x} {grid_px}")
+    assert (tmp_path / "prompts" / "turn_closing.txt").read_text(encoding="utf-8") == "CLOSE NOW {x} {grid_px}"
+    assert prompts.get_text(tmp_path, "turn_closing") == "CLOSE NOW {x} {grid_px}"
     (p,) = [p for p in prompts.list_prompts(tmp_path) if p.id == "turn_closing"]
-    assert p.overridden is True and p.text == "CLOSE NOW {x}" and p.default == prompts.defaults()["turn_closing"]
+    assert p.overridden is True and p.text == "CLOSE NOW {x} {grid_px}" and p.default == prompts.defaults()["turn_closing"]
     assert not list((tmp_path / "prompts").glob("*.tmp"))
 
 
@@ -142,18 +141,18 @@ def test_hot_reload_applies_on_next_turn(tmp_path):
     rec = Recorder()
     brain = SlowBrain(rec, Settings(data_dir=tmp_path))
     brain.take_turn(_inp(), False)
-    prompts.set_prompt(tmp_path, "turn_closing", "CLOSE NOW")
+    prompts.set_prompt(tmp_path, "turn_closing", "CLOSE NOW {grid_px}")
     brain.take_turn(_inp(), False)
     first, second = rec.calls[0][2], rec.calls[1][2]
-    assert not first.endswith("CLOSE NOW") and second.endswith("CLOSE NOW")
+    assert not first.endswith("CLOSE NOW 16") and second.endswith(f"CLOSE NOW {GRID_PX}")
 
 
 def test_player_brief_override_changes_next_system(tmp_path):
     rec = Recorder()
     brain = SlowBrain(rec, Settings(data_dir=tmp_path))
-    prompts.set_prompt(tmp_path, "player_brief", "B {buttons} F {fps} M {memory}")
+    prompts.set_prompt(tmp_path, "player_brief", "B {buttons} F {fps} M {memory} G {grid_px}")
     brain.take_turn(_inp(), False)
-    expected = f"B {', '.join(BUTTONS)} F {round(FPS)} M {READABLE}"
+    expected = f"B {', '.join(BUTTONS)} F {round(FPS)} M {READABLE} G {GRID_PX}"
     assert rec.calls[0][1] == expected
 
 
@@ -164,8 +163,8 @@ def test_broken_overrides_fall_back_and_are_reported(tmp_path):
     (d / "player_brief.txt").write_text("B {buttons} only", encoding="utf-8")
     rec = Recorder()
     decision = SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_inp(stuck=True), False)
-    assert rec.calls[0][1] == without_show_removed(without_button_labels_note(without_forced_explore(without_movement_summary(without_contradiction_marks(
-        prompts.defaults()["player_brief"].replace("{buttons}", ", ".join(BUTTONS)).replace("{fps}", str(round(FPS))).replace("{memory}", READABLE))))))  # switch off by default
+    assert rec.calls[0][1] == without_show_removed(without_game_facts(without_button_labels_note(without_movement_summary(
+        prompts.defaults()["player_brief"].replace("{buttons}", ", ".join(BUTTONS)).replace("{fps}", str(round(FPS))).replace("{memory}", READABLE).replace("{grid_px}", str(GRID_PX))))))  # switch off by default
     assert "You seem stuck: what you have been doing is not working." in rec.calls[0][2]
     notes = " ".join(decision.problems)
     assert "turn_stuck" in notes and "player_brief" in notes
@@ -211,7 +210,7 @@ def test_reset_clears_broken_override(tmp_path, pid, content):
 
 
 def test_error_is_none_for_valid_and_absent_overrides(tmp_path):
-    prompts.set_prompt(tmp_path, "turn_closing", "CLOSE NOW {x}")
+    prompts.set_prompt(tmp_path, "turn_closing", "CLOSE NOW {x} {grid_px}")
     listed = {p.id: p for p in prompts.list_prompts(tmp_path)}
     assert listed["turn_closing"].overridden is True and listed["turn_closing"].error is None
     assert listed["turn_stuck"].overridden is False and listed["turn_stuck"].error is None
@@ -250,8 +249,9 @@ def test_set_prompt_twice_leaves_only_the_prompt_file(tmp_path):
     assert sorted(p.name for p in (tmp_path / "prompts").iterdir()) == ["turn_stuck.txt"]
 
 
-def test_stuck_default_says_turn_and_least_used_buttons():
-    assert "buttons you have used least" in prompts.defaults()["turn_stuck"]
+def test_stuck_default_no_longer_pushes_untried_buttons():
+    assert "buttons you have used least" not in prompts.defaults()["turn_stuck"]
+    assert "several presses in a row" not in prompts.defaults()["turn_stuck"]
     for s in prompts.REGISTRY:
         assert re.search(r"\blook\b", s.default, re.I) is None, s.id
         assert re.search(r"\blook\b", s.description, re.I) is None, s.id

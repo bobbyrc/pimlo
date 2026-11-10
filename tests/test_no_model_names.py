@@ -35,7 +35,6 @@ KNOWN = {
     ("probe.py", "laya"): _LAYA,
     ("service.py", "bonsai"): _KEY,
     ("service.py", "laya"): _LAYA,
-    ("slow_brain.py", "bonsai"): "module docstring (slow_brain.py is another stream's now)",
 }
 
 

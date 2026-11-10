@@ -9,7 +9,7 @@ from pimlo.buttons import Press
 from pimlo.fast_brain import FastQuestion
 from pimlo.notebook import (
     HALVE_EVERY, READABLE, REPEAT_TURNS, TOMBSTONES, Entry, Notebook, Tombstone, _is_duplicate, _press,
-    _topic_similarity, describe_op, named_buttons, parse_address, readable,
+    _topic_similarity, describe_op, parse_address, readable,
 )
 
 
@@ -1018,47 +1018,6 @@ def test_merge_that_thinks_aloud_is_refused_and_keeps_both_entries():
     errs = n.apply([{"op": "merge", "ids": ["l1", "l2"], "text": "Let me think about walls", "evidence": "e"}], 3.0)
     assert len(errs) == 1 and errs[0].startswith("merge: text reads as thinking aloud")
     assert _state(n) == before
-
-
-@pytest.mark.parametrize("text, names", [
-    ("Pressing A while adjacent does nothing", ["A"]),
-    ("A dialogue box at bottom", []),
-    ("SELECT confirms", ["SELECT"]),
-    ("selected item", []),
-    ("A+B works", ["A", "B"]),
-    ("press B then UP", ["B", "UP"]),
-    ("the A button opens it", ["A"]),
-    ("A press opens it", ["A"]),
-    ("Press START to open the menu", ["START"]),
-    ("compress A to fit", []),
-    ("withhold A", []),
-    ("A pressure plate", []),
-    ("A buttoned door", []),
-    ("the sign says 'PRESS START'", []),
-    ('Dialogue: "SHUT DOWN"', []),
-])
-def test_named_buttons_finds_names_not_articles_or_words(text, names):
-    assert named_buttons(text) == names
-
-
-def test_render_marks_go_at_the_end_of_that_entry_line_only():
-    n = Notebook()
-    _lessons(n, "wall blocks the way north", "rapid button presses fix menus")
-    plain = n.render()
-    mark = "(on this screen: SELECT → nothing changed 6×)"
-    marked = n.render(marks={"l1": mark})
-    assert marked == plain.replace("l1 [2] wall blocks the way north (e)", f"l1 [2] wall blocks the way north (e) {mark}")
-
-
-def test_render_marks_count_toward_the_cap_and_unknown_ids_change_nothing():
-    n = Notebook()
-    _lessons(n, "wall blocks the way north", "rapid button presses fix menus")
-    plain = n.render()
-    assert n.render(marks={}) == plain and n.render(marks={"l9": "x"}) == plain
-    mark = "(on this screen: SELECT)"
-    n.cap_chars = len(plain)
-    assert n.render(marks={"l1": mark}).endswith("rapid button presses fix menus (e)")
-    assert len(n.render(marks={"l1": mark})) == len(plain) + len(mark) + 1
 
 
 def test_press_accepts_repeat_and_rejects_bad_repeat():

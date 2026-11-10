@@ -41,7 +41,7 @@ class Prompt:
 
 REGISTRY: tuple[_Spec, ...] = (
     _Spec("player_brief", "Player brief", "System prompt of every slow turn: the rules and controls.",
-          ("buttons", "fps", "memory"), PLAYER),
+          ("buttons", "fps", "memory", "grid_px"), PLAYER),
     _Spec("turn_operator_latest", "Operator's latest instruction",
           "Shown first on turns with no new operator message.",
           ("message",),
@@ -67,10 +67,6 @@ REGISTRY: tuple[_Spec, ...] = (
           ("pressed", "expected", "changed", "notebook"),
           "- pressed: {pressed} | expected: {expected} | screen changed after: {changed} "
           "| notebook: {notebook}"),
-    _Spec("turn_explore", "Harness tap",
-          "Added to a recent turn line when the harness tapped one button after that turn's presses (forced_explore switch).",
-          ("button",),
-          "(then the harness pressed {button} once, because you had stayed on this screen without pressing {button} on its own)"),
     _Spec("turn_presses", "Press counts",
           "How often each button was pressed over the recent turns, and how long the goal has been held.",
           ("turns", "counts", "goal_turns"),
@@ -90,15 +86,27 @@ REGISTRY: tuple[_Spec, ...] = (
           ("new", "turns"),
           "This screen is new: you have not seen it before. New screens in your last {turns} turns: {new}."),
     _Spec("turn_game_facts", "Game facts",
-          "Facts read from the game's memory, each shown while its run setting facts_<key> is on; the lines are "
-          "supplied by the game, except the time-on-this-map line.",
+          "Facts read from the game's memory, each shown while its run setting facts_<key> is on. The harness writes "
+          "every line from values the game supplies; names appear only while facts_names is on.",
           ("facts",), "Game facts (read from the game's memory):\n{facts}"),
-    _Spec("turn_fact_dwell", "Time on this map",
-          "The game-facts line for how long the bot has been on the current map (since the game's area "
-          "last changed) and how many different map positions it stood on (run setting facts_dwell).",
+    _Spec("turn_fact_location", "Fact: location",
+          "Game-facts line for the area and position (run setting facts_location).",
+          ("area", "x", "y"), "- Location: {area}, x {x}, y {y}"),
+    _Spec("turn_fact_player_marker", "Fact: which figure is the player",
+          "Game-facts line for the grid cell of the figure the player controls (run setting facts_player_marker).",
+          ("col", "row", "facing"), "- You in the picture: the figure in grid column {col}, row {row}{facing}"),
+    _Spec("turn_fact_entities", "Fact: entities",
+          "Game-facts line for the entities the game lists and their stats (run setting facts_entities).",
+          ("entities",), "- Entities: {entities}"),
+    _Spec("turn_fact_counter", "Fact: counter",
+          "One game-facts line per counter the game keeps (run setting facts_counters).",
+          ("name", "value"), "- {name}: {value}"),
+    _Spec("turn_fact_dwell", "Time in this area",
+          "The game-facts line for how long the bot has been in the current area (since the game's area id last "
+          "changed) and how many different positions it was at (run setting facts_dwell).",
           ("time", "turns", "window", "positions", "x", "y", "count"),
-          "- Time on this map: {time} ({turns} turns); in the last {window} turns you stood on {positions} "
-          "different map positions, most often map x {x}, map y {y} ({count} turns)"),
+          "- Time in this area: {time} ({turns} turns); in the last {window} turns you were at {positions} "
+          "different positions, most often x {x}, y {y} ({count} turns)"),
     _Spec("turn_motion", "View movement",
           "How far the view scrolled over the recent turns, measured from the screen in grid cells (movement_summary switch).",
           ("turns", "net", "walked"),
@@ -115,39 +123,21 @@ REGISTRY: tuple[_Spec, ...] = (
           "Added to the view movement line when the whole screen last changed at once after the goal was set and before the recent turns.",
           ("ago", "net", "walked"),
           "Since the screen last changed completely {ago} ago: {net}, {walked} walked."),
-    _Spec("turn_rules_reminder", "New screen rules reminder",
-          "Shown on turns whose screen is new: the RULES paragraph of the player brief, quoted.",
-          ("rules",),
-          "Choices on a new screen can be permanent, and your mistakes stand. Before you choose anything here, "
-          "follow your rules: {rules}"),
     _Spec("turn_affordances", "On this screen before",
           "Shown when this turn's screen has recorded press sets: what each led to here earlier in the run, "
           "and the buttons not pressed on their own here yet.",
           ("actions", "untried"),
           "On this screen before (what each set of presses you sent from here led to, this run): {actions}. "
           "Buttons not pressed on their own on this screen yet: {untried}."),
-    _Spec("turn_affordances_untried_first", "On this screen before (untried first)",
-          "Replaces the \"On this screen before\" line when the affordance_untried_first switch is on: the buttons not "
-          "pressed on their own here yet come first, and press sets that only ever changed nothing are counted, not named.",
-          ("untried", "actions", "nothing"),
-          "On this screen before (this run): buttons not pressed on their own here yet: {untried}. What your other presses from here "
-          "led to: {actions}. Press sets you sent from here that changed nothing: {nothing}."),
-    _Spec("turn_contradiction_mark", "Contradiction mark",
-          "Appended to a notebook entry that names a button which, pressed alone on this screen, did nothing at least "
-          "5 times and never anything else (contradiction_marks switch).",
-          ("button", "count"),
-          "(on this screen: {button} → nothing changed {count}×)"),
     _Spec("turn_stuck", "Stuck line", "Shown when the stuck flag is set.",
           (), "You seem stuck: what you have been doing is not working. Check the one or two notebook entries you relied on in "
           "your recent turns: if one of them led you here, vote it -1 or edit it, and leave every other entry as it is. "
-          "An entry at [1] is deleted by a single -1. If your goal led you here, set a new one. Then try something you have "
-          "not tried, for example the buttons you have used least, several presses in a row."),
+          "An entry at [1] is deleted by a single -1. If your goal led you here, set a new one."),
     _Spec("turn_goal_stale", "Stale goal",
-          "Shown on every turn once the bot has been stuck several times under one goal (rewordings count as the same goal).",
+          "Shown on every turn once the bot has been stuck several times under one goal (rewordings count as the same goal): "
+          "how long the goal has held and how often the bot was stuck under it.",
           ("goal", "turns", "trips"),
-          'Your goal "{goal}" has not changed in {turns} turns, and you have been stuck {trips} times under it. '
-          'It is not working: set a new goal with {"op": "goal", "text": "..."} that aims at something different, '
-          "not the same thing in other words."),
+          'Your goal "{goal}" has been the same for {turns} turns, and you have been stuck {trips} times under it.'),
     _Spec("turn_memory", "Memory changes section",
           "Memory bytes that changed since the last turn (noise already hidden).",
           ("changes",),
@@ -158,11 +148,8 @@ REGISTRY: tuple[_Spec, ...] = (
     _Spec("turn_problems", "Problems section", "Problems found in the bot's last answer.",
           ("problems",), "Problems with your last answer:\n{problems}"),
     _Spec("turn_closing", "Closing request", "The last line of every slow turn: what to answer.",
-          (),
-          "Choose up to 12 button presses (or run a saved routine), update your notebook, and optionally ask to read memory next time. Vote on an entry only when this screen shows whether what you expected happened. The image is the current screen with a faint grid every 16 pixels. Base your \"thought\" on this screen: what it shows now, not what your recent turns saw."),
-    _Spec("fast_failed_lesson", "Fast question failed lesson",
-          "Notebook lesson the fast loop adds when a fast question breaks.",
-          ("error",), "fast question failed: {error}"),
+          ("grid_px",),
+          "Choose up to 12 button presses (or run a saved routine), update your notebook, and optionally ask to read memory next time. Vote on an entry only when this screen shows whether what you expected happened. The image is the current screen with a faint grid every {grid_px} pixels. Base your \"thought\" on this screen: what it shows now, not what your recent turns saw."),
 )
 _BY_ID = {s.id: s for s in REGISTRY}
 
@@ -175,7 +162,7 @@ def fill(text: str, values: dict[str, str]) -> str:
     """Replace only the named placeholders, in one pass, so inserted values are never re-scanned."""
     if not values:
         return text
-    pattern = re.compile(r"\{(" + "|".join(map(re.escape, values)) + r")\}")
+    pattern = re.compile(r"\{(" + "|".join(re.escape(v) for v in values) + r")\}")
     return pattern.sub(lambda m: values[m.group(1)], text)
 
 
