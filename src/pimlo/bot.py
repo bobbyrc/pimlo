@@ -33,7 +33,7 @@ from pimlo.slow_brain import PRESS_HISTORY_TURNS, TurnInput, Turn, serve_reads
 from pimlo.stuck import StuckFlag
 
 KEEP_SNAPSHOTS = 3
-SETTLE_FRAMES = 30  # a queue-empty turn waits this many frames so its screenshot shows what the presses did (games take 5-25 frames to react; docs/measurements/2026-11-av-sync.md)
+SETTLE_FRAMES = 30  # every turn (unless the fast loop is active) waits this many frames so its screenshot shows what the presses did (games take 5-25 frames to react; docs/measurements/2026-11-av-sync.md)
 EVENTS_MAX_BYTES = 50_000_000
 BACKOFF_START_S, BACKOFF_MAX_S = 5.0, 60.0
 OPERATOR_FILE, OPERATOR_LOAD = "operator.jsonl", 50  # the operator chat log, and how much of it is loaded
@@ -429,15 +429,12 @@ class Bot:
     def _want_turn(self, obs, t: float) -> bool:
         if time.monotonic() < self._retry_at:  # backoff after a failed turn holds even for turn_now
             return False
-        if self._turn_now:
-            return True
         fast_active = self.fast_loop is not None and self.notebook.fast is not None
-        return (
-            (self._settled(obs) and not fast_active)
-            or self._stuck_pending
-            or t - self._last_turn_t >= self.turn_every_s
-            or self._handed_back
-        )
+        if fast_active:  # the fast loop keeps the queue busy, so these triggers cannot wait for a settle
+            return (self._turn_now or self._stuck_pending or t - self._last_turn_t >= self.turn_every_s
+                    or self._handed_back)
+        # every trigger waits until the last presses have run and shown; a settled queue starts the turn itself
+        return self._settled(obs)
 
     def _start_turn(self, obs, t: float) -> None:
         visit = self.screens.visit(fingerprint(obs.frame))
