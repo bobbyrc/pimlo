@@ -57,13 +57,12 @@ def record(t, user="user text", sha="sys1", text="SYSTEM TEXT", frame_png=None, 
 
 # iter_events
 
-def test_iter_events_orders_dedupes_and_skips_bad_lines(tmp_path):
+def test_iter_events_orders_and_skips_bad_lines(tmp_path):
     run = tmp_path / "run"
     hist = run / "history"
     write_gz(hist / "events-10.jsonl.gz", [ev(30.0, "turn")])
     write_gz(hist / "events-9.jsonl.gz", [ev(10.0, "turn_start"), ev(20.0, "turn")])
-    # .1 starts with the archive's last event again (a crash left it in both places).
-    write_jsonl(run / "events.jsonl.1", [ev(30.0, "turn"), ev(40.0, "stuck")])
+    write_jsonl(run / "events.jsonl.1", [ev(40.0, "stuck")])
     (run / "events.jsonl").write_text(
         "not json\n" + json.dumps([1, 2]) + "\n" + json.dumps({"t": "5", "kind": "x"}) + "\n"
         + json.dumps({"t": True, "kind": "x"}) + "\n" + json.dumps({"kind": "x"}) + "\n"
@@ -76,6 +75,42 @@ def test_iter_events_orders_dedupes_and_skips_bad_lines(tmp_path):
     assert got == [(10.0, "turn_start"), (20.0, "turn"), (30.0, "turn"), (40.0, "stuck"),
                    (50.0, "turn_start"), (51.0, "turn"), (52.0, "turn_failed"),
                    (53.0, "turn_discarded")]
+
+
+def test_iter_events_drops_archive_copy_of_rotated_file(tmp_path):
+    # A crash after gzipping .1 into events-100 but before .1 was removed leaves both.
+    run = tmp_path / "run"
+    hist = run / "history"
+    rotated = [ev(100.3, "turn_start"), ev(100.9, "turn"), ev(101.5, "stuck")]
+    write_gz(hist / "events-100.jsonl.gz", rotated)
+    write_jsonl(run / "events.jsonl.1", rotated)
+    write_jsonl(run / "events.jsonl", [ev(102.0, "turn_start")])
+
+    got = [e["t"] for e in iter_events(run, [hist])]
+
+    assert got == [100.3, 100.9, 101.5, 102.0]
+
+
+def test_iter_events_keeps_older_archives(tmp_path):
+    run = tmp_path / "run"
+    hist = run / "history"
+    write_gz(hist / "events-50.jsonl.gz", [ev(50.2, "turn_start")])
+    rotated = [ev(100.3, "turn_start"), ev(100.9, "turn")]
+    write_gz(hist / "events-100.jsonl.gz", rotated)
+    write_jsonl(run / "events.jsonl.1", rotated)
+
+    got = [e["t"] for e in iter_events(run, [hist])]
+
+    assert got == [50.2, 100.3, 100.9]
+
+
+def test_iter_events_never_drops_live_events_out_of_order(tmp_path):
+    # The clock stepped back: the live log's first event is older than .1's last one.
+    run = tmp_path / "run"
+    write_jsonl(run / "events.jsonl.1", [ev(200.0, "turn_start"), ev(210.0, "turn")])
+    write_jsonl(run / "events.jsonl", [ev(205.0, "stuck"), ev(215.0, "turn_start")])
+
+    assert [e["t"] for e in iter_events(run, [])] == [200.0, 210.0, 205.0, 215.0]
 
 
 def test_iter_events_truncated_gzip_ends_that_file_quietly(tmp_path):

@@ -282,6 +282,30 @@ def test_history_path_as_file_returns_message_never_raises(tmp_path):
     assert isinstance(HistoryArchive(run).archive_events(), str)
 
 
+def test_failed_write_mid_line_does_not_glue_next_record(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    a = HistoryArchive(run)
+    turn(a, user="first")
+    path = run / "history" / seg(T0)
+    with open(path, "ab") as f:  # a write that died partway through a line
+        f.write(b'{"v": 1, "t": 12')
+    a._failing = True
+    assert turn(a, user="second") is None
+    last = path.read_bytes().splitlines()[-1]
+    assert json.loads(last)["user"] == "second"
+
+
+def test_root_under_filesystem_root_is_never_created(tmp_path, monkeypatch):
+    monkeypatch.setattr(history.os.path, "ismount", lambda p: True)
+    root = Path("/nonexistent-pimlo-test-dir/history")
+    run = tmp_path / "run-1"
+    run.mkdir()
+    msg = turn(HistoryArchive(run, root=root))
+    assert isinstance(msg, str) and "not available" in msg
+    assert not Path("/nonexistent-pimlo-test-dir").exists()
+
+
 def test_lone_surrogate_in_user_text_round_trips(tmp_path):
     run = tmp_path / "run"
     run.mkdir()

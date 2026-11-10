@@ -75,6 +75,14 @@ def _json_lines(path: Path, gz: bool) -> Iterator[dict]:
         return
 
 
+def _first_time(path: Path) -> float | None:
+    """The t of the first line of a file that has a numeric t, or None."""
+    for e in _json_lines(path, False):
+        if _is_time(e.get("t")):
+            return e["t"]
+    return None
+
+
 def iter_events(run_dir: Path, dirs: list[Path]) -> Iterator[dict]:
     """The run's events, oldest first, with kinds mapped to their current names."""
     archives = {}
@@ -83,24 +91,23 @@ def iter_events(run_dir: Path, dirs: list[Path]) -> Iterator[dict]:
             m = EVENT_ARCHIVE.fullmatch(p.name)
             if m and p.is_file():
                 archives.setdefault(p.name, (int(m.group(1)), p))
+    # A crash after the writer gzipped events.jsonl.1 into events-<T>.jsonl.gz, before the
+    # rotation finished, leaves that archive and .1 holding the same events: T is .1's first t.
+    rotated = run_dir / "events.jsonl.1"
+    first = _first_time(rotated) if rotated.is_file() else None
+    if first is not None and math.isfinite(first):
+        archives = {k: v for k, v in archives.items() if v[0] != int(first)}
     files = [p for _, p in sorted(archives.values(), key=lambda x: x[0])]
-    files += [run_dir / "events.jsonl.1", run_dir / "events.jsonl"]
+    files += [rotated, run_dir / "events.jsonl"]
 
-    last = None  # the largest t yielded so far
     for path in files:
         if not path.is_file():
             continue
-        # A crash can leave the same events in an archive and in .1: skip what was already yielded.
-        limit = last
         for e in _json_lines(path, path.name.endswith(".gz")):
             if not (_is_time(e.get("t")) and isinstance(e.get("kind"), str)):
                 continue
-            if limit is not None and e["t"] <= limit:
-                continue
             e["kind"] = event_kind(e["kind"])
             yield e
-            if last is None or e["t"] > last:
-                last = e["t"]
 
 
 def iter_turns(events: Iterable[dict]) -> Iterator[Turn]:

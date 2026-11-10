@@ -109,7 +109,7 @@ class HistoryArchive:
             p = self.root
             while not p.exists() and p != p.parent:
                 p = p.parent
-            if not os.path.ismount(p):
+            if p == p.parent or not os.path.ismount(p):  # never treat "/" as a mounted drive
                 raise HistoryUnavailable(
                     f"history dir {self.root} is not available (is its drive mounted?)")
             self.root.mkdir(parents=True, exist_ok=True)
@@ -132,6 +132,7 @@ class HistoryArchive:
             changed = name != self._segment
             if changed:
                 self._seen = set()
+            if changed or self._failing:  # after a failed write the last line may be cut short
                 _terminate_partial(path)
 
             new: set[tuple[str, str]] = set()
