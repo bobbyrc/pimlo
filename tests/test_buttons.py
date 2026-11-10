@@ -1,6 +1,6 @@
 import pytest
 
-from pimlo.buttons import Press, apply_press
+from pimlo.buttons import Press, apply_press, label
 
 GB = ("A", "B", "UP", "DOWN", "LEFT", "RIGHT", "START", "SELECT")
 
@@ -34,3 +34,25 @@ def test_apply_press_invalid_steps_nothing():
     with pytest.raises(ValueError):
         apply_press(emu, Press(frozenset({"A"}), 99, 0))
     assert emu.steps == []
+
+
+def test_wait_only_press_validates():
+    Press(frozenset(), 0, 30).validate(GB)
+    Press(frozenset(), 0, 120).validate(GB)
+    for bad in [Press(frozenset(), 0, 121), Press(frozenset(), 61, 0)]:
+        with pytest.raises(ValueError):
+            bad.validate(GB)
+    with pytest.raises(ValueError):
+        Press(frozenset({"A"}), 0, 0).validate(GB)
+
+
+def test_apply_wait_only_press_steps_only_empty_frames():
+    emu = FakeEmu()
+    apply_press(emu, Press(frozenset(), 0, 5))
+    assert emu.steps == [frozenset()] * 5
+
+
+def test_label():
+    assert label(Press(frozenset({"B", "A"}), 8, 0)) == "A+B"
+    assert label(Press(frozenset(), 0, 30)) == "wait 30"
+    assert label(Press(frozenset(), 8, 30)) == "wait 38"
