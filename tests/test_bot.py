@@ -18,6 +18,7 @@ from pimlo.buttons import Press
 from pimlo.fast_brain import FastQuestion
 from pimlo.fast_loop import FastOutcome
 from pimlo.runtime import GameLoopError
+from pimlo.screens import fingerprint
 from pimlo.slow_brain import PRESS_HISTORY_TURNS, SlowDecision
 from pimlo.stuck import StuckFlag
 
@@ -835,19 +836,107 @@ def test_blank_reply_is_not_stored(tmp_path):
     assert "reply" not in kinds(tmp_path)
 
 
-def test_screens_seen_counts_new_screens_and_survives_seen_reset(tmp_path, monkeypatch):
+def test_turn_screen_new_then_seen_and_screens_file_written(tmp_path):
     bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
-    sigs = iter(["a", "b", "a"])
-    monkeypatch.setattr(bot.stuck, "signature", lambda frame: next(sigs))
-    obs = SimpleNamespace(frame=np.zeros((2, 2, 3), np.uint8), memory={})
-    bot._track_progress(obs)
-    bot._track_progress(obs)
-    bot._track_progress(obs)  # "a" already seen: not counted
-    assert bot.status()["screens_seen"] == 2
-    sigs = iter(["a"])
-    bot._seen_sigs.clear()
-    bot._track_progress(obs)  # "a" is new again after the clear: counted
-    assert bot.status()["screens_seen"] == 3
+    obs = SimpleNamespace(frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
+    bot._start_turn(obs, time.monotonic())
+    bot._turn_future.result(5)
+    assert (tmp_path / "screens.json").exists()
+    bot._start_turn(obs, time.monotonic())
+    bot._turn_future.result(5)
+    starts = [e for e in events(tmp_path) if e["kind"] == "turn_start"]
+    assert (starts[0]["screen_new"], starts[0]["screen_seen"]) == (True, 0)
+    assert (starts[1]["screen_new"], starts[1]["screen_seen"]) == (False, 1)
+    assert bot.status()["screens_seen"] == 1
+
+
+def _events_so_far(run_dir):
+    path = run_dir / "events.jsonl"
+    return events(run_dir) if path.exists() else []
+
+
+def test_new_turn_screen_resets_stuck_trips(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    bot.stuck._trip("unchanged")
+    bot.stuck._trip("unchanged")
+    bot._stuck_pending = True
+    obs = SimpleNamespace(frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
+    bot._start_turn(obs, time.monotonic())  # never-seen screen: progress, so no escalation
+    bot._turn_future.result(5)
+    assert not any(e["kind"] == "escalate" for e in _events_so_far(tmp_path))
+    assert bot.stuck.escalate() is False
+
+
+def test_repeated_turn_screen_with_two_trips_escalates(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    obs = SimpleNamespace(frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
+    bot.screens.visit(fingerprint(obs.frame))  # this screen was already visited
+    bot.stuck._trip("unchanged")
+    bot.stuck._trip("unchanged")
+    bot._stuck_pending = True
+    bot._start_turn(obs, time.monotonic())
+    bot._turn_future.result(5)
+    assert any(e["kind"] == "escalate" for e in _events_so_far(tmp_path))
+
+
+def test_screens_save_failure_is_logged_not_fatal(tmp_path, monkeypatch):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+
+    def disk_full():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(bot.screens, "save", disk_full)
+    _start_one_turn(bot)  # must not raise
+    failed = [e for e in _events_so_far(tmp_path) if e["kind"] == "screens_save_failed"]
+    assert failed and "disk full" in failed[0]["error"]
+
+
+def test_garbage_screens_file_logs_screens_load_failed(tmp_path):
+    (tmp_path / "screens.json").write_text("not json at all {", encoding="utf-8")
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    assert bot.screens.load_error
+    t = run_bg(bot)
+    wait_until(lambda: any(e["kind"] == "screens_load_failed" for e in _events_so_far(tmp_path)))
+    stop_join(bot, t)
+    assert [e for e in events(tmp_path) if e["kind"] == "screens_load_failed"][0]["error"]
+
+
+def test_stuck_event_carries_reason(tmp_path):
+    brain = FakeBrain([A] * 4)
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False, stuck=StuckFlag(repeat_limit=2, unchanged_limit=2))
+    t = run_bg(bot)
+    wait_until(lambda: any(e["kind"] == "stuck" for e in _events_so_far(tmp_path)))
+    stop_join(bot, t)
+    stuck = [e for e in events(tmp_path) if e["kind"] == "stuck"]
+    assert stuck and stuck[0]["reason"] in ("repeat", "unchanged")
+
+
+def test_goal_unchanged_for_goal_limit_turns_trips_stuck(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False, turn_every_s=0.01,
+              stuck=StuckFlag(goal_limit=2))
+    t = run_bg(bot)
+    wait_until(lambda: any(e["kind"] == "stuck" for e in _events_so_far(tmp_path)))
+    stop_join(bot, t)
+    stuck = [e for e in events(tmp_path) if e["kind"] == "stuck"]
+    assert stuck[0]["reason"] == "goal"
+    assert sum(1 for e in events(tmp_path) if e["kind"] == "turn") >= 2
+
+
+def test_one_pixel_change_is_not_progress(tmp_path):
+    # Two frames that differ in one pixel: different SHA-1, same screen fingerprint.
+    # Presses must still count toward the unchanged trip.
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False,
+              stuck=StuckFlag(repeat_limit=100, unchanged_limit=3))
+    f1 = np.zeros((144, 160, 3), dtype=np.uint8)
+    f2 = f1.copy()
+    f2[70, 80, 0] = 3
+    assert bot.stuck.signature(f1) != bot.stuck.signature(f2)
+    log = []
+    bot.loop.pressed_log = lambda: log
+    for i, frame in enumerate((f1, f2, f1, f2)):
+        log.append((i + 1, "slow", A))
+        bot._track_progress(SimpleNamespace(frame=frame, memory={}))
+    assert bot.stuck.reason == "unchanged"
 
 
 def _add_lessons(bot, votes):

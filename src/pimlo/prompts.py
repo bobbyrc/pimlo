@@ -73,6 +73,15 @@ REGISTRY: tuple[_Spec, ...] = (
           ("actions",), "Your last actions:\n{actions}"),
     _Spec("turn_screen_changed", "Screen changed line", "Whether the screen changed since the last turn.",
           ("changed",), "Screen changed since your last turn: {changed}"),
+    _Spec("turn_screen_seen", "Screen seen before",
+          "Shown when this turn's screen matches one seen before: how often, how recently, and how many new screens lately.",
+          ("seen", "ago", "new", "turns"),
+          "This screen: you have seen it {seen} times before, last {ago} turns ago "
+          "(nearly identical screens count as one). New screens in your last {turns} turns: {new}."),
+    _Spec("turn_screen_new", "New screen",
+          "Shown when this turn's screen has not been seen before, with how many new screens lately.",
+          ("new", "turns"),
+          "This screen is new: you have not seen it before. New screens in your last {turns} turns: {new}."),
     _Spec("turn_stuck", "Stuck line", "Shown when the stuck flag is set.",
           (), "You seem stuck: what you have been doing is not working. The goal and notebook entries you followed in "
           "your recent turns got you here: vote them down or forget them. Then try something you have not tried, "
