@@ -10,6 +10,13 @@ disagree, the spec wins and this file should be fixed.
 1. **The bot learns the game itself.** Nothing may set it up for success: no game names, maps,
    characters, strategies, RAM addresses or genre hints may reach a model. Game data lives only in
    `src/pimlo/games/` and is never imported by product modules (`tests/test_no_game_knowledge.py`).
+   **Facts carve-out (owner ruling 2026-11-10):** the game integration may supply plain facts about the
+   current state (area and position, party, which figure is the player, money, badges, battle state),
+   shown each turn as one "Game facts" block, each fact behind its own run setting `facts_<key>`; the
+   product adds a generic time-in-area line (`facts_dwell`). Facts describe; never strategies, solutions,
+   hints about what to do next, milestones or next goals. Product code still contains no game words: it
+   renders what the game's probe supplies (`src/pimlo/game_facts.py`). The end goal stays that the bot
+   works these out from the video, so every fact can be switched off.
 2. **Interface documentation is not game knowledge.** The models must be told they are playing a
    game, that the goal is to beat it, exactly how presses work, and every tool they can use (with
    examples). A model that cannot use its own tools from the prompt alone is a bug in the prompt.
@@ -37,6 +44,10 @@ disagree, the spec wins and this file should be fixed.
    `movement_summary`, default off, for owner review). Anything else that helps the bot needs the
    owner's approval.
    **Owner review required (built default off, 2026-11-10):** the forced exploration tap (run setting `forced_explore`; see Gotchas, Forced exploration, and its RISK) and the button-labels brief sentence (`button_labels_note`).
+   **The harness never issues inputs (owner ruling 2026-11-10):** the model presses every button.
+   `forced_explore` goes against this: it stays off and is not to be extended; its code stays until the
+   owner decides to remove it. **Game facts** (rule 1's carve-out, 2026-11-10) are approved, per-fact
+   switches `facts_*`: location, party, player marker and dwell on; money, badges and battle off.
 7. **Models:** Bonsai 2 9B is the default slow brain. The 27B is the escalation model, used when the
    bot is stuck twice in a row and on every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
    The admin page hot-swaps models per role without a restart.
@@ -232,6 +243,16 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     advanced ARM3's intro dialogue (the bot spent 74 turns there), while on treatment's stairs A, B
     and SELECT did nothing. See `docs/measurements/2026-11-forced-exploration.md`.
   - **Limits:** the tap runs in the same turn as the bot's presses, so the affordance memory records them together (e.g. "UP then B") and that turn gives no on-its-own evidence for UP; recording UP alone would credit B's effect to UP. A failed or discarded turn still uses up its slot (turn 4 failing means the next tap is at turn 8).
+- **Game facts** (`game_facts.py`; probe result keys `facts` and `xy`): the probe runs every 8 frames on
+  the game thread and the progress collector keeps the latest valid result's facts and (area id, x, y); a
+  turn shows them as they were at most 7 frames before its screenshot (after the 30-frame settle nothing
+  has moved). An invalid probe (game not started) or a probe disabled by an error shows no facts. A game
+  fact whose key has no `facts_<key>` run setting is never shown: a new fact needs an entry in
+  `run_settings.DEFAULTS` and a switch in `admin_static/app.js`. The dwell line counts turns since the
+  area id last changed and the positions over the last 200 of them; it lives in memory, so a restart
+  starts it again. The player marker reads the player sprite's screen position and is left out while
+  the sprite is not drawn (image index 0xFF, e.g. under the save menu) or in battle. Facts never feed the
+  stuck flag, action memory or anything else. Measurements: `docs/measurements/2026-11-game-facts.md`.
 - **Stream audio:** the game loop writes samples to `runs/<id>/audio.bin`; the streamer is the
   clock and writes exactly rate/fps samples per video frame through a writer thread (one thread
   writing both ffmpeg pipes can deadlock).

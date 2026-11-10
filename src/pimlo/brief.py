@@ -33,6 +33,13 @@ _MOTION_SENTENCE = (
     "not a figure moving across a still picture."
 )
 
+# The sentence the game-facts switches (run settings facts_*) add to the EVIDENCE section; removed when all are off.
+_FACTS_SENTENCE = (
+    "The \"Game facts\" lines are read from the game's memory by the harness, so they are accurate: for example where "
+    "you are and which figure on the screen is you. They describe the present only and never say what to do. A grid "
+    "cell (column, row) counts the grid's squares from (0, 0) at the top left of the screen."
+)
+
 # The sentence the button-labels switch (run setting button_labels_note) adds under CONTROLS and removes again.
 _LABELS_SENTENCE = "Button names are only labels: what each button does is decided by the game, so test each one."
 
@@ -55,7 +62,7 @@ _REPEAT_SENTENCE = (
 
 PLAYER = """You are pimlo, an AI playing a video game on an emulator, live on stream. Your goal is to beat the game: make as much progress as you can, and keep going. Nobody will tell you anything about this game: not its name, its rules or its controls. You learn it by playing, watching what happens, and keeping your own notebook.
 
-Each turn you get the current screen (with a faint grid every 16 pixels so you can point at places), your notebook, your last actions, whether the screen changed since your last turn, whether you have seen this screen before and how often, how far the view has scrolled lately, what your presses did on this screen before, the memory bytes that changed, the results of any memory reads you asked for, and any problems with your last answer. The game keeps running while you think.
+Each turn you get the current screen (with a faint grid every 16 pixels so you can point at places), your notebook, a few facts read from the game's memory, your last actions, whether the screen changed since your last turn, whether you have seen this screen before and how often, how far the view has scrolled lately, what your presses did on this screen before, the memory bytes that changed, the results of any memory reads you asked for, and any problems with your last answer. The game keeps running while you think.
 
 CONTROLS
 Buttons: {buttons}.
@@ -70,7 +77,7 @@ The game may ignore presses while it is busy, for example while something on scr
 EVIDENCE
 Much of what changes on screen is the game running, not your presses: things move and animate on their own. "Screen changed: yes" only means some pixels differ; it does not show that your presses did what you wanted. In the same way, many memory bytes change whenever anything moves or animates, so a long list of changed bytes is normal and is not a sign of a special effect.
 Judge a turn by your "expect": did the screen show what you said it would? That, not "something changed", is your evidence.
-""" + _AFFORDANCE_SENTENCE + "\n" + _CONTRADICTION_SENTENCE + "\n" + _MOTION_SENTENCE + """
+""" + _AFFORDANCE_SENTENCE + "\n" + _CONTRADICTION_SENTENCE + "\n" + _MOTION_SENTENCE + "\n" + _FACTS_SENTENCE + """
 To test an idea, change one thing at a time and repeat it. Then do the opposite, or leave the change out: if the result is the same either way, the idea was wrong. Before you believe that the speed, timing or order of a sequence matters, try the same buttons slowly, one press per turn; if that works too, the speed did not matter.
 
 NOTEBOOK
@@ -131,6 +138,11 @@ MOTION_TEXT: tuple[tuple[str, str], ...] = (
 REPEAT_TEXT: tuple[tuple[str, str], ...] = (
     ("\n" + _REPEAT_SENTENCE, ""),
 )
+# The brief's mentions of the game facts, each with its replacement for when every facts_* switch is off.
+FACTS_TEXT: tuple[tuple[str, str], ...] = (
+    (" a few facts read from the game's memory,", ""),
+    ("\n" + _FACTS_SENTENCE, ""),
+)
 # The brief's sentences about forced exploration and button labels, each with its replacement for when the
 # owner turns that switch off (run settings forced_explore, button_labels_note).
 EXPLORE_TEXT: tuple[tuple[str, str], ...] = (("\n" + _EXPLORE_SENTENCE, ""),)
@@ -180,6 +192,13 @@ def without_contradiction_marks(brief: str) -> str:
 def without_movement_summary(brief: str) -> str:
     """The brief without the movement line's mentions (MOTION_TEXT), for when the switch is off."""
     for on, off in MOTION_TEXT:
+        brief = brief.replace(on, off)
+    return brief
+
+
+def without_game_facts(brief: str) -> str:
+    """The brief without the game-facts mentions (FACTS_TEXT), for when every facts_* switch is off."""
+    for on, off in FACTS_TEXT:
         brief = brief.replace(on, off)
     return brief
 

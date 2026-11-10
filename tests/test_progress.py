@@ -610,3 +610,40 @@ def test_missing_valid_key_means_valid(tmp_path):
     c = ProgressCollector(tmp_path, probe_of(box, CAT6), clock=Clock())
     c.observe(PROBE_EVERY_FRAMES, {})
     assert set(c.milestones) == {"m0"}
+
+
+def test_facts_and_spot_come_from_the_latest_valid_probe(tmp_path):
+    fact = {"key": "location", "label": "Location", "value": "A"}
+    box = {"r": {"facts": [fact], "area": {"id": "3", "label": "x"}, "xy": [5, 6]}}
+    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock())
+    assert c.facts == [] and c.spot is None
+    c.observe(0, {})
+    assert c.facts == [fact]
+    assert c.spot == ("3", 5, 6)
+    box["r"] = {"valid": False, "display": []}
+    c.observe(PROBE_EVERY_FRAMES, {})
+    assert c.facts == [] and c.spot is None
+
+
+def test_valid_probe_without_facts_or_xy_gives_none(tmp_path):
+    box = {"r": {"area": {"id": "3", "label": "x"}}}
+    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock())
+    c.observe(0, {})
+    assert c.facts == [] and c.spot is None
+
+
+def test_probe_that_raises_clears_facts_and_spot(tmp_path):
+    fact = {"key": "location", "label": "Location", "value": "A"}
+    state = {"fail": False}
+
+    def fn(memory):
+        if state["fail"]:
+            raise RuntimeError("boom")
+        return {"facts": [fact], "area": {"id": "3", "label": "x"}, "xy": [5, 6]}
+
+    c = ProgressCollector(tmp_path, Probe(fn=fn, catalog=CAT), on_error=lambda tb: None, clock=Clock())
+    c.observe(0, {})
+    assert c.facts == [fact] and c.spot == ("3", 5, 6)
+    state["fail"] = True
+    c.observe(PROBE_EVERY_FRAMES, {})
+    assert c.facts == [] and c.spot is None
