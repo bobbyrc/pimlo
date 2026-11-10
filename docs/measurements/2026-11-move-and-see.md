@@ -98,4 +98,5 @@
   uv run python docs/measurements/move_and_see_repeat.py --out repeat.jsonl
   ```
 
+- Known limits (from review, accepted): (1) the outcome note is attached to the turn that is current when the next turn starts; turns wait for the press queue to settle, but while a fast question is active they skip that wait, so a repeat still running then is reported on the following turn. (2) If the queue is cleared mid-repeat (pause, or a new answer replacing old presses), that press logs no `repeat` event and no note. (3) There is no cap on a turn's total frames: 12 presses × 16 repeats × (hold 60 + wait 120) is about 10 minutes of queue; in practice repeats stop at the first unchanged screen, and long holds were not seen in the runs so far.
 - Not yet measured: the effect on play. Night-bench ARM3 is planned for that.

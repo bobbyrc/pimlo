@@ -145,6 +145,7 @@ def _press_counts(turns: list[Turn]) -> str:
     combos: dict[str, int] = {}
     for t in turns:
         for b in t.buttons:
+            b = b.split(" x")[0]  # "LEFT x8" counts as one LEFT press
             if "+" in b:
                 combos[b] = combos.get(b, 0) + 1
             elif b in singles:

@@ -258,6 +258,12 @@ def test_press_counts_singles_with_zeros_then_combinations():
     assert _press_counts(turns + [_turn(3, buttons=["", "A"])]) == expected.replace("RIGHT 2, A 1", "A 2, RIGHT 2")
 
 
+def test_press_counts_repeat_suffix_counts_once():
+    turns = [_turn(0, buttons=["LEFT x8"]), _turn(1, buttons=["LEFT+UP x4", "LEFT"])]
+    assert _press_counts(turns) == (
+        "LEFT 2, A 0, B 0, SELECT 0, START 0, UP 0, DOWN 0, RIGHT 0; together: LEFT+UP 1")
+
+
 def test_press_counts_line_uses_all_turns_and_goal_streak():
     nb = Notebook()
     nb.apply([{"op": "goal", "text": "g"}], 1.0)
