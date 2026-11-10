@@ -90,7 +90,7 @@ _BEAT_FLAGS = [
 ]
 
 # (id, label, kind, detection). Detection: ("flag", EVENT_NAME) | ("town", MAP_NAME) |
-# ("map", MAP_NAME) | ("badge", bit) | ("dex_owned", n).
+# ("map", MAP_NAME) | ("badge", bit) | ("dex_owned", n): n owned, counted only once the starter was received.
 _MILESTONES: list[tuple[str, str, str, tuple]] = [
     ("got_starter", "Chose a first Pokémon", "story", ("flag", "EVENT_GOT_STARTER")),
     ("rival_lab", "Fought the rival in Oak's lab", "story", ("flag", "EVENT_BATTLED_RIVAL_IN_OAKS_LAB")),
@@ -179,7 +179,9 @@ def _holds(test: tuple, memory: Mapping[int, int], dex_owned: int) -> bool:
     if kind == "badge":
         return bool(memory[_BADGES] >> test[1] & 1)
     if kind == "dex_owned":
-        return dex_owned >= test[1]
+        # StarterDex (pokered engine/events/starter_dex.asm) marks 4 species owned while a starter's
+        # dex page is shown, before EVENT_GOT_STARTER; a real count only exists after the starter.
+        return dex_owned >= test[1] and _bit(memory, _EVENTS, EVENT_FLAGS["EVENT_GOT_STARTER"])
     raise ValueError(f"unknown detection {test!r}")
 
 

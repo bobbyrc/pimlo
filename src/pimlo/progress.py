@@ -1,8 +1,10 @@
 """Generic progress collector: play time, turns, presses and (when the game supplies a probe)
 game progress, written per run for the admin page, the overlay and the benchmark. Knows nothing
 about any game: the game's probe module is named by its integration folder, read as data.
-Two guards drop bad probe reads: an invalid result records nothing, and a sudden burst of
-first-time milestones is ignored until it repeats for SUSPECT_CONFIRM_PROBES probes in a row.
+Three guards drop bad probe reads: an invalid result records nothing, a sudden burst of
+first-time milestones is ignored until it repeats for SUSPECT_CONFIRM_PROBES probes in a row, and
+a first-time milestone or area is recorded only after CONFIRM_PROBES valid probes in a row report
+it, stamped with the first of them.
 Only the probe's facts reach the model: the latest valid "facts" list, and the area id and x/y
 ("area", "xy") for the time-in-area line, read by the bot at each turn and shown per run setting
 facts_<key> (owner ruling 2026-11-10)."""
@@ -29,6 +31,9 @@ SAMPLE_EVERY_S = 60.0
 MAX_NEW_MILESTONES = 3  # more first-reached milestones than this in one probe is suspect
 SUSPECT_CONFIRM_PROBES = 40  # a suspect burst is accepted after this many probes in a row (~5 s)
 SUSPECT_KIND = "progress_suspect"
+# a new milestone or area counts after this many valid probes in a row (at one probe per
+# PROBE_EVERY_FRAMES the streak spans 16 frames, ~0.27 s); it is stamped with the first of them
+CONFIRM_PROBES = 3
 # Data names (progress format v2 and event kinds). Old names (look -> turn) are read-only
 # compatibility for runs written before the rename.
 F_TURNS = "turns"
@@ -226,6 +231,8 @@ class ProgressCollector:
         self.prev_position = None
         self.prev_phase = None
         self.suspect_streak = 0
+        self.pending: dict[str, tuple[int, dict]] = {}  # milestone id -> (probes in a row, reached record of the first)
+        self.pending_area: tuple[dict, int] | None = None  # (area entry {"id","label","reached"}, probes in a row)
         self.facts: list[dict] = []  # the latest valid probe's "facts", for the turn prompt; [] while not valid
         self.spot: tuple[str, int, int] | None = None  # (area id, x, y) of the latest valid probe, for the dwell line
         self.failing = {"progress": False, "history": False}
@@ -274,22 +281,27 @@ class ProgressCollector:
 
     # -- internals ------------------------------------------------------------------------
     def _apply_probe(self, r: dict) -> bool:
-        """Apply one probe result; returns True when a milestone was reached for the first time."""
+        """Apply one probe result; returns True when a milestone was stamped for the first time."""
         if r.get("valid", True) is False:
             self.state = {}
             self.display = list(r.get("display", []))
             self.prev_position = None
             self.prev_phase = None
             self.suspect_streak = 0
+            self.pending = {}
+            self.pending_area = None
             self.facts, self.spot = [], None
             return False
         new_ids = list(dict.fromkeys(rid for rid in r.get("reached", [])
                                      if rid not in self.milestones))
+        self.pending = {rid: (self.pending[rid][0] + 1, self.pending[rid][1]) if rid in self.pending
+                        else (1, self._reached_now()) for rid in new_ids}
         if len(new_ids) > MAX_NEW_MILESTONES:
             self.suspect_streak += 1
             if self.suspect_streak == 1:
                 self._sample(suspect=new_ids)
             if self.suspect_streak < SUSPECT_CONFIRM_PROBES:
+                self.pending_area = None
                 return False
         self.suspect_streak = 0
         self.facts = list(r.get("facts") or [])
@@ -306,17 +318,30 @@ class ProgressCollector:
             self.prev_position = pos
         area = r.get("area")
         if area is not None and not any(a["id"] == area["id"] for a in self.areas):
-            self.areas.append({"id": area["id"], "label": area.get("label", area["id"]),
-                               "reached": self._reached_now()})
+            if self.pending_area is not None and self.pending_area[0]["id"] == area["id"]:
+                entry, count = self.pending_area[0], self.pending_area[1] + 1
+            else:
+                entry = {"id": area["id"], "label": area.get("label", area["id"]),
+                         "reached": self._reached_now()}
+                count = 1
+            if count >= CONFIRM_PROBES:
+                self.areas.append(entry)
+                self.pending_area = None
+            else:
+                self.pending_area = (entry, count)
+        else:
+            self.pending_area = None
         if r.get("phase") is not None:
             phase = r["phase"]
             if self.prev_phase is not None and phase != self.prev_phase:
                 self.phases[phase] = self.phases.get(phase, 0) + 1
             self.prev_phase = phase
         new = False
-        for rid in r.get("reached", []):
-            if rid not in self.milestones:
-                self.milestones[rid] = self._reached_now()
+        for rid in new_ids:
+            count, rec = self.pending[rid]
+            if count >= CONFIRM_PROBES:
+                self.milestones[rid] = rec
+                del self.pending[rid]
                 new = True
         return new
 

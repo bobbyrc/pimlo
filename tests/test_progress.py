@@ -6,9 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from pimlo.progress import (PROBE_EVERY_FRAMES, SUSPECT_CONFIRM_PROBES, SUSPECT_KIND, V1_NAMES,
-                            WRITE_EVERY_S, Counts, Probe, ProgressCollector, count_events,
-                            event_kind, load_probe, read_events, upgrade_progress, upgrade_sample)
+from pimlo.progress import (CONFIRM_PROBES, PROBE_EVERY_FRAMES, SUSPECT_CONFIRM_PROBES,
+                            SUSPECT_KIND, V1_NAMES, WRITE_EVERY_S, Counts, Probe, ProgressCollector,
+                            count_events, event_kind, load_probe, read_events, upgrade_progress,
+                            upgrade_sample)
 from pimlo.runtime import FPS
 
 DATA = Path(__file__).parent / "data"
@@ -121,8 +122,10 @@ def test_no_rewrite_before_write_interval_unless_milestone(tmp_path):
     assert read_doc(tmp_path)["updated"] == pytest.approx(1 + WRITE_EVERY_S)
     clock.advance(1)
     box["r"] = {"reached": ["rival"]}
-    c.observe(60, {})  # a milestone is written at once
-    assert read_doc(tmp_path)["milestones"][1]["reached"] is not None
+    next_frame = observe_each(c, 60, CONFIRM_PROBES - 1)
+    assert read_doc(tmp_path)["milestones"][1]["reached"] is None  # not yet confirmed
+    observe_each(c, next_frame, 1)
+    assert read_doc(tmp_path)["milestones"][1]["reached"] is not None  # written at once
 
 
 def test_milestone_record_has_totals_at_that_moment(tmp_path):
@@ -134,7 +137,7 @@ def test_milestone_record_has_totals_at_that_moment(tmp_path):
     c.on_event("fast", {})
     clock.advance(7)
     box["r"] = {"reached": ["first_badge"]}
-    c.observe(PROBE_EVERY_FRAMES, {})
+    observe_each(c, PROBE_EVERY_FRAMES, CONFIRM_PROBES)
     doc = read_doc(tmp_path)
     m = doc["milestones"]
     assert [x["id"] for x in m] == ["first_badge", "rival"]
@@ -175,9 +178,10 @@ def test_phases_count_transitions_only(tmp_path):
 def test_areas_in_first_visit_order_without_duplicates(tmp_path):
     clock, box = Clock(), {"r": {}}
     c = ProgressCollector(tmp_path, probe_of(box), clock=clock)
-    for i, area in enumerate(["1", "2", "1", "3"], 1):
+    frame = PROBE_EVERY_FRAMES
+    for area in ["1", "2", "1", "3"]:
         box["r"] = {"area": {"id": area, "label": f"Area {area}"}}
-        c.observe(i * PROBE_EVERY_FRAMES, {})
+        frame = observe_each(c, frame, CONFIRM_PROBES)
     c.flush()
     areas = read_doc(tmp_path)["areas"]
     assert [a["id"] for a in areas] == ["1", "2", "3"]
@@ -211,9 +215,9 @@ def test_restore_keeps_milestones_areas_steps_and_adds_new_counts(tmp_path):
     c1.on_event("turn", {"presses": 4})
     box["r"] = {"reached": ["first_badge"], "area": {"id": "7", "label": "Home"},
                 "position": [0, 0, 0]}
-    c1.observe(800, {})
+    frame = observe_each(c1, 800, CONFIRM_PROBES)  # frames 800-816; stamped at 816
     box["r"] = {"position": [0, 1, 0]}
-    c1.observe(808, {})
+    c1.observe(frame, {})  # frame 824
     c1.flush()
 
     clock.t = 200.0  # a new process
@@ -225,7 +229,7 @@ def test_restore_keeps_milestones_areas_steps_and_adds_new_counts(tmp_path):
     doc = read_doc(tmp_path)
     t = doc["totals"]
     assert t["wall_s"] == pytest.approx(150.0)
-    assert t["frames"] == 808 + 16 and t["emulated_estimated"] is False
+    assert t["frames"] == 824 + 16 and t["emulated_estimated"] is False
     assert t["turns"] == 1 and t["presses"] == 4 and t["sessions"] == 2
     assert t["steps"] == 1
     assert doc["milestones"][0]["reached"]["turns"] == 1
@@ -235,7 +239,7 @@ def test_restore_keeps_milestones_areas_steps_and_adds_new_counts(tmp_path):
 def test_restore_without_probe_keeps_reached_milestones(tmp_path):
     clock, box = Clock(), {"r": {"reached": ["first_badge"]}}
     first = ProgressCollector(tmp_path, probe_of(box), clock=clock)
-    first.observe(PROBE_EVERY_FRAMES, {})
+    observe_each(first, PROBE_EVERY_FRAMES, CONFIRM_PROBES)
     first.flush()
     c = ProgressCollector(tmp_path, None, clock=clock)
     c.flush()
@@ -588,7 +592,7 @@ def test_burst_interrupted_restarts_the_count(tmp_path):
 def test_up_to_max_new_milestones_at_once_is_normal(tmp_path):
     box = {"r": {"reached": ["m0", "m1", "m2"]}}
     c = ProgressCollector(tmp_path, probe_of(box, CAT6), clock=Clock())
-    c.observe(PROBE_EVERY_FRAMES, {})
+    observe_each(c, PROBE_EVERY_FRAMES, CONFIRM_PROBES)
     assert set(c.milestones) == {"m0", "m1", "m2"}
     assert not [x for x in history(tmp_path) if x.get("kind") == SUSPECT_KIND]
 
@@ -608,7 +612,7 @@ def test_suspect_line_does_not_shift_sample_cadence(tmp_path):
 def test_missing_valid_key_means_valid(tmp_path):
     box = {"r": {"reached": ["m0"]}}
     c = ProgressCollector(tmp_path, probe_of(box, CAT6), clock=Clock())
-    c.observe(PROBE_EVERY_FRAMES, {})
+    observe_each(c, PROBE_EVERY_FRAMES, CONFIRM_PROBES)
     assert set(c.milestones) == {"m0"}
 
 
@@ -647,3 +651,80 @@ def test_probe_that_raises_clears_facts_and_spot(tmp_path):
     state["fail"] = True
     c.observe(PROBE_EVERY_FRAMES, {})
     assert c.facts == [] and c.spot is None
+
+
+def test_single_probe_milestone_is_not_stamped(tmp_path):
+    box = {"r": {}}
+    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock())
+    frame = PROBE_EVERY_FRAMES
+    for result in [{}, {"reached": ["rival"]}, {}, {}]:
+        box["r"] = result
+        frame = observe_each(c, frame, 1)
+    assert c.milestones == {}
+    c.flush()
+    assert all(m["reached"] is None for m in read_doc(tmp_path)["milestones"])
+
+
+def test_milestone_streak_broken_restarts(tmp_path):
+    box = {"r": {"reached": ["rival"]}}
+    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock())
+    frame = observe_each(c, PROBE_EVERY_FRAMES, CONFIRM_PROBES - 1)
+    box["r"] = {}
+    frame = observe_each(c, frame, 1)
+    box["r"] = {"reached": ["rival"]}
+    frame = observe_each(c, frame, CONFIRM_PROBES - 1)
+    assert c.milestones == {}
+    observe_each(c, frame, 1)
+    assert set(c.milestones) == {"rival"}
+
+
+def test_milestone_stamped_with_first_probe_of_streak(tmp_path):
+    clock, box = Clock(), {"r": {}}
+    c = ProgressCollector(tmp_path, probe_of(box), clock=clock)
+    c.on_event("start", {})
+    clock.advance(7)
+    c.on_event("turn", {"presses": 2})
+    box["r"] = {"reached": ["rival"]}
+    frame = observe_each(c, PROBE_EVERY_FRAMES, 1)
+    for _ in range(CONFIRM_PROBES - 1):
+        clock.advance(3)
+        c.on_event("turn", {"presses": 1})
+        frame = observe_each(c, frame, 1)
+    rec = c.milestones["rival"]
+    assert rec["wall_s"] == pytest.approx(7.0)
+    assert rec["turns"] == 1
+    assert rec["t"] == 7.0
+
+
+def test_invalid_probe_breaks_the_streak(tmp_path):
+    box = {"r": {"reached": ["rival"]}}
+    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock())
+    frame = observe_each(c, PROBE_EVERY_FRAMES, CONFIRM_PROBES - 1)
+    box["r"] = {"valid": False, "display": []}
+    frame = observe_each(c, frame, 1)
+    box["r"] = {"reached": ["rival"]}
+    observe_each(c, frame, CONFIRM_PROBES - 1)
+    assert c.milestones == {}
+
+
+def test_single_probe_area_is_not_recorded(tmp_path):
+    box = {"r": {}}
+    c = ProgressCollector(tmp_path, probe_of(box), clock=Clock())
+    box["r"] = {"area": {"id": "1", "label": "One"}}
+    frame = observe_each(c, PROBE_EVERY_FRAMES, CONFIRM_PROBES)
+    box["r"] = {"area": {"id": "2", "label": "Two"}}
+    frame = observe_each(c, frame, 1)
+    box["r"] = {"area": {"id": "1", "label": "One"}}
+    observe_each(c, frame, 3)
+    c.flush()
+    assert [a["id"] for a in c.areas] == ["1"]
+
+
+def test_area_stamped_with_first_probe_of_streak(tmp_path):
+    clock, box = Clock(4.0), {"r": {"area": {"id": "5", "label": "Five"}}}
+    c = ProgressCollector(tmp_path, probe_of(box), clock=clock)
+    frame = PROBE_EVERY_FRAMES
+    for _ in range(CONFIRM_PROBES):
+        frame = observe_each(c, frame, 1)
+        clock.advance(1)
+    assert c.areas[0]["reached"]["t"] == 4

@@ -58,6 +58,7 @@ def test_collector_run_reports_totals_and_milestone(tmp_path):
     c.on_event("turn", {"presses": 2})
     clock.t = 30
     c.observe(24, {0xC000: 2})
+    c.observe(32, {0xC000: 2})
     c.flush()
     before = _fingerprint(run)
 
