@@ -8,6 +8,8 @@ import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from pimlo.model_profiles import request_settings
+
 
 class PlannerError(Exception):
     """The planner was unreachable, too slow, or returned no usable JSON plan."""
@@ -78,7 +80,7 @@ def _plan_result(content, reasoning, latency_s, usage: dict, timings: dict) -> P
 
 
 class PlannerClient:
-    """Calls the Bonsai planner on an OpenAI-compatible chat endpoint (LM Studio)."""
+    """Calls a planner model on an OpenAI-compatible chat endpoint (LM Studio)."""
 
     def __init__(self, base_url: str, model: str, api_key: str | None, timeout_s: float):
         self.base_url = base_url.rstrip("/")
@@ -155,15 +157,15 @@ class PlannerClient:
             },
             "max_tokens": max_tokens,
         }
-        # Sampling values are PrismML's per-mode recommendations for Bonsai. LM Studio only
-        # accepts reasoning_effort "none" for off (it maps to the model's reasoning=off; "off" is
-        # HTTP 400) and treats any other level as on; enable_thinking is ignored.
-        if reasoning == "off":
-            body |= {"reasoning_effort": "none", "temperature": 0.7, "top_p": 0.8, "top_k": 20,
-                     "min_p": 0.0, "presence_penalty": 1.5}
-        else:
-            body |= {"reasoning_effort": "medium", "temperature": 1.0, "top_p": 0.95, "top_k": 20,
-                     "min_p": 0.0}
+        # LM Studio's thinking switch, the same for every model: only "none" turns thinking off ("off"
+        # is HTTP 400), any other level means on, and enable_thinking is ignored. Per-model sampling,
+        # and an override of this switch for a model that ignores it, come from model_profiles/,
+        # looked up by the exact model id on every call so a hot-swapped model gets its own.
+        body["reasoning_effort"] = "none" if reasoning == "off" else "medium"
+        try:
+            body |= request_settings(self.model, reasoning)
+        except (OSError, ValueError) as e:
+            raise PlannerError(f"model profile: {e}") from e
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
@@ -183,7 +185,7 @@ class PlannerClient:
             if finish_reason == "length":
                 raise ReplyCutOff(f"reply hit the {max_tokens}-token limit", latency_s,
                                   usage.get("prompt_tokens"), usage.get("completion_tokens"))
-            timings = msg.get("timings") or {}  # llama-server extension
+            timings = msg.get("timings") or {}  # server extension, not in the OpenAI API
             return _plan_result(content, message.get("reasoning_content"), latency_s, usage, timings)
 
         body |= {"stream": True, "stream_options": {"include_usage": True}}

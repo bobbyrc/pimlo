@@ -96,7 +96,7 @@ def test_request_shape(fake_server):
     assert body["reasoning_effort"] == "medium"
     assert body["response_format"]["type"] == "json_schema"
     assert body["response_format"]["json_schema"]["schema"] == {"type": "object"}
-    assert (body["temperature"], body["top_p"], body["top_k"], body["min_p"]) == (1.0, 0.95, 20, 0.0)
+    assert not {"temperature", "top_p", "top_k", "min_p", "presence_penalty"} & body.keys()  # "m" has no profile
     assert body["max_tokens"] == 16384
     assert body["messages"][0] == {"role": "system", "content": "sys"}
     img = body["messages"][1]["content"][1]["image_url"]["url"]
@@ -233,17 +233,56 @@ def test_malformed_status_line_raises(fake_server):
         PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
 
 
-def test_reasoning_off_uses_none_and_instruct_sampling(fake_server):
+SAMPLING = {"temperature", "top_p", "top_k", "min_p", "presence_penalty"}
+
+
+def test_reasoning_switch_is_the_same_for_every_model(fake_server):
     c = PlannerClient(fake_server.url, "m", None, 5)
     c.complete_json("s", "u", None, {})
-    body = fake_server.last.json
-    assert body["reasoning_effort"] == "medium" and "presence_penalty" not in body
+    assert fake_server.last.json["reasoning_effort"] == "medium"
     c.complete_json("s", "u", None, {}, reasoning="off")
     body = fake_server.last.json
     # LM Studio maps "none" to its model-level reasoning=off ("off" itself is HTTP 400).
     assert body["reasoning_effort"] == "none"
-    assert (body["temperature"], body["top_p"], body["top_k"], body["min_p"]) == (0.7, 0.8, 20, 0.0)
-    assert body["presence_penalty"] == 1.5
+    assert not SAMPLING & body.keys()  # no profile: the server's defaults apply
+
+
+def test_profile_sampling_per_mode(fake_server):
+    c = PlannerClient(fake_server.url, "ternary-bonsai-2-9b", None, 5)
+    c.complete_json("s", "u", None, {}, reasoning="off")
+    body = fake_server.last.json
+    assert body["reasoning_effort"] == "none"
+    assert {k: body[k] for k in SAMPLING} == {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0,
+                                              "presence_penalty": 1.5}
+    c.complete_json("s", "u", None, {})
+    body = fake_server.last.json
+    assert body["reasoning_effort"] == "medium" and "presence_penalty" not in body
+    assert (body["temperature"], body["top_p"], body["top_k"], body["min_p"]) == (1.0, 0.95, 20, 0.0)
+
+
+def test_hot_swapped_model_gets_its_own_profile(fake_server):
+    c = PlannerClient(fake_server.url, "ternary-bonsai-2-9b", None, 5)
+    c.complete_json("s", "u", None, {}, reasoning="off")
+    assert fake_server.last.json["presence_penalty"] == 1.5
+    c.model = "some-other-model"  # what the admin hot-swap does between turns
+    c.complete_json("s", "u", None, {}, reasoning="off")
+    body = fake_server.last.json
+    assert body["model"] == "some-other-model" and not SAMPLING & body.keys()
+
+
+def test_profile_can_override_reasoning_switch(fake_server, tmp_path, monkeypatch):
+    (tmp_path / "x.json").write_text('{"model": "x", "reasoning_off": {"reasoning_effort": "low", "temperature": 0.2}}')
+    monkeypatch.setattr("pimlo.model_profiles.PROFILE_DIR", tmp_path)
+    PlannerClient(fake_server.url, "x", None, 5).complete_json("s", "u", None, {}, reasoning="off")
+    body = fake_server.last.json
+    assert (body["reasoning_effort"], body["temperature"]) == ("low", 0.2)
+
+
+def test_broken_profile_is_a_planner_error(fake_server, tmp_path, monkeypatch):
+    (tmp_path / "bad.json").write_text("{not json")
+    monkeypatch.setattr("pimlo.model_profiles.PROFILE_DIR", tmp_path)
+    with pytest.raises(PlannerError, match="model profile: bad.json"):
+        PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
 
 
 def test_reasoning_rejects_unknown_value(fake_server):
