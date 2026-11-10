@@ -265,10 +265,29 @@ def test_list_games_flags_and_sort(tmp_path):
     assert by_id["Zelda-GameBoy"].supported is True
     assert by_id["Alpha-SNES"].rom_path == roms / "red.gb"
     assert by_id["Alpha-SNES"].supported is False
-    assert by_id["Sonic-Genesis"].supported is False
+    assert by_id["Sonic-Genesis"].supported is True
 
     # playable first, then by id
     assert [g.id for g in games] == ["Alpha-SNES", "PokemonRed-GameBoy", "Sonic-Genesis", "Zelda-GameBoy"]
+
+
+def test_supported_means_this_build_has_a_core(tmp_path):
+    root = tmp_path / "root"
+    for gid in ("Foo-Commodore64", "Bar-Snes", "Baz-Genesis-v0"):
+        make_integration(root, gid, "d" * 40)
+    by_id = {g.id: g.supported for g in list_games(tmp_path / "roms", [root])}
+    assert by_id == {"Foo-Commodore64": False, "Bar-Snes": True, "Baz-Genesis-v0": True}
+
+
+def test_nes_rom_matches_without_its_header(tmp_path):
+    body = b"body" * 10
+    roms = tmp_path / "roms"
+    roms.mkdir()
+    (roms / "x.nes").write_bytes(b"NES\x1a" + bytes(12) + body)
+    root = tmp_path / "root"
+    make_integration(root, "Fake-Nes", hashlib.sha1(body).hexdigest())
+    [g] = list_games(roms, [root])
+    assert g.rom_path == roms / "x.nes"
 
 
 def test_list_games_first_root_wins_on_duplicate_id(tmp_path):
@@ -295,14 +314,13 @@ def test_list_games_hashes_each_rom_once(tmp_path, monkeypatch):
         make_integration(root, f"Game{i}-GameBoy", "c" * 40)
 
     hashed = []
-    real_sha1 = runs.hashlib.sha1
+    real_rom_sha1 = runs.rom_sha1
 
-    def counting_sha1(*args, **kwargs):
-        h = real_sha1(*args, **kwargs)
-        hashed.append(args)
-        return h
+    def counting(path):
+        hashed.append(path)
+        return real_rom_sha1(path)
 
-    monkeypatch.setattr(runs.hashlib, "sha1", counting_sha1)
+    monkeypatch.setattr(runs, "rom_sha1", counting)
     list_games(roms, [root])
     assert len(hashed) == 2
 
@@ -314,14 +332,14 @@ def test_list_games_skips_rom_that_fails_to_hash(tmp_path, monkeypatch):
     (roms / "b-good.gb").write_bytes(b"good")
     root = tmp_path / "root"
     make_integration(root, "Good-GameBoy", hashlib.sha1(b"good").hexdigest())
-    real_sha1 = runs._sha1
+    real_rom_sha1 = runs.rom_sha1
 
     def flaky(path):
         if path.name == "a-bad.gb":
             raise OSError("unreadable")
-        return real_sha1(path)
+        return real_rom_sha1(path)
 
-    monkeypatch.setattr(runs, "_sha1", flaky)
+    monkeypatch.setattr(runs, "rom_sha1", flaky)
     [g] = list_games(roms, [root])
     assert g.id == "Good-GameBoy" and g.rom_path == roms / "b-good.gb"
 

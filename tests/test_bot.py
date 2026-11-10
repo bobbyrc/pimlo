@@ -1646,8 +1646,8 @@ def test_stalled_history_write_does_not_hang_the_bot(tmp_path, monkeypatch):
     bot.history.stall_s = 0.2
     t = run_bg(bot)
     try:
-        wait_until(lambda: (tmp_path / "events.jsonl").exists() and kinds(tmp_path).count("turn") >= 3,
-                   timeout=10)
+        wait_until(lambda: (tmp_path / "events.jsonl").exists() and kinds(tmp_path).count("turn") >= 3
+                   and "history_failed" in kinds(tmp_path), timeout=10)  # the stall is reported after stall_s, not after N turns
         failed = [e for e in events(tmp_path) if e["kind"] == "history_failed"]
         assert len(failed) == 1 and "stalled" in failed[0]["error"]
     finally:

@@ -58,7 +58,7 @@ def _unplayable(games: dict[str, Game], game_id: str) -> str | None:
     if g.rom_path is None:
         return "no matching ROM"
     if not g.supported:
-        return "not supported yet"
+        return "no emulator core"
     return None
 
 
@@ -131,7 +131,7 @@ class Service:
         if g.rom_path is None:
             raise ValueError(f"game {game!r} is not playable: no matching ROM in {self.settings.rom_path.parent}")
         if not g.supported:
-            raise ValueError(f"game {game!r} is not supported yet (only Game Boy games)")
+            raise ValueError(f"game {game!r} is not supported: this stable-retro build has no emulator core for it")
         r = store.create(game, name)
         return {"id": r.id, "name": r.name, "game": r.game, "created": r.created, "current": False}
 

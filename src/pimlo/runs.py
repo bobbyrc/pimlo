@@ -6,13 +6,14 @@ and integration folders are read as data (a folder containing `rom.sha`), never 
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
+
+from pimlo.emulator import core_system, rom_sha1
 
 ROM_MAX_BYTES = 64 * 1024 * 1024  # shortcut: skips larger ROMs unhashed, upgrade if a big console is added
 _ID_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
@@ -22,10 +23,10 @@ _BAD_RUN_JSON = (OSError, ValueError, KeyError, TypeError)
 
 @dataclass(frozen=True)
 class Game:
-    id: str  # integration folder name, e.g. "PokemonRed-GameBoy"
+    id: str  # integration folder name, e.g. "Name-System"
     integration_dir: Path  # folder containing rom.sha
     rom_path: Path | None  # matching ROM in roms_dir, None if absent
-    supported: bool  # id ends with "-GameBoy": the button set is the Game Boy's only
+    supported: bool  # this stable-retro build has an emulator core for the game's system
 
 
 @dataclass(frozen=True)
@@ -35,14 +36,6 @@ class Run:
     game: str
     created: float
     dir: Path
-
-
-def _sha1(path: Path) -> str:
-    h = hashlib.sha1()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def list_games(roms_dir: Path, roots: list[Path]) -> list[Game]:
@@ -68,12 +61,12 @@ def list_games(roms_dir: Path, roots: list[Path]) -> list[Game]:
         for p in sorted(roms_dir.iterdir()):
             try:
                 if p.is_file() and p.stat().st_size <= ROM_MAX_BYTES:
-                    roms.setdefault(_sha1(p), p)
-            except OSError:
-                continue  # an unreadable file is not a ROM; it must not hide the others
+                    roms.setdefault(rom_sha1(p), p)
+            except (OSError, ValueError):
+                continue  # an unreadable file (or one too big for stable-retro) is not a ROM; it must not hide the others
 
     games = [
-        Game(game_id, dir_, roms.get(sha), game_id.endswith("-GameBoy"))
+        Game(game_id, dir_, roms.get(sha), core_system(game_id) is not None)
         for game_id, (dir_, sha) in found.items()
     ]
     return sorted(games, key=lambda g: (g.rom_path is None, g.id))
