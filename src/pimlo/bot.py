@@ -546,7 +546,6 @@ class Bot:
             on_presses=self._early.put,
             screen_visit=visit,
             affordances=self.affordances.lookup(fp),
-            affordance_pressed=self.affordances.pressed(fp),
             goal_age=self.stuck.goal_age,
             goal_trips=self.stuck.goal_trips,
             motion=self.odometer.summary(),

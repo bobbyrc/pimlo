@@ -126,7 +126,6 @@ class TurnInput:
     on_presses: Callable[[list[Press]], None] | None = None  # called once, as soon as the reply's presses are complete
     screen_visit: Visit | None = None  # this turn's screen in the run's screen memory; None = no line
     affordances: list[ActionStats] | None = None  # press sets recorded on this turn's screen (affordances.Affordances.lookup); None or [] = no line
-    affordance_pressed: set[str] = field(default_factory=set)  # every button ever pressed on this turn's screen (Affordances.pressed)
     goal_age: int = 0  # turns under the current goal topic (StuckFlag.goal_age)
     goal_trips: int = 0  # stuck trips under the current goal topic (StuckFlag.goal_trips)
     motion: MotionSummary | None = None  # the view's movement over recent turns (motion.Odometer.summary); None = no line
@@ -264,10 +263,9 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
         parts.append(prompts.fill(texts["turn_rules_reminder"], {"rules": rules}))
     if affordances and inp.affordances:
         if untried_first:
-            line = affordance_line_untried_first(inp.affordances, BUTTONS, texts["turn_affordances_untried_first"],
-                                                 pressed=inp.affordance_pressed)
+            line = affordance_line_untried_first(inp.affordances, BUTTONS, texts["turn_affordances_untried_first"])
         else:
-            line = affordance_line(inp.affordances, BUTTONS, texts["turn_affordances"], pressed=inp.affordance_pressed)
+            line = affordance_line(inp.affordances, BUTTONS, texts["turn_affordances"])
         if line is not None:
             parts.append(line)
     if inp.stuck:

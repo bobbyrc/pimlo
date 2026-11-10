@@ -11,7 +11,9 @@ RULES_FALLBACK = "the RULES section of your instructions"
 _AFFORDANCE_SENTENCE = (
     'The line "On this screen before" counts what each set of presses you sent from this same screen led to '
     "earlier in this run: a new screen, another screen you have seen before, the same screen with something "
-    "changed, or nothing changed at all. It also lists the buttons you have not pressed on this screen yet. "
+    "changed, or nothing changed at all. It also lists the buttons you have not pressed on their own on this "
+    "screen yet: a button pressed only together with other buttons, or in the same turn as them, still counts as "
+    "untried, because its effect cannot be told apart from theirs. "
     "It only reports what happened before; it is not advice, and a press can act differently another time, "
     "for example when it came too early."
 )

@@ -212,39 +212,38 @@ def _action_text(s: ActionStats) -> str:
     return f"{s.key} → " + ", ".join(f"{OUTCOME_WORDS[o]} {s.counts[o]}×" for o in OUTCOMES if s.counts[o])
 
 
-def _untried(stats: Sequence[ActionStats], buttons: Sequence[str], pressed: Iterable[str]) -> str:
-    """The buttons, in the given order, that appear in NO key of ALL stats and are not in `pressed`
-    (the screen's pressed set, see Affordances.pressed; it covers presses whose press sets were
-    evicted or cut to MAX_KEY_PRESSES). A key's buttons: split it on " then ", split each part on
-    "+", ignore the parts "wait" and "…". Text = ", ".join(those) or "none"."""
-    tried = {
-        b
-        for s in stats
-        for part in s.key.split(" then ")
-        for b in part.split("+")
-        if b not in ("wait", "…", "")
-    }
-    tried |= set(pressed)
+def _untried(stats: Sequence[ActionStats], buttons: Sequence[str]) -> str:
+    """The buttons, in the given order, that no stat tried ALONE. A button counts as tried when some
+    stat's key (not cut to MAX_KEY_PRESSES, i.e. not ending in " then …") holds that button and no other
+    button, so "UP then SELECT" tries neither: a button that only rode along with a useful one looks
+    useful (night-bench ARM3 menu: "UP then SELECT" changed the screen 28×, SELECT alone did nothing 70×).
+    A key's buttons: split it on " then ", split each part on "+", ignore the parts "wait" and "".
+    Text = ", ".join(those) or "none"."""
+    tried = set()
+    for s in stats:
+        if s.key.endswith("…"):
+            continue
+        held = {b for part in s.key.split(" then ") for b in part.split("+") if b not in ("wait", "")}
+        if len(held) == 1:
+            tried |= held
     return ", ".join(b for b in buttons if b not in tried) or "none"
 
 
-def prompt_line(stats: Sequence[ActionStats], buttons: Sequence[str], template: str,
-                pressed: Iterable[str] = ()) -> str | None:
+def prompt_line(stats: Sequence[ActionStats], buttons: Sequence[str], template: str) -> str | None:
     """The one prompt line for this turn's screen, or None when stats is empty.
     actions = "; ".join over the first SHOW_ACTIONS stats (in the given order) of _action_text(s).
-    untried = _untried(stats, buttons, pressed)."""
+    untried = _untried(stats, buttons)."""
     if not stats:
         return None
     actions = "; ".join(_action_text(s) for s in stats[:SHOW_ACTIONS])
-    return prompts.fill(template, {"actions": actions, "untried": _untried(stats, buttons, pressed)})
+    return prompts.fill(template, {"actions": actions, "untried": _untried(stats, buttons)})
 
 
 def _worked(s: ActionStats) -> bool:
     return bool(s.counts["new"] or s.counts["other"] or s.counts["changed"])
 
 
-def prompt_line_untried_first(stats: Sequence[ActionStats], buttons: Sequence[str], template: str,
-                              pressed: Iterable[str] = ()) -> str | None:
+def prompt_line_untried_first(stats: Sequence[ActionStats], buttons: Sequence[str], template: str) -> str | None:
     """The affordance line worded so the press sets that only ever did nothing are counted, not named
     (naming a button can prime a small model to press it again). None when stats is empty.
     untried = as in prompt_line (_untried). worked = the stats (given order) with any "new", "other" or
@@ -256,7 +255,7 @@ def prompt_line_untried_first(stats: Sequence[ActionStats], buttons: Sequence[st
     worked = [s for s in stats if _worked(s)]
     actions = "; ".join(_action_text(s) for s in worked[:SHOW_ACTIONS]) or "none"
     nothing = sum(1 for s in stats if s.counts["nothing"] and not _worked(s))
-    return prompts.fill(template, {"untried": _untried(stats, buttons, pressed), "actions": actions,
+    return prompts.fill(template, {"untried": _untried(stats, buttons), "actions": actions,
                                    "nothing": str(nothing)})
 
 

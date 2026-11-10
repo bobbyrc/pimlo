@@ -965,7 +965,6 @@ def test_turn_input_carries_affordances_of_its_screen(tmp_path):
     assert brain.inputs[1].affordances == bot.affordances.lookup(fingerprint(brain.inputs[1].obs.frame))
     first_fp = fingerprint(np.zeros((2, 2, 3), dtype=np.uint8))
     assert bot.affordances.pressed(first_fp) == {"UP"}
-    assert brain.inputs[1].affordance_pressed == {"UP"}
 
 
 def test_no_presses_between_turns_records_nothing(tmp_path):
