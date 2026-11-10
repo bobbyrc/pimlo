@@ -82,6 +82,11 @@ REGISTRY: tuple[_Spec, ...] = (
           "Shown when this turn's screen has not been seen before, with how many new screens lately.",
           ("new", "turns"),
           "This screen is new: you have not seen it before. New screens in your last {turns} turns: {new}."),
+    _Spec("turn_rules_reminder", "New screen rules reminder",
+          "Shown on turns whose screen is new: the RULES paragraph of the player brief, quoted.",
+          ("rules",),
+          "Choices on a new screen can be permanent, and your mistakes stand. Before you choose anything here, "
+          "follow your rules: {rules}"),
     _Spec("turn_affordances", "On this screen before",
           "Shown when this turn's screen has recorded press sets: what each led to here earlier in the run, "
           "and the buttons not pressed here yet.",
@@ -92,6 +97,12 @@ REGISTRY: tuple[_Spec, ...] = (
           (), "You seem stuck: what you have been doing is not working. The goal and notebook entries you followed in "
           "your recent turns got you here: vote them down or forget them. Then try something you have not tried, "
           "for example the buttons you have used least, several presses in a row."),
+    _Spec("turn_goal_stale", "Stale goal",
+          "Shown on every turn once the bot has been stuck several times under one goal (rewordings count as the same goal).",
+          ("goal", "turns", "trips"),
+          'Your goal "{goal}" has not changed in {turns} turns, and you have been stuck {trips} times under it. '
+          'It is not working: set a new goal with {"op": "goal", "text": "..."} that aims at something different, '
+          "not the same thing in other words."),
     _Spec("turn_memory", "Memory changes section",
           "Memory bytes that changed since the last turn (noise already hidden).",
           ("changes",),

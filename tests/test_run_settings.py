@@ -5,40 +5,40 @@ import pytest
 from pimlo import run_settings
 from pimlo.run_settings import DEFAULTS, load, save
 
-ALL_ON = {"memory_diffs": True, "affordances": True}
+DEFAULT = {"memory_diffs": True, "affordances": True, "rules_reminder": False, "goal_staleness": True}
 
 
 def test_no_file_gives_defaults(tmp_path):
-    assert load(tmp_path) == ALL_ON
-    assert load(None) == ALL_ON
+    assert load(tmp_path) == DEFAULT
+    assert load(None) == DEFAULT
 
 
 def test_save_persists_and_returns_all_settings(tmp_path):
-    assert save(tmp_path, "memory_diffs", False) == {"memory_diffs": False, "affordances": True}
-    assert load(tmp_path) == {"memory_diffs": False, "affordances": True}
-    assert json.loads((tmp_path / "settings.json").read_text()) == {"memory_diffs": False, "affordances": True}
-    assert save(tmp_path, "memory_diffs", True) == ALL_ON
-    assert load(tmp_path) == ALL_ON
+    assert save(tmp_path, "memory_diffs", False) == {"memory_diffs": False, "affordances": True, "rules_reminder": False, "goal_staleness": True}
+    assert load(tmp_path) == {"memory_diffs": False, "affordances": True, "rules_reminder": False, "goal_staleness": True}
+    assert json.loads((tmp_path / "settings.json").read_text()) == {"memory_diffs": False, "affordances": True, "rules_reminder": False, "goal_staleness": True}
+    assert save(tmp_path, "memory_diffs", True) == DEFAULT
+    assert load(tmp_path) == DEFAULT
 
 
 def test_affordances_round_trips_and_leaves_memory_diffs_alone(tmp_path):
-    assert save(tmp_path, "affordances", False) == {"memory_diffs": True, "affordances": False}
-    assert load(tmp_path) == {"memory_diffs": True, "affordances": False}
-    assert json.loads((tmp_path / "settings.json").read_text()) == {"memory_diffs": True, "affordances": False}
-    assert save(tmp_path, "affordances", True) == ALL_ON
-    assert load(tmp_path) == ALL_ON
+    assert save(tmp_path, "affordances", False) == {"memory_diffs": True, "affordances": False, "rules_reminder": False, "goal_staleness": True}
+    assert load(tmp_path) == {"memory_diffs": True, "affordances": False, "rules_reminder": False, "goal_staleness": True}
+    assert json.loads((tmp_path / "settings.json").read_text()) == {"memory_diffs": True, "affordances": False, "rules_reminder": False, "goal_staleness": True}
+    assert save(tmp_path, "affordances", True) == DEFAULT
+    assert load(tmp_path) == DEFAULT
 
 
 @pytest.mark.parametrize("content", ["{not json", "[1,2]", '{"memory_diffs": "false"}', '{"memory_diffs": 0}',
                                      '{"affordances": "false"}'])
 def test_broken_file_gives_defaults(tmp_path, content):
     (tmp_path / "settings.json").write_text(content)
-    assert load(tmp_path) == ALL_ON
+    assert load(tmp_path) == DEFAULT
 
 
 def test_unknown_key_in_file_is_ignored(tmp_path):
     (tmp_path / "settings.json").write_text('{"memory_diffs": false, "other": true}')
-    assert load(tmp_path) == {"memory_diffs": False, "affordances": True}
+    assert load(tmp_path) == {"memory_diffs": False, "affordances": True, "rules_reminder": False, "goal_staleness": True}
 
 
 def test_save_rejects_unknown_name_and_non_bool_values(tmp_path):
@@ -60,6 +60,21 @@ def test_save_leaves_no_tmp_file(tmp_path):
 def test_load_returns_fresh_dict(tmp_path):
     got = load(tmp_path)
     got["memory_diffs"] = False
-    assert DEFAULTS == ALL_ON
-    assert load(None) == ALL_ON
+    assert DEFAULTS == DEFAULT
+    assert load(None) == DEFAULT
     assert run_settings.FILE == "settings.json"
+
+
+def test_rules_reminder_round_trips_and_leaves_the_others_alone(tmp_path):
+    assert DEFAULTS["rules_reminder"] is False  # default off: no effect in the naming-turn replay
+    assert save(tmp_path, "rules_reminder", True) == {**DEFAULT, "rules_reminder": True}
+    assert load(tmp_path) == {**DEFAULT, "rules_reminder": True}
+    assert json.loads((tmp_path / "settings.json").read_text()) == {**DEFAULT, "rules_reminder": True}
+    assert save(tmp_path, "rules_reminder", False) == DEFAULT
+
+
+def test_goal_staleness_round_trips_and_leaves_the_others_alone(tmp_path):
+    assert save(tmp_path, "goal_staleness", False) == {**DEFAULT, "goal_staleness": False}
+    assert load(tmp_path) == {**DEFAULT, "goal_staleness": False}
+    assert json.loads((tmp_path / "settings.json").read_text()) == {**DEFAULT, "goal_staleness": False}
+    assert save(tmp_path, "goal_staleness", True) == DEFAULT

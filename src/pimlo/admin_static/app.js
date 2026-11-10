@@ -853,6 +853,8 @@
   const RUN_SETTINGS = [
     { name: "memory_diffs", label: "Memory changes", helper: "Memory changes shown to pimlo each turn" },
     { name: "affordances", label: "Button effects", helper: "What each button did on this screen before, shown to pimlo" },
+    { name: "rules_reminder", label: "Rules on new screens", helper: "On a screen pimlo has never seen, its rules are quoted before it chooses" },
+    { name: "goal_staleness", label: "Stale goal nudge", helper: "After 3 stuck spells under one goal, pimlo is asked to pick a different goal" },
   ];
   const settingId = (name) => "set-" + name.replace(/_/g, "-");  // memory_diffs -> set-memory-diffs (unchanged id)
 

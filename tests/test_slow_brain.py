@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from pimlo import prompts
 from pimlo.config import Settings
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
 from pimlo.planner_client import PlannerError, PlanResult
@@ -575,3 +576,80 @@ def test_build_sections_untried_skips_buttons_pressed_outside_the_stats():
     assert "START" not in untried
     assert "A" not in untried
     assert "B" in untried
+
+
+def _new_screen():
+    from pimlo.screens import Visit
+    return Visit(True, 0, None, 1)
+
+
+def _goal_notebook(goal="find the exit"):
+    notebook = Notebook()
+    notebook.apply([{"op": "goal", "text": goal}], 1.0)
+    return notebook
+
+
+def test_rules_reminder_on_new_screen_quotes_the_rules():
+    text = "\n\n".join(build_sections(inp(screen_visit=_new_screen())))
+    assert "Choices on a new screen can be permanent" in text
+    assert "follow your rules: Whenever the game asks for a name, use pimlo." in text
+
+
+def test_rules_reminder_absent_on_seen_or_no_screen_or_switched_off():
+    from pimlo.screens import Visit
+    for kw in ({"screen_visit": Visit(False, 2, 3, 0)}, {"screen_visit": None}, {}):
+        assert "Choices on a new screen" not in "\n\n".join(build_sections(inp(**kw)))
+    text = "\n\n".join(build_sections(inp(screen_visit=_new_screen()), None, True, True, False))
+    assert "Choices on a new screen" not in text
+
+
+def test_rules_reminder_falls_back_when_override_brief_has_no_rules_heading():
+    texts = prompts.defaults()
+    texts["player_brief"] = "You are pimlo. No rules heading here."
+    text = "\n\n".join(build_sections(inp(screen_visit=_new_screen()), texts))
+    assert "follow your rules: the RULES section of your instructions" in text
+
+
+def test_rules_reminder_fills_placeholders_in_override_brief_rules():
+    texts = prompts.defaults()
+    texts["player_brief"] = "You are pimlo.\n\nRULES\nUse only {buttons}.\n\nReply in JSON."
+    text = "\n\n".join(build_sections(inp(screen_visit=_new_screen()), texts))
+    assert "follow your rules: Use only A," in text
+    assert "{buttons}" not in text
+
+
+def test_goal_stale_line_after_repeated_trips():
+    text = "\n\n".join(build_sections(inp(notebook=_goal_notebook(), goal_trips=3, goal_age=40)))
+    assert ('Your goal "find the exit" has not changed in 40 turns, and you have been stuck 3 times under it.'
+            in text)
+    assert '{"op": "goal", "text": "..."}' in text
+
+
+def test_goal_stale_line_absent_below_threshold_without_goal_or_switched_off():
+    assert "has not changed in" not in "\n\n".join(build_sections(inp(notebook=_goal_notebook(), goal_trips=2)))
+    assert "has not changed in" not in "\n\n".join(build_sections(inp(goal_trips=5)))
+    text = "\n\n".join(build_sections(inp(notebook=_goal_notebook(), goal_trips=3), None, True, True, True, False))
+    assert "has not changed in" not in text
+
+
+def test_take_turn_honours_rules_reminder_and_goal_staleness_switches(tmp_path):
+    from pimlo import run_settings
+
+    class UserRecorder(Fake):
+        def __init__(self):
+            super().__init__()
+            self.users = []  # shared with the copy take_turn makes of the client
+
+        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+            self.users.append("\n\n".join(user) if isinstance(user, list) else user)
+            return super().complete_json(system, user, img, schema, reasoning, on_partial)
+
+    rec = UserRecorder()
+    turn = inp(screen_visit=_new_screen(), notebook=_goal_notebook(), goal_trips=3, goal_age=40, run_dir=tmp_path)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)  # defaults: reminder off, stale goal on
+    assert "Choices on a new screen" not in rec.users[-1] and "has not changed in 40" in rec.users[-1]
+    run_settings.save(tmp_path, "rules_reminder", True)
+    run_settings.save(tmp_path, "goal_staleness", False)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
+    assert "Choices on a new screen" in rec.users[-1]
+    assert "has not changed in" not in rec.users[-1]

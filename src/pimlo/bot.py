@@ -521,6 +521,8 @@ class Bot:
             screen_visit=visit,
             affordances=self.affordances.lookup(fp),
             affordance_pressed=self.affordances.pressed(fp),
+            goal_age=self.stuck.goal_age,
+            goal_trips=self.stuck.goal_trips,
         )
         self._last_turn_sig, self._prev_turn_memory = self._last_sig, memory
         self._recent.append(memory)

@@ -432,16 +432,16 @@ def test_unknown_prompt_id_raises_and_logs_nothing(tmp_path):
 
 def test_run_settings_default_in_status_and_flip_is_saved_and_logged(tmp_path):
     svc = _prompt_svc(tmp_path)
-    assert svc.status()["settings"] == {"memory_diffs": True, "affordances": True}
-    assert svc.set_run_setting("memory_diffs", False) == {"memory_diffs": False, "affordances": True}
+    assert svc.status()["settings"] == {"memory_diffs": True, "affordances": True, "rules_reminder": False, "goal_staleness": True}
+    assert svc.set_run_setting("memory_diffs", False) == {"memory_diffs": False, "affordances": True, "rules_reminder": False, "goal_staleness": True}
     assert svc.status()["settings"]["memory_diffs"] is False
-    assert json.loads((tmp_path / "settings.json").read_text()) == {"memory_diffs": False, "affordances": True}
+    assert json.loads((tmp_path / "settings.json").read_text()) == {"memory_diffs": False, "affordances": True, "rules_reminder": False, "goal_staleness": True}
     assert _prompt_events(tmp_path) == [{"t": 1.0, "kind": "setting", "name": "memory_diffs", "value": False}]
 
 
 def test_affordances_setting_flip_is_saved_and_logged(tmp_path):
     svc = _prompt_svc(tmp_path)
-    assert svc.set_run_setting("affordances", False) == {"memory_diffs": True, "affordances": False}
+    assert svc.set_run_setting("affordances", False) == {"memory_diffs": True, "affordances": False, "rules_reminder": False, "goal_staleness": True}
     assert svc.status()["settings"]["affordances"] is False
     assert _prompt_events(tmp_path) == [{"t": 1.0, "kind": "setting", "name": "affordances", "value": False}]
 
