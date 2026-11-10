@@ -9,7 +9,7 @@ from pimlo.config import Settings
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
 from pimlo.planner_client import PlannerError, PlanResult
 from pimlo.buttons import Press
-from pimlo.slow_brain import (SCHEMA, SYSTEM, TurnInput, SlowBrain, Turn, _PressWatcher, _is_no_reply,
+from pimlo.slow_brain import (SCHEMA, SYSTEM, SlowDecision, TurnInput, SlowBrain, Turn, _PressWatcher, _is_no_reply,
                              _press_counts, _top_level_fields, build_prompt, build_sections, parse, serve_reads)
 
 GAME_WORDS = re.compile(r"\b(pok[eé]mon|gym|trainer|route|badge|oak|pallet|red|blue|town|battle)\b", re.I)
@@ -149,19 +149,19 @@ def test_prompt_turns_exact_format():
               notebook=["add lesson: x", "vote l3 +1"])
     u = _turn(1, thought="wait", buttons=["START"], expect="", screen_changed=None, notebook=[])
     text, _ = build_prompt(inp(recent_turns=[t, u]))
-    assert "Your recent turns (oldest first):\n" in text
-    assert ("- thought: turn at it | pressed: A, B+UP | expected: menu opens | screen changed after: yes"
-            " | notebook: add lesson: x; vote l3 +1\n"
-            "- thought: wait | pressed: START | expected: - | screen changed after: not yet | notebook: -") in text
+    assert "Your recent turns (oldest first; they show earlier screens, not this one):\n" in text
+    assert ("- pressed: A, B+UP | expected: menu opens | screen changed after: yes | notebook: add lesson: x; vote l3 +1\n"
+            "- pressed: START | expected: - | screen changed after: not yet | notebook: -") in text
+    assert "turn at it" not in text and "thought:" not in text
 
 
 def test_prompt_turns_last_six_and_truncated():
     turns = [_turn(i, thought="t" * 200, expect="e" * 200) for i in range(8)]
     text, _ = build_prompt(inp(recent_turns=turns))
-    section = text.split("Your recent turns (oldest first):\n")[1].split("\n\n")[0]
+    section = text.split("Your recent turns (oldest first; they show earlier screens, not this one):\n")[1].split("\n\n")[0]
     lines = section.split("\n")
     assert len(lines) == 6
-    assert lines[0].startswith("- thought: " + "t" * 160 + " | ") and "t" * 161 not in lines[0]
+    assert lines[0].startswith("- pressed: ") and "t" * 10 not in section
     assert ("expected: " + "e" * 120 + " |") in lines[0] and "e" * 121 not in lines[0]
 
 
@@ -329,6 +329,29 @@ def test_build_sections_without_operator_has_no_operator_group():
     assert "\n\n".join(sections) == build_prompt(inp())[0]
 
 
+def test_build_sections_screen_new_line_follows_screen_changed_in_last_section():
+    from pimlo.screens import Visit
+    sections = build_sections(inp(screen_visit=Visit(True, 0, None, 1)))
+    assert len(sections) == 2
+    last = sections[-1]
+    changed = "Screen changed since your last turn: yes"
+    line = "This screen is new: you have not seen it before. New screens in your last 50 turns: 1."
+    assert changed + "\n\n" + line in last
+
+
+def test_build_sections_screen_seen_line():
+    from pimlo.screens import Visit
+    sections = build_sections(inp(screen_visit=Visit(False, 2, 3, 0)))
+    assert "you have seen it 2 times before, last 3 turns ago" in sections[-1]
+
+
+def test_build_sections_without_screen_visit_has_no_screen_line():
+    sections = build_sections(inp())
+    text = "\n\n".join(sections)
+    assert "This screen" not in text
+    assert len(sections) == len(build_sections(inp(screen_visit=None)))
+
+
 def test_take_turn_passes_sections_as_a_list(tmp_path):
     class ListFake(Fake):
         def __init__(self):
@@ -441,3 +464,46 @@ def test_missing_comma_in_streamed_reply_hands_over_no_presses(tmp_path):
         inp(on_presses=lambda p: handed.append(p)), False)
     assert handed == [] and d.presses == []
     assert any(p.startswith("planner call failed") for p in d.problems)
+
+
+class RecordFake(Fake):
+    def __init__(self, data):
+        super().__init__()
+        self.data, self.users, self.systems = data, [], []
+
+    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+        self.users.append("\n\n".join(user) if isinstance(user, list) else user)
+        self.systems.append(system)
+        return PlanResult(self.data, None, 1.5, 7, 9, None)
+
+
+def test_success_decision_carries_prompt_and_answer(tmp_path):
+    data = {"thought": "look", "presses": []}
+    f = RecordFake(data)
+    d = SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path), False)
+    last = json.loads((tmp_path / "last_prompt.json").read_text(encoding="utf-8"))
+    assert d.prompt["user"] == f.users[0] == last["user"]
+    assert d.prompt["system"] == f.systems[0] == last["system"]
+    assert d.prompt["t"] == last["t"]
+    assert list(last) == ["t", "model", "system", "user"]
+    assert d.answer == data
+
+
+def test_planner_failure_decision_has_prompt_and_no_answer(tmp_path):
+    d = SlowBrain(Fake(PlannerError("boom")), Settings(data_dir=tmp_path)).take_turn(inp(), False)
+    assert d.prompt is not None and d.prompt["user"] and d.prompt["system"]
+    assert d.answer is None
+
+
+def test_cut_off_after_presses_answer_holds_thought_and_presses(tmp_path):
+    cut = PRESS_REPLY.index('"expect"')
+    fake = StreamFake(PRESS_REPLY, exc=PlannerError("boom"), cut=cut + len('"expect": "mo'))
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(on_presses=lambda p: None), False)
+    assert d.answer["thought"] == "go"
+    assert d.answer["presses"] == [{"buttons": ["UP"], "hold": 4}]
+    assert d.prompt is not None
+
+
+def test_slow_decision_positional_construction_defaults_to_none():
+    d = SlowDecision("t", [], [], [], [], "m", 0.0, None, None)
+    assert d.prompt is None and d.answer is None

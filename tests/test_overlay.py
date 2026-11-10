@@ -103,6 +103,31 @@ def test_fast_calls_and_stuck_windows(tmp_path):
     assert s.stuck_recent == 1
 
 
+def test_follower_tolerates_screen_and_stuck_reason_fields(tmp_path):
+    # Same events with identical "t" values; only the new fields differ. The whole state must match.
+    plain = [
+        {"t": 10.0, "kind": "turn_start", "model": "big-1", "escalated": False},
+        {"t": 11.0, "kind": "stuck"},
+        {"t": 12.0, "kind": "turn_start", "model": "big-1", "escalated": False},
+    ]
+    with_new = [
+        {"t": 10.0, "kind": "turn_start", "model": "big-1", "escalated": False,
+         "screen_new": True, "screen_seen": 0},
+        {"t": 11.0, "kind": "stuck", "reason": "goal"},
+        {"t": 12.0, "kind": "turn_start", "model": "big-1", "escalated": False,
+         "screen_new": False, "screen_seen": 37},
+    ]
+    states = []
+    for name, events in (("plain", plain), ("new", with_new)):
+        run_dir = tmp_path / name
+        run_dir.mkdir()
+        _ev(run_dir / "events.jsonl", *events)
+        states.append(EventFollower(run_dir).poll(now=20.0))
+    assert states[0] == states[1]
+    assert states[1].stuck_recent == 1
+    assert states[1].slow_model == "big-1"
+
+
 def test_partial_line_is_held_and_bad_json_ignored(tmp_path):
     ev = tmp_path / "events.jsonl"
     good = json.dumps({"t": 1.0, "kind": "stuck"})

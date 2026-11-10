@@ -17,6 +17,7 @@
     <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string>
     <key>HOME</key><string>/Users/you</string>
     <key>PIMLO_ADMIN_HOSTS</key><string>apple.local.example.com</string>
+    <key>PIMLO_HISTORY_DIR</key><string>/Volumes/Data/pimlo/history</string>
   </dict>
 </dict>
 </plist>

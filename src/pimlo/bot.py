@@ -26,13 +26,15 @@ import numpy as np
 
 from pimlo.screen import grid_png
 from pimlo.runtime import FPS, GameLoop, GameLoopError
+from pimlo.history import HistoryArchive
+from pimlo.screens import ScreenMemory, fingerprint
 from pimlo.notebook import Notebook, describe_op
 from pimlo.progress import ProgressCollector, load_probe
 from pimlo.slow_brain import PRESS_HISTORY_TURNS, TurnInput, Turn, serve_reads
 from pimlo.stuck import StuckFlag
 
 KEEP_SNAPSHOTS = 3
-SETTLE_FRAMES = 30  # a queue-empty turn waits this many frames so its screenshot shows what the presses did (games take 5-25 frames to react; docs/measurements/2026-11-av-sync.md)
+SETTLE_FRAMES = 30  # every turn (unless the fast loop is active) waits this many frames so its screenshot shows what the presses did (games take 5-25 frames to react; docs/measurements/2026-11-av-sync.md)
 EVENTS_MAX_BYTES = 50_000_000
 BACKOFF_START_S, BACKOFF_MAX_S = 5.0, 60.0
 OPERATOR_FILE, OPERATOR_LOAD = "operator.jsonl", 50  # the operator chat log, and how much of it is loaded
@@ -68,6 +70,9 @@ class Bot:
                  progress_probe=None):
         self.slow_brain, self.fast_loop = slow_brain, fast_loop
         self.run_dir = Path(run_dir)
+        root = getattr(getattr(slow_brain, "settings", None), "history_dir", None)
+        self.history = HistoryArchive(self.run_dir, Path(root) if isinstance(root, (str, os.PathLike)) else None)
+        self._turn_frame = None  # the frame a running turn's prompt was built from, for the archive
         self.progress = ProgressCollector(
             self.run_dir, progress_probe,
             on_error=lambda msg: self._event_quiet("progress_failed", error=msg))
@@ -101,14 +106,13 @@ class Bot:
         self._fails = 0
         self._retry_at = 0.0
         # progress tracking
-        self._seen_sigs: set[str] = set()
+        self.screens = ScreenMemory(self.run_dir / "screens.json")  # turn-screen fingerprints, for "seen before" and stuck progress
         self._fresh = False
         self._prev_named: dict[str, int | None] | None = None
         self._last_press_frame = -1
         self._last_frame_no = -1
         self._last_sig: str | None = None
         self._actions: deque[str] = deque(maxlen=10)
-        self._screens_seen_total = 0  # never reset, unlike _seen_sigs
         # operator chat: _chat holds dicts {"t", "from", "text"}; pending/inflight hold the same dicts
         self._chat, self._operator_pending = self._load_chat()
         self._operator_inflight: list[dict] = []  # handed to the turn now running
@@ -128,13 +132,15 @@ class Bot:
             "fails": self._fails, "slow_model": getattr(s, "slow_model", None),
             "escalation_model": getattr(s, "escalation_model", None),
             "fast_enabled": self.fast_loop is not None, "started_t": self._started_t,
-            "screens_seen": self._screens_seen_total, "operator_pending": len(self._operator_pending),
+            "screens_seen": len(self.screens), "operator_pending": len(self._operator_pending),
         }
 
     def run(self, duration_s: float | None) -> None:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         died = False
         self._event("start", resumed=bool(self._snapshots()), fast=self.fast_loop is not None)
+        if self.screens.load_error:
+            self._event_quiet("screens_load_failed", error=self.screens.load_error)
         try:
             self._started = True
             self.loop.start()
@@ -177,7 +183,10 @@ class Bot:
     def _event(self, kind: str, **fields) -> None:
         path = self.run_dir / "events.jsonl"
         if path.exists() and path.stat().st_size > EVENTS_MAX_BYTES:
+            err = self.history.archive_events()  # keep the old .1 that the replace below deletes
             os.replace(path, path.with_name("events.jsonl.1"))
+            if err:  # after the replace, so this event lands in the new, small file
+                self._event("history_failed", error=err)
         with open(path, "a") as f:
             f.write(json.dumps({"t": time.time(), "kind": kind, **fields}, default=str) + "\n")
         self.progress.on_event(kind, fields)
@@ -245,7 +254,7 @@ class Bot:
             return
         if self.stuck.tripped():
             self._stuck_pending = True
-            self._event("stuck")
+            self._event("stuck", reason=self.stuck.reason)
         self._track_running_turn(obs)
         if self._turn_future is not None and self._turn_future.done():
             self._finish_turn(obs)
@@ -376,16 +385,10 @@ class Bot:
     def _track_progress(self, obs) -> None:
         sig = self.stuck.signature(obs.frame)
         self._last_sig = sig
-        screen_new = sig not in self._seen_sigs
-        if screen_new:
-            if len(self._seen_sigs) > 5000:
-                self._seen_sigs.clear()
-            self._seen_sigs.add(sig)
-            self._screens_seen_total += 1
         named = {n: obs.memory.get(a) for n, a in self.notebook.named.items()}
         named_new = self._prev_named is not None and named != self._prev_named
         self._prev_named = named
-        self._fresh = self._fresh or screen_new or named_new
+        self._fresh = self._fresh or named_new
         new = [e for e in self.loop.pressed_log() if e[0] > self._last_press_frame]
         for frame_no, source, press in new:
             self._last_press_frame = frame_no
@@ -433,17 +436,21 @@ class Bot:
     def _want_turn(self, obs, t: float) -> bool:
         if time.monotonic() < self._retry_at:  # backoff after a failed turn holds even for turn_now
             return False
-        if self._turn_now:
-            return True
         fast_active = self.fast_loop is not None and self.notebook.fast is not None
-        return (
-            (self._settled(obs) and not fast_active)
-            or self._stuck_pending
-            or t - self._last_turn_t >= self.turn_every_s
-            or self._handed_back
-        )
+        if fast_active:  # the fast loop keeps the queue busy, so these triggers cannot wait for a settle
+            return (self._turn_now or self._stuck_pending or t - self._last_turn_t >= self.turn_every_s
+                    or self._handed_back)
+        # every trigger waits until the last presses have run and shown; a settled queue starts the turn itself
+        return self._settled(obs)
 
     def _start_turn(self, obs, t: float) -> None:
+        visit = self.screens.visit(fingerprint(obs.frame))
+        if visit.new:
+            self.stuck.on_progress()  # reaching a screen never seen before is progress
+        try:
+            self.screens.save()
+        except OSError as e:
+            self._event_quiet("screens_save_failed", error=repr(e))
         stuck_escalate = self._stuck_pending and self.stuck.escalate()
         if stuck_escalate:
             self.notebook.halve_votes()  # a long stuck stretch wears down the entries that led there
@@ -460,7 +467,8 @@ class Bot:
         s = getattr(self.slow_brain, "settings", None)
         model = getattr(s, "escalation_model" if escalate else "slow_model", None)
         screen_changed = self._last_sig != self._last_turn_sig
-        self._event("turn_start", model=model, escalated=escalate, screen_changed=screen_changed)
+        self._event("turn_start", model=model, escalated=escalate, screen_changed=screen_changed,
+                    screen_new=visit.new, screen_seen=visit.seen_before)
         try:
             png = self.run_dir / "turn.png"
             tmp = png.with_name("turn.tmp.png")
@@ -490,11 +498,26 @@ class Bot:
             operator_latest=latest,
             run_dir=self.run_dir,
             on_presses=self._early.put,
+            screen_visit=visit,
         )
         self._last_turn_sig, self._prev_turn_memory = self._last_sig, memory
         self._recent.append(memory)
         self._reads, self._feedback = [], []
+        self._turn_frame = obs.frame
         self._turn_future = _submit_daemon(self.slow_brain.take_turn, inp, escalate)
+
+    def _archive_turn(self, d, error: str | None = None) -> None:
+        """Record the finished turn's prompt, answer and frame in the history archive."""
+        p = getattr(d, "prompt", None)
+        if not isinstance(p, dict):
+            return
+        err = self.history.append_turn(
+            t=p["t"], model=d.model or None, escalated=self._turn_escalated, system=p["system"],
+            user=p["user"], frame=self._turn_frame, answer=getattr(d, "answer", None),
+            latency_s=d.latency_s, prompt_tokens=d.prompt_tokens,
+            completion_tokens=d.completion_tokens, error=error)
+        if err:
+            self._event_quiet("history_failed", error=err)
 
     def _finish_turn(self, obs) -> None:
         fut, self._turn_future = self._turn_future, None
@@ -504,6 +527,9 @@ class Bot:
             self._discard_turn = False
             self._requeue(inflight, failed=False)
             self._event("turn_discarded", reason="paused")
+            d = fut.result() if fut.exception() is None else None
+            if d is not None:
+                self._archive_turn(d, error="discarded: paused")
             return
         try:
             d = fut.result()
@@ -513,10 +539,12 @@ class Bot:
             return
         if any(p.startswith("planner call failed") for p in d.problems):
             self._requeue(inflight, failed=True)
+            self._archive_turn(d, error="; ".join(d.problems))
             self._fail("; ".join(d.problems))
             return
         self._fails = 0
         self._retry_at = 0.0
+        self._archive_turn(d)
         errors = self.notebook.apply(d.ops, time.time())
         dropped = self.notebook.enforce_cap()
         if dropped:
@@ -536,6 +564,7 @@ class Bot:
         buttons = ["+".join(sorted(p.buttons)) for p in d.presses]
         notebook_ops = [describe_op(o) for o in d.ops]
         self._turns.append(Turn(d.thought, buttons, d.expect, None, notebook_ops, self.notebook.goal or ""))
+        self.stuck.on_turn(self.notebook.goal or "")
         if inflight:  # delivered: after a restart, operator lines up to this time are no longer pending
             self._append_chat_line({"t": time.time(), "from": "delivered", "upto": max(e["t"] for e in inflight)})
         reply = d.reply.strip()[:CHAT_MAX_CHARS]
