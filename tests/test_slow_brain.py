@@ -11,7 +11,7 @@ from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
 from pimlo.planner_client import PlannerError, PlanResult
 from pimlo.buttons import Press
 from pimlo.slow_brain import (SCHEMA, SYSTEM, SlowDecision, TurnInput, SlowBrain, Turn, _PressWatcher, _is_no_reply,
-                             _press_counts, _top_level_fields, build_prompt, build_sections, parse, serve_reads)
+                             _press_counts, _top_level_fields, build_prompt, build_sections, normalise_keys, parse, serve_reads)
 
 GAME_WORDS = re.compile(r"\b(pok[eé]mon|gym|trainer|route|badge|oak|pallet|red|blue|town|battle)\b", re.I)
 
@@ -256,6 +256,12 @@ def test_press_counts_singles_with_zeros_then_combinations():
     expected = "RIGHT 2, A 1, B 0, SELECT 0, START 0, UP 0, DOWN 0, LEFT 0; together: RIGHT+UP 2, DOWN+LEFT 1"
     assert _press_counts(turns) == expected
     assert _press_counts(turns + [_turn(3, buttons=["", "A"])]) == expected.replace("RIGHT 2, A 1", "A 2, RIGHT 2")
+
+
+def test_press_counts_repeat_suffix_counts_once():
+    turns = [_turn(0, buttons=["LEFT x8"]), _turn(1, buttons=["LEFT+UP x4", "LEFT"])]
+    assert _press_counts(turns) == (
+        "LEFT 2, A 0, B 0, SELECT 0, START 0, UP 0, DOWN 0, RIGHT 0; together: LEFT+UP 1")
 
 
 def test_press_counts_line_uses_all_turns_and_goal_streak():
@@ -653,3 +659,144 @@ def test_take_turn_honours_rules_reminder_and_goal_staleness_switches(tmp_path):
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
     assert "Choices on a new screen" in rec.users[-1]
     assert "has not changed in" not in rec.users[-1]
+
+
+def test_turn_line_shows_repeat_outcomes_after_the_buttons():
+    t = _turn(0, buttons=["LEFT"], repeats=("LEFT x8 ran 3 of 8: the screen did not change after repeat 3, so it stopped",))
+    text, _ = build_prompt(inp(recent_turns=[t]))
+    assert ("- pressed: LEFT (LEFT x8 ran 3 of 8: the screen did not change after repeat 3, so it stopped) | "
+            "expected: expect 0 | screen changed after: yes | notebook: -") in text
+
+
+def test_turn_line_without_repeats_is_unchanged():
+    text, _ = build_prompt(inp(recent_turns=[_turn(0, buttons=["A", "B"])]))
+    assert "- pressed: A, B | expected: expect 0 | screen changed after: yes | notebook: -" in text
+
+
+def test_schema_press_allows_repeat_and_it_is_optional():
+    press = SCHEMA["properties"]["presses"]["items"]["anyOf"][0]
+    assert press["properties"]["repeat"] == {"type": "integer"}
+    assert "repeat" not in press["required"]
+    assert SCHEMA["properties"]["presses"]["items"]["anyOf"][1]["properties"].get("repeat") is None
+
+
+def test_take_turn_repeat_presses_switch_strips_the_sentence(tmp_path):
+    from pimlo import run_settings
+    from pimlo.brief import _REPEAT_SENTENCE
+
+    class SystemRecorder(Fake):
+        def __init__(self):
+            super().__init__()
+            self.systems = []
+
+        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+            self.systems.append(system)
+            return super().complete_json(system, user, img, schema, reasoning, on_partial)
+
+    rec = SystemRecorder()
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path), False)  # default on
+    assert _REPEAT_SENTENCE in rec.systems[-1]
+    run_settings.save(tmp_path, "repeat_presses", False)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path), False)
+    assert _REPEAT_SENTENCE not in rec.systems[-1] and '"repeat"' not in rec.systems[-1]
+
+
+OP = [{"op": "goal", "text": "g"}]
+
+
+@pytest.mark.parametrize("key, canon, value", [
+    ("notebook-op", "notebook", OP), ("notebook_op", "notebook", OP), ("expectates", "expect", "e"),
+    ("expect-screen-changed", "expect", "e"), ("Thought", "thought", "t"), (" presses ", "presses", []),
+])
+def test_parse_accepts_misspelled_key_names(key, canon, value):
+    data = {"thought": "t", "presses": []}
+    data.pop(canon, None)
+    data[key] = value
+    d = parse(data, Notebook(), BUTTONS)
+    assert not any("unknown field" in p for p in d.problems)
+    assert {"notebook": d.ops, "expect": d.expect, "thought": d.thought, "presses": d.presses}[canon] == value
+
+
+def test_parse_misspelled_notebook_and_expect_are_read():
+    d = parse({"thought": "t", "presses": [], "notebook-op": [{"op": "goal", "text": "g"}], "expect ": "e"},
+              Notebook(), BUTTONS)
+    assert d.ops == [{"op": "goal", "text": "g"}] and d.expect == "e"
+    assert not any("unknown field" in p for p in d.problems)
+
+
+def test_parse_reports_unknown_key_once():
+    d = parse({"thought": "t", "presses": [], "mood": "happy"}, Notebook(), BUTTONS)
+    assert d.problems == ["unknown field 'mood' ignored; use: thought, presses, expect, notebook, read, reply"]
+
+
+def test_parse_exact_key_wins_over_alias():
+    d = parse({"thought": "t", "presses": [], "notebook": [{"op": "goal", "text": "a"}],
+               "notebook_op": [{"op": "goal", "text": "b"}]}, Notebook(), BUTTONS)
+    assert d.ops == [{"op": "goal", "text": "a"}]
+    assert len(d.problems) == 1 and "'notebook_op'" in d.problems[0]
+
+
+def test_parse_non_dict_reply_reports_and_does_not_raise():
+    d = parse(["x"], Notebook(), BUTTONS)
+    assert d.problems == ["reply was not a JSON object"] and d.presses == []
+
+
+def test_normalise_keys_skips_non_string_keys_as_unknown():
+    problems: list[str] = []
+    assert normalise_keys({"thought": "t", 5: "x"}, problems) == {"thought": "t"}
+    assert len(problems) == 1 and "5" in problems[0]
+
+
+def test_schema_is_closed_everywhere_it_matters():
+    press_items = SCHEMA["properties"]["presses"]["items"]["anyOf"]
+    assert SCHEMA["additionalProperties"] is False
+    assert all(p["additionalProperties"] is False for p in press_items)
+    assert SCHEMA["properties"]["read"]["items"]["additionalProperties"] is False
+    ops = {b["properties"]["op"]["enum"][0]: b for b in SCHEMA["properties"]["notebook"]["items"]["anyOf"]}
+    assert set(ops) == {"add", "vote", "edit", "merge", "forget", "goal", "routine", "name", "fast", "clear_fast"}
+    assert all(b["additionalProperties"] is False and b["required"][0] == "op" for b in ops.values())
+    assert ops["fast"]["properties"]["options"] == {"type": "object", "additionalProperties": {"type": "string"}}
+    assert ops["routine"]["properties"]["presses"]["items"] == SCHEMA["properties"]["presses"]["items"]
+
+
+def _in_schema_order(op: dict) -> dict:
+    """The op as a grammar-constrained model writes it: it writes keys in its natural order (the fixture's), but the
+    grammar only allows keys in schema property order, so a key that comes after a later-ordered key is lost."""
+    branch = next(b for b in SCHEMA["properties"]["notebook"]["items"]["anyOf"]
+                  if b["properties"]["op"]["enum"] == [op["op"]])
+    order, out, last = list(branch["properties"]), {}, -1
+    for k, v in op.items():
+        if k in order and order.index(k) > last:
+            out[k], last = v, order.index(k)
+    return json.loads(json.dumps(out))
+
+
+def test_every_notebook_op_survives_its_schema_order():
+    # ARM3: the flat op schema put "name" before "text", so edits came out as {"op":"edit","id":"p1","name":...}
+    nb = Notebook()
+    ops = [
+        {"op": "add", "kind": "place", "text": "door at the top left", "evidence": "walked there"},
+        {"op": "add", "kind": "lesson", "text": "UP moves the cursor up", "evidence": "tried twice"},
+        {"op": "add", "kind": "lesson", "text": "B closes the window", "evidence": "once"},
+        {"op": "edit", "id": "p1", "text": "CANCEL is at bottom; press UP to go up.", "evidence": "menu"},
+        {"op": "vote", "id": "p1", "delta": 1},
+        {"op": "merge", "ids": ["l1", "l2"], "text": "UP moves up and B closes", "evidence": "both"},
+        {"op": "goal", "text": "leave the room"},
+        {"op": "routine", "name": "walk", "presses": [{"buttons": ["UP"], "hold": 8, "wait": 0, "repeat": 4}]},
+        {"op": "name", "name": "x", "address": "C0F3"},
+        {"op": "fast", "question": "Which way to x=4? x is {x}", "options": {"UP": "x is {x}, below 4", "DOWN": "x is {x}, above 4"}},
+        {"op": "clear_fast"},
+        {"op": "forget", "id": "l1"},
+    ]
+    for i, op in enumerate(ops):
+        assert _in_schema_order(op) == op, op  # nothing lost to the key order
+        assert nb.apply([_in_schema_order(op)], float(i)) == [], op
+    assert nb.goal == "leave the room" and "walk" in nb.routines and nb.named == {"x": 0xC0F3}
+    assert set(nb.entries) == {"p1"} and nb.entries["p1"].text == "CANCEL is at bottom; press UP to go up."
+
+
+def test_watcher_starts_on_misspelled_presses_key():
+    got = []
+    w = _PressWatcher(Notebook(), got.append)
+    w.feed('{"thought": "x", "Presses": [{"buttons": ["A"]}], ')
+    assert len(got) == 1 and len(got[0]) == 1

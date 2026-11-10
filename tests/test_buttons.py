@@ -61,3 +61,38 @@ def test_label():
 def test_describe_full_press_or_wait():
     assert describe(Press(frozenset({"A"}), 8, 4)) == "A hold 8 wait 4"
     assert describe(Press(frozenset(), 0, 30)) == "wait 30"
+
+
+def test_repeat_validation_range():
+    from pimlo.buttons import REPEAT_MAX
+    for bad in [0, REPEAT_MAX + 1]:
+        with pytest.raises(ValueError, match="repeat must be 1-16"):
+            Press(frozenset({"A"}), 8, 0, bad).validate(GB)
+    Press(frozenset({"A"}), 8, 0, 1).validate(GB)
+    Press(frozenset({"A"}), 8, 0, REPEAT_MAX).validate(GB)
+
+
+def test_wait_only_repeat_rejected():
+    with pytest.raises(ValueError, match="repeat needs buttons"):
+        Press(frozenset(), 0, 30, 2).validate(GB)
+
+
+def test_shown_and_describe_include_repeat():
+    from pimlo.buttons import shown
+    p = Press(frozenset({"LEFT"}), 8, 0, 8)
+    assert shown(p) == "LEFT x8"
+    assert describe(p) == "LEFT hold 8 wait 0 x8"
+    assert shown(Press(frozenset({"LEFT"}), 8, 0)) == "LEFT"
+    assert describe(Press(frozenset({"LEFT"}), 8, 0)) == "LEFT hold 8 wait 0"
+
+
+def test_label_ignores_repeat():
+    assert label(Press(frozenset({"LEFT"}), 8, 0, 8)) == "LEFT"
+
+
+def test_repeat_note_wording():
+    from pimlo.buttons import repeat_note
+    p = Press(frozenset({"LEFT"}), 8, 0, 8)
+    assert repeat_note(p, 3, "unchanged") == (
+        "LEFT x8 ran 3 of 8: the screen did not change after repeat 3, so it stopped")
+    assert repeat_note(p, 8, "limit") == "LEFT x8 ran all 8: the screen changed after each one"

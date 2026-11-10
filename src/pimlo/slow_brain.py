@@ -7,6 +7,7 @@ back in `problems` (fed into the next prompt); a failed call yields an empty dec
 import copy
 import json
 import os
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -15,7 +16,7 @@ from pathlib import Path
 from pimlo import prompts, run_settings
 from pimlo.screens import Visit, prompt_line
 from pimlo.affordances import ActionStats, prompt_line as affordance_line
-from pimlo.brief import RULES_FALLBACK, player_brief, rules_section, without_affordances, without_memory_diffs
+from pimlo.brief import RULES_FALLBACK, player_brief, rules_section, without_affordances, without_memory_diffs, without_repeat
 from pimlo.buttons import Press
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook, _press, parse_address
@@ -30,6 +31,46 @@ GOAL_STALE_TRIPS = 3  # stuck trips under one goal topic before the turn prompt 
 MAX_OPERATOR_HISTORY = 8
 MAX_HISTORY_CHARS = 300
 SYSTEM = player_brief(BUTTONS, FPS)
+KEYS = ("thought", "presses", "expect", "notebook", "read", "reply")
+# misspellings the model actually sent (benchmark: 49 of 55 escalation replies); each maps to a KEYS name
+_KEY_ALIASES = {"notebook_op": "notebook", "notebook_ops": "notebook", "notes": "notebook", "expectates": "expect",
+                "expect_screen_changed": "expect", "expected": "expect", "expectation": "expect", "press": "presses",
+                "thoughts": "thought", "reads": "read", "replies": "reply"}
+_PRESS_ITEM = {"anyOf": [
+    {"type": "object", "properties": {
+        "buttons": {"type": "array", "items": {"type": "string", "enum": ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START", "SELECT"]}},
+        "hold": {"type": "integer"},
+        "wait": {"type": "integer"},
+        "repeat": {"type": "integer"},
+    }, "required": ["buttons"], "additionalProperties": False},
+    {"type": "object", "properties": {"wait": {"type": "integer"}}, "required": ["wait"], "additionalProperties": False},
+    {"type": "object", "properties": {"routine": {"type": "string"}}, "required": ["routine"], "additionalProperties": False},
+]}
+_S, _I = {"type": "string"}, {"type": "integer"}
+
+
+def _op(op: str, required: tuple[str, ...], **props) -> dict:
+    """One notebook op's schema: only its own fields, in the order a model should write them."""
+    return {"type": "object", "properties": {"op": {"enum": [op]}, **props},
+            "required": ["op", *required], "additionalProperties": False}
+
+
+# One closed schema per op: a single flat object fixed the key order for every op (op, kind, text, evidence,
+# id, ...), so a constrained edit that had written "id" could no longer write "text" (85 of 98 edits refused).
+_NOTEBOOK_OP = {"anyOf": [
+    _op("add", ("kind", "text"), kind=_S, text=_S, evidence=_S),
+    _op("vote", ("id", "delta"), id=_S, delta=_I),
+    _op("edit", ("id", "text"), id=_S, text=_S, evidence=_S),
+    _op("merge", ("ids", "text"), ids={"type": "array", "items": _S}, text=_S, evidence=_S),
+    _op("forget", ("id",), id=_S),
+    _op("goal", ("text",), text=_S),
+    _op("routine", ("name", "presses"), name=_S, presses={"type": "array", "items": _PRESS_ITEM}),
+    _op("name", ("name", "address"), name=_S, address=_S),
+    _op("fast", ("question", "options"), question=_S,
+        options={"type": "object", "additionalProperties": _S}),  # button -> text
+    _op("clear_fast", ()),
+]}
+
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -40,17 +81,9 @@ SCHEMA = {
             "maxItems": 12,
             # each press needs buttons, a wait or a routine, so {} can't be sent; empty buttons stay allowed
             # (minItems 1 made the model invent a button when it meant to wait)
-            "items": {"anyOf": [
-                {"type": "object", "properties": {
-                    "buttons": {"type": "array", "items": {"type": "string", "enum": ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START", "SELECT"]}},
-                    "hold": {"type": "integer"},
-                    "wait": {"type": "integer"},
-                }, "required": ["buttons"]},
-                {"type": "object", "properties": {"wait": {"type": "integer"}}, "required": ["wait"]},
-                {"type": "object", "properties": {"routine": {"type": "string"}}, "required": ["routine"]},
-            ]},
+            "items": _PRESS_ITEM,
         },
-        "notebook": {"type": "array", "items": {"type": "object"}},
+        "notebook": {"type": "array", "items": _NOTEBOOK_OP},
         "read": {
             "type": "array",
             "maxItems": 4,
@@ -58,11 +91,13 @@ SCHEMA = {
                 "type": "object",
                 "properties": {"start": {"type": "string"}, "length": {"type": "integer"}},
                 "required": ["start", "length"],
+                "additionalProperties": False,
             },
         },
         "reply": {"type": "string"},
     },
     "required": ["thought", "presses"],
+    "additionalProperties": False,
 }
 
 
@@ -74,6 +109,7 @@ class Turn:
     screen_changed: bool | None  # did the screen change before the next turn? None = not known yet
     notebook: list[str]  # describe_op strings of the ops sent that turn
     goal: str = ""  # the notebook goal after this turn's ops
+    repeats: tuple[str, ...] = ()  # repeat outcomes of this turn's presses (buttons.repeat_note), filled in at the next turn
 
 
 @dataclass
@@ -122,9 +158,12 @@ def _turn_line(t: Turn, texts: dict[str, str]) -> str:
         return " ".join(s.split())[:n]  # one line per turn, whatever the model wrote
 
     changed = {True: "yes", False: "no", None: "not yet"}[t.screen_changed]
+    pressed = ", ".join(t.buttons) or "-"
+    if t.repeats:
+        pressed += " (" + "; ".join(t.repeats) + ")"
     # old thought left out: the model copied it instead of reading the screen (docs/measurements/2026-11-thought-lag.md)
     return prompts.fill(texts["turn_line"], {
-        "pressed": ", ".join(t.buttons) or "-",
+        "pressed": pressed,
         "expected": clip(t.expect, 120) or "-",
         "changed": changed,
         "notebook": "; ".join(t.notebook) or "-",
@@ -140,6 +179,7 @@ def _press_counts(turns: list[Turn]) -> str:
     combos: dict[str, int] = {}
     for t in turns:
         for b in t.buttons:
+            b = b.split(" x")[0]  # "LEFT x8" counts as one LEFT press
             if "+" in b:
                 combos[b] = combos.get(b, 0) + 1
             elif b in singles:
@@ -318,7 +358,7 @@ class _PressWatcher:
     def feed(self, text: str) -> None:
         if self.items is not None:
             return
-        fields = _top_level_fields(text)
+        fields = normalise_keys(_top_level_fields(text), [])  # parse() reports the problems
         if "presses" not in fields:
             return
         thought = fields.get("thought")
@@ -330,11 +370,33 @@ class _PressWatcher:
             self.on_presses(list(self.presses))
 
 
+def _key_name(k) -> str | None:
+    if not isinstance(k, str):
+        return None
+    n = re.sub(r"[\s\-]+", "_", k.strip().lower())
+    return _KEY_ALIASES.get(n, n)
+
+
+def normalise_keys(data: dict, problems: list[str]) -> dict:
+    """Maps misspelled top-level keys ("notebook-op", "Expect ") to KEYS; an exact key always wins, and unknown keys are reported."""
+    out = {k: v for k, v in data.items() if k in KEYS}
+    for k, v in data.items():
+        if k in KEYS:
+            continue
+        n = _key_name(k)
+        if n in KEYS and n not in out:
+            out[n] = v
+        else:
+            problems.append(f"unknown field {k!r} ignored; use: {', '.join(KEYS)}")
+    return out
+
+
 def parse(data: dict, notebook: Notebook, valid_buttons) -> SlowDecision:
     problems: list[str] = []
     if not isinstance(data, dict):
         problems.append("reply was not a JSON object")
         data = {}
+    data = normalise_keys(data, problems)
     presses = parse_presses(_items(data, "presses", problems), notebook, valid_buttons, problems)
     reads: list[tuple[int, int]] = []
     total = 0
@@ -387,6 +449,8 @@ class SlowBrain:
             system = without_memory_diffs(system)
         if not affordances:
             system = without_affordances(system)
+        if not settings["repeat_presses"]:
+            system = without_repeat(system)
         sections = build_sections(inp, texts, memory_diffs, affordances, rules_reminder, goal_staleness)
         text = "\n\n".join(sections)
         prompt = {"t": time.time(), "system": system, "user": text}

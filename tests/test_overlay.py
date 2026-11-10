@@ -390,3 +390,20 @@ def test_progress_unknown_version_ignored(tmp_path):
     old = json.loads(PROGRESS_V1.read_text())
     (tmp_path / "progress.json").write_text(json.dumps({**old, "version": 3}))
     assert EventFollower(tmp_path).poll(now=old["updated"]).progress is None
+
+
+def test_repeat_events_are_ignored(tmp_path):
+    normal = [
+        {"t": 1000.0, "kind": "start", "resumed": False, "fast": True},
+        {"t": 1010.0, "kind": "turn_start", "model": "big-1", "escalated": False},
+        {"t": 1015.0, "kind": "turn", "thought": "walk left", "presses": 1, "ops": 0,
+         "buttons": ["LEFT x8"], "model": "big-1", "latency_s": 4.0, "prompt_tokens": 900,
+         "completion_tokens": 200, "problems": [], "escalated": False, "goal": "reach the door"},
+    ]
+    repeat = {"t": 1017.0, "kind": "repeat", "buttons": "LEFT", "of": 8, "ran": 3, "stopped": "unchanged"}
+    plain, with_repeat = tmp_path / "plain", tmp_path / "repeat"
+    plain.mkdir()
+    with_repeat.mkdir()
+    _ev(plain / "events.jsonl", *normal)
+    _ev(with_repeat / "events.jsonl", *normal, repeat)
+    assert EventFollower(with_repeat).poll(now=1100.0) == EventFollower(plain).poll(now=1100.0)
