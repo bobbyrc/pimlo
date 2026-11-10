@@ -19,7 +19,7 @@ from pimlo.motion import MotionSummary, prompt_line as motion_line
 from pimlo.affordances import ActionStats, contradicted, prompt_line as affordance_line, prompt_line_untried_first as affordance_line_untried_first
 from pimlo.brief import (RULES_FALLBACK, player_brief, rules_section, without_affordances, without_button_labels_note,
                          without_contradiction_marks, without_forced_explore, without_game_facts, without_memory_diffs,
-                         without_movement_summary, without_repeat)
+                         without_movement_summary, without_repeat, without_show_removed)
 from pimlo.buttons import Press
 from pimlo.game_facts import DwellSummary
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
@@ -220,7 +220,8 @@ def _contradiction_marks(inp: TurnInput, texts: dict[str, str]) -> dict[str, str
 def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_diffs: bool = True,
                    affordances: bool = True, rules_reminder: bool = True, goal_staleness: bool = True,
                    contradiction_marks: bool = False, untried_first: bool = False,
-                   movement_summary: bool = False, facts_on: frozenset[str] = frozenset()) -> list[str]:
+                   movement_summary: bool = False, facts_on: frozenset[str] = frozenset(),
+                   show_removed: bool = False) -> list[str]:
     """The turn prompt as up to three groups (operator, notebook, the rest), each joined by a blank line.
     memory_diffs=False leaves out the memory bytes that changed (an admin-page switch).
     affordances=False leaves out the "on this screen before" line (an admin-page switch).
@@ -229,6 +230,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     contradiction_marks=True notes, on notebook entries naming a button that did nothing here 5+ times, that it did (needs affordances).
     untried_first=True words the affordance line with untried buttons first and failed press sets counted, not named.
     movement_summary=True adds the view movement line (an admin-page switch).
+    show_removed=True lists the last 5 entries that left the notebook, under it (an admin-page switch).
     facts_on: the fact keys whose run setting facts_<key> is on; their game facts (and the time-here line for "dwell") are shown as one block."""
     texts = prompts.defaults() if texts is None else texts
     parts = []
@@ -255,6 +257,8 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     marks = _contradiction_marks(inp, texts) if affordances and contradiction_marks else None
     if rendered := inp.notebook.render(marks):
         parts.append(prompts.fill(texts["turn_notebook"], {"notebook": rendered}))
+    if show_removed and (removed := inp.notebook.removed_lines()):
+        parts.append(prompts.fill(texts["turn_removed"], {"removed": removed}))
     nb_end = len(parts)
     if inp.recent_turns:
         recent = inp.recent_turns[-MAX_RECENT_TURNS:]
@@ -489,6 +493,7 @@ class SlowBrain:
         rules_reminder, goal_staleness = settings["rules_reminder"], settings["goal_staleness"]
         contradiction_marks, untried_first = settings["contradiction_marks"], settings["affordance_untried_first"]
         movement_summary = settings["movement_summary"]
+        show_removed = settings["show_removed"]
         facts_on = game_facts.enabled(settings)
         if not memory_diffs:
             system = without_memory_diffs(system)
@@ -506,9 +511,11 @@ class SlowBrain:
             system = without_button_labels_note(system)
         if not facts_on:
             system = without_game_facts(system)
+        if not show_removed:
+            system = without_show_removed(system)
         sections = build_sections(inp, texts, memory_diffs, affordances, rules_reminder, goal_staleness,
                                   contradiction_marks=contradiction_marks, untried_first=untried_first,
-                                  movement_summary=movement_summary, facts_on=facts_on)
+                                  movement_summary=movement_summary, facts_on=facts_on, show_removed=show_removed)
         text = "\n\n".join(sections)
         prompt = {"t": time.time(), "system": system, "user": text}
         png = grid_png(inp.obs.frame)

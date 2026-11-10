@@ -7,7 +7,8 @@ import numpy as np
 import pytest
 
 from pimlo import prompts
-from pimlo.brief import without_button_labels_note, without_contradiction_marks, without_forced_explore, without_movement_summary
+from pimlo.brief import (without_button_labels_note, without_contradiction_marks, without_forced_explore,
+                         without_movement_summary, without_show_removed)
 from pimlo.config import Settings
 from pimlo.notebook import BUTTONS, READABLE, Notebook
 from pimlo.planner_client import PlanResult
@@ -16,7 +17,7 @@ from pimlo.slow_brain import SYSTEM, TurnInput, SlowBrain, Turn, build_prompt
 
 GOLDEN = Path(__file__).parent / "data" / "prompt_golden.json"
 IDS = [
-    "player_brief", "turn_operator_latest", "turn_operator_new", "turn_operator_history", "turn_notebook",
+    "player_brief", "turn_operator_latest", "turn_operator_new", "turn_operator_history", "turn_notebook", "turn_removed",
     "turn_recent", "turn_line", "turn_explore", "turn_presses", "turn_actions", "turn_screen_changed", "turn_screen_seen",
     "turn_screen_new", "turn_game_facts", "turn_fact_dwell", "turn_motion", "turn_motion_cut", "turn_motion_goal", "turn_motion_since_cut",
     "turn_rules_reminder", "turn_affordances", "turn_affordances_untried_first",
@@ -70,7 +71,7 @@ class Recorder:
 
 def test_prompts_match_golden():
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
-    assert without_button_labels_note(without_forced_explore(without_movement_summary(without_contradiction_marks(SYSTEM)))) == golden["system"]  # the default turn sends this
+    assert without_show_removed(without_button_labels_note(without_forced_explore(without_movement_summary(without_contradiction_marks(SYSTEM))))) == golden["system"]  # the default turn sends this
     for name, inp in _rich_inputs().items():
         assert build_prompt(inp)[0] == golden["user"][name], name
 
@@ -163,8 +164,8 @@ def test_broken_overrides_fall_back_and_are_reported(tmp_path):
     (d / "player_brief.txt").write_text("B {buttons} only", encoding="utf-8")
     rec = Recorder()
     decision = SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_inp(stuck=True), False)
-    assert rec.calls[0][1] == without_button_labels_note(without_forced_explore(without_movement_summary(without_contradiction_marks(
-        prompts.defaults()["player_brief"].replace("{buttons}", ", ".join(BUTTONS)).replace("{fps}", str(round(FPS))).replace("{memory}", READABLE)))))  # switch off by default
+    assert rec.calls[0][1] == without_show_removed(without_button_labels_note(without_forced_explore(without_movement_summary(without_contradiction_marks(
+        prompts.defaults()["player_brief"].replace("{buttons}", ", ".join(BUTTONS)).replace("{fps}", str(round(FPS))).replace("{memory}", READABLE))))))  # switch off by default
     assert "You seem stuck: what you have been doing is not working." in rec.calls[0][2]
     notes = " ".join(decision.problems)
     assert "turn_stuck" in notes and "player_brief" in notes
@@ -337,3 +338,11 @@ def test_affordances_off_drops_line_and_brief_sentence(tmp_path):
     assert "On this screen before" in rec.calls[-1][2]
     assert _AFFORDANCE_SENTENCE in rec.calls[-1][1]
 
+
+
+def test_stuck_line_scopes_the_audit_and_states_the_vote_fact():
+    t = prompts.defaults()["turn_stuck"]
+    assert t.startswith("You seem stuck: what you have been doing is not working.")
+    assert "one or two notebook entries you relied on" in t and "leave every other entry as it is" in t
+    assert "An entry at [1] is deleted by a single -1." in t
+    assert "vote them down or forget them" not in t

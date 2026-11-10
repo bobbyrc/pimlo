@@ -169,6 +169,10 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     each for hours and the bot stayed in a dead end (`docs/measurements/2026-11-stuck-analysis.md`).
     Halving acts at most once per 100 turns (`notebook.HALVE_EVERY`, 2026-11-10): it ran 15.6 times
     an hour and kept every entry at 1 vote (`docs/measurements/2026-11-notebook-health.md`).
+    With the run setting `halve_keeps_start` (default off, 2026-11-10) halving never lowers an entry
+    below its starting 2 votes: in the 9B facts bench 17 halvings lowered 64 entries, nearly all from
+    2 to 1 vote, and 50 of the run's 161 removals were entries a halving had left one -1 from deletion
+    (`docs/measurements/2026-11-notebook-wipe.md`).
   - **At most 2 adds per turn.**
   - **Dedupe** needs word Jaccard ≥ 0.75 and no button or number in the difference ("Press A…" and
     "Press B…" are different facts). A duplicate add is rejected and is **not** a vote: re-adding a
@@ -184,6 +188,15 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     states the rule (owner rule 2). There is no length cap: 140 characters would have refused 33-46%
     of real adds. Prefix echoes were 9-15% of adds overnight
     (`docs/measurements/2026-11-evidence-over-belief.md`).
+- **Stuck line and notebook wipes** (2026-11-10): the stuck line used to say "The goal and notebook
+  entries you followed in your recent turns got you here: vote them down or forget them." The escalation
+  model, called in on exactly those turns, applied it to the whole notebook: 16 -1 votes on turn 946 and 7
+  and 9 forgets on turns 1385 and 1539 of the 9B facts bench, 7 such turns in 4 runs. With 64% of entries
+  at 1 vote, a -1 is a delete. The default text now scopes the audit to the one or two entries the bot
+  relied on and says one -1 deletes an entry at [1]. The run setting `show_removed` (default off) lists the
+  last 5 removed entries under the notebook, outside the 6000-char cap. Not a harness bug: a replay of
+  every archived answer reproduced each removal (`docs/measurements/2026-11-notebook-wipe.md`,
+  `notebook_wipe.py`).
 - **Frame bus:** never truncate `frame.bin` while a reader has it mapped (SIGBUS). The writer only
   grows the file and zeroes the header.
 - **Turn screenshot settle:** every turn waits until the press queue has been empty for
@@ -282,7 +295,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - If the current run's game isn't playable (missing ROM) or the pointer is broken, startup falls
     back to the newest playable run. Never let it crash-loop.
   - The run that is playing can't be archived.
-  - Per-run switches live in `runs/<id>/settings.json`. There are seventeen: `memory_diffs` (default
+  - Per-run switches live in `runs/<id>/settings.json`. There are nineteen: `memory_diffs` (default
     on: the turn prompt lists the memory bytes that changed) and `affordances` (default on: the
     turn prompt shows the "On this screen before" line; when off, the brief's sentences about it
     are removed too, `brief.AFFORDANCE_TEXT`; recording continues while it is off),
@@ -298,7 +311,11 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     before" line leads with untried buttons and counts, without naming, the press sets that only did
     nothing), `movement_summary` (default off: the movement line; see the movement-summary gotcha),
     `forced_explore` (default off, owner review required, not to be extended: see Forced
-    exploration), `button_labels_note` (default off: the brief says button names are only labels)
+    exploration), `button_labels_note` (default off: the brief says button names are only labels),
+    `show_removed` (default off: under the notebook, the turn prompt lists the last 5 entries that
+    left it, newest first, with how and when; the brief's sentence about it is removed while off,
+    `brief.REMOVED_TEXT`), `halve_keeps_start` (default off: a stuck halving never lowers an entry
+    below the 2 votes it started with; see Stuck escalations halve votes)
     and the seven game-fact switches `facts_location`, `facts_party`, `facts_player_marker`,
     `facts_dwell` (default on), `facts_money`, `facts_badges`, `facts_battle` (default off; see
     the Game facts gotcha). `run_settings.DEFAULTS` is the authoritative list. The admin

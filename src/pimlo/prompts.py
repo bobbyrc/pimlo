@@ -57,6 +57,9 @@ REGISTRY: tuple[_Spec, ...] = (
           "Earlier conversation with your operator (oldest first):\n{history}"),
     _Spec("turn_notebook", "Notebook section", "Heading above the bot's notebook.",
           ("notebook",), "Your notebook:\n{notebook}"),
+    _Spec("turn_removed", "Recently removed", "Shown under the notebook when the show_removed switch is on: the last 5 "
+          "entries that left the notebook, newest first, with how and when.",
+          ("removed",), "Recently removed from your notebook (newest first; these entries are gone):\n{removed}"),
     _Spec("turn_recent", "Recent turns section", "Heading above the recent turn lines.",
           ("turns",), "Your recent turns (oldest first; they show earlier screens, not this one):\n{turns}"),
     _Spec("turn_line", "One recent turn",
@@ -135,9 +138,10 @@ REGISTRY: tuple[_Spec, ...] = (
           ("button", "count"),
           "(on this screen: {button} → nothing changed {count}×)"),
     _Spec("turn_stuck", "Stuck line", "Shown when the stuck flag is set.",
-          (), "You seem stuck: what you have been doing is not working. The goal and notebook entries you followed in "
-          "your recent turns got you here: vote them down or forget them. Then try something you have not tried, "
-          "for example the buttons you have used least, several presses in a row."),
+          (), "You seem stuck: what you have been doing is not working. Check the one or two notebook entries you relied on in "
+          "your recent turns: if one of them led you here, vote it -1 or edit it, and leave every other entry as it is. "
+          "An entry at [1] is deleted by a single -1. If your goal led you here, set a new one. Then try something you have "
+          "not tried, for example the buttons you have used least, several presses in a row."),
     _Spec("turn_goal_stale", "Stale goal",
           "Shown on every turn once the bot has been stuck several times under one goal (rewordings count as the same goal).",
           ("goal", "turns", "trips"),

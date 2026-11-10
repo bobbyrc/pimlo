@@ -1074,6 +1074,17 @@ def test_stuck_escalation_halves_notebook_votes(tmp_path):
         [10, 1, 1, 7, 8, 9, 10, 11]
 
 
+def test_stuck_escalation_with_halve_keeps_start_keeps_two_votes(tmp_path):
+    run_settings.save(tmp_path, "halve_keeps_start", True)
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    _add_lessons(bot, [20, 3, 1, 7, 8, 9, 10, 11])
+    bot.stuck.escalate = lambda: True
+    bot._stuck_pending = True
+    _start_one_turn(bot)
+    assert [e.votes for e in sorted(bot.notebook.entries.values(), key=lambda e: e.created)] == \
+        [10, 2, 1, 7, 8, 9, 10, 11]
+
+
 def test_stuck_without_escalation_leaves_votes(tmp_path):
     bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
     _add_lessons(bot, [20, 3, 1, 7, 8, 9, 10, 11])

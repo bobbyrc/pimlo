@@ -1016,3 +1016,54 @@ def test_watcher_starts_on_misspelled_presses_key():
     w = _PressWatcher(Notebook(), got.append)
     w.feed('{"thought": "x", "Presses": [{"buttons": ["A"]}], ')
     assert len(got) == 1 and len(got[0]) == 1
+
+
+def _notebook_with_forgotten_entry():
+    notebook = Notebook()
+    notebook.apply([{"op": "add", "kind": "lesson", "text": "walls block the way"}], 1.0)
+    notebook.apply([{"op": "forget", "id": "l1"}], 2.0)
+    return notebook
+
+
+def test_build_sections_removed_block_only_when_switched_on():
+    notebook = _notebook_with_forgotten_entry()
+    turn = inp(notebook=notebook)
+    on = "\n\n".join(build_sections(turn, show_removed=True))
+    assert "Recently removed from your notebook" in on and "l1" in on
+    off = "\n\n".join(build_sections(turn, show_removed=False))
+    assert "Recently removed" not in off
+    assert "Recently removed" not in "\n\n".join(build_sections(turn))
+
+
+def test_build_sections_removed_block_absent_without_removals():
+    assert "Recently removed" not in "\n\n".join(build_sections(inp(), show_removed=True))
+
+
+def test_build_sections_removed_block_sits_in_notebook_group():
+    turn = inp(notebook=_notebook_with_forgotten_entry(), recent_turns=[_turn(1)])
+    text = "\n\n".join(build_sections(turn, show_removed=True))
+    assert text.index("Recently removed") < text.index("Your recent turns")
+
+
+def test_take_turn_removed_switch_default_off_then_on(tmp_path):
+    from pimlo.brief import _REMOVED_SENTENCE
+
+    class UserRecorder(Fake):
+        def __init__(self):
+            super().__init__()
+            self.users, self.systems = [], []
+
+        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None, max_tokens=None):
+            self.users.append("\n\n".join(user) if isinstance(user, list) else user)
+            self.systems.append(system)
+            return super().complete_json(system, user, img, schema, reasoning, on_partial)
+
+    rec = UserRecorder()
+    turn = inp(notebook=_notebook_with_forgotten_entry(), run_dir=tmp_path)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
+    assert _REMOVED_SENTENCE not in rec.systems[-1]
+    assert "Recently removed" not in rec.users[-1]
+    run_settings.save(tmp_path, "show_removed", True)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
+    assert _REMOVED_SENTENCE in rec.systems[-1]
+    assert "Recently removed from your notebook" in rec.users[-1]
