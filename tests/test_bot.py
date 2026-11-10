@@ -1,10 +1,12 @@
 import json
 import os
+import queue
 import subprocess
 import sys
 import textwrap
 import threading
 import time
+from concurrent.futures import Future
 from types import SimpleNamespace
 from pathlib import Path
 
@@ -16,6 +18,7 @@ from pimlo.buttons import Press
 from pimlo.fast_brain import FastQuestion
 from pimlo.fast_loop import FastOutcome
 from pimlo.runtime import GameLoopError
+from pimlo.screens import fingerprint
 from pimlo.slow_brain import PRESS_HISTORY_TURNS, SlowDecision
 from pimlo.stuck import StuckFlag
 
@@ -833,19 +836,107 @@ def test_blank_reply_is_not_stored(tmp_path):
     assert "reply" not in kinds(tmp_path)
 
 
-def test_screens_seen_counts_new_screens_and_survives_seen_reset(tmp_path, monkeypatch):
+def test_turn_screen_new_then_seen_and_screens_file_written(tmp_path):
     bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
-    sigs = iter(["a", "b", "a"])
-    monkeypatch.setattr(bot.stuck, "signature", lambda frame: next(sigs))
-    obs = SimpleNamespace(frame=np.zeros((2, 2, 3), np.uint8), memory={})
-    bot._track_progress(obs)
-    bot._track_progress(obs)
-    bot._track_progress(obs)  # "a" already seen: not counted
-    assert bot.status()["screens_seen"] == 2
-    sigs = iter(["a"])
-    bot._seen_sigs.clear()
-    bot._track_progress(obs)  # "a" is new again after the clear: counted
-    assert bot.status()["screens_seen"] == 3
+    obs = SimpleNamespace(frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
+    bot._start_turn(obs, time.monotonic())
+    bot._turn_future.result(5)
+    assert (tmp_path / "screens.json").exists()
+    bot._start_turn(obs, time.monotonic())
+    bot._turn_future.result(5)
+    starts = [e for e in events(tmp_path) if e["kind"] == "turn_start"]
+    assert (starts[0]["screen_new"], starts[0]["screen_seen"]) == (True, 0)
+    assert (starts[1]["screen_new"], starts[1]["screen_seen"]) == (False, 1)
+    assert bot.status()["screens_seen"] == 1
+
+
+def _events_so_far(run_dir):
+    path = run_dir / "events.jsonl"
+    return events(run_dir) if path.exists() else []
+
+
+def test_new_turn_screen_resets_stuck_trips(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    bot.stuck._trip("unchanged")
+    bot.stuck._trip("unchanged")
+    bot._stuck_pending = True
+    obs = SimpleNamespace(frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
+    bot._start_turn(obs, time.monotonic())  # never-seen screen: progress, so no escalation
+    bot._turn_future.result(5)
+    assert not any(e["kind"] == "escalate" for e in _events_so_far(tmp_path))
+    assert bot.stuck.escalate() is False
+
+
+def test_repeated_turn_screen_with_two_trips_escalates(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    obs = SimpleNamespace(frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
+    bot.screens.visit(fingerprint(obs.frame))  # this screen was already visited
+    bot.stuck._trip("unchanged")
+    bot.stuck._trip("unchanged")
+    bot._stuck_pending = True
+    bot._start_turn(obs, time.monotonic())
+    bot._turn_future.result(5)
+    assert any(e["kind"] == "escalate" for e in _events_so_far(tmp_path))
+
+
+def test_screens_save_failure_is_logged_not_fatal(tmp_path, monkeypatch):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+
+    def disk_full():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(bot.screens, "save", disk_full)
+    _start_one_turn(bot)  # must not raise
+    failed = [e for e in _events_so_far(tmp_path) if e["kind"] == "screens_save_failed"]
+    assert failed and "disk full" in failed[0]["error"]
+
+
+def test_garbage_screens_file_logs_screens_load_failed(tmp_path):
+    (tmp_path / "screens.json").write_text("not json at all {", encoding="utf-8")
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    assert bot.screens.load_error
+    t = run_bg(bot)
+    wait_until(lambda: any(e["kind"] == "screens_load_failed" for e in _events_so_far(tmp_path)))
+    stop_join(bot, t)
+    assert [e for e in events(tmp_path) if e["kind"] == "screens_load_failed"][0]["error"]
+
+
+def test_stuck_event_carries_reason(tmp_path):
+    brain = FakeBrain([A] * 4)
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False, stuck=StuckFlag(repeat_limit=2, unchanged_limit=2))
+    t = run_bg(bot)
+    wait_until(lambda: any(e["kind"] == "stuck" for e in _events_so_far(tmp_path)))
+    stop_join(bot, t)
+    stuck = [e for e in events(tmp_path) if e["kind"] == "stuck"]
+    assert stuck and stuck[0]["reason"] in ("repeat", "unchanged")
+
+
+def test_goal_unchanged_for_goal_limit_turns_trips_stuck(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False, turn_every_s=0.01,
+              stuck=StuckFlag(goal_limit=2))
+    t = run_bg(bot)
+    wait_until(lambda: any(e["kind"] == "stuck" for e in _events_so_far(tmp_path)))
+    stop_join(bot, t)
+    stuck = [e for e in events(tmp_path) if e["kind"] == "stuck"]
+    assert stuck[0]["reason"] == "goal"
+    assert sum(1 for e in events(tmp_path) if e["kind"] == "turn") >= 2
+
+
+def test_one_pixel_change_is_not_progress(tmp_path):
+    # Two frames that differ in one pixel: different SHA-1, same screen fingerprint.
+    # Presses must still count toward the unchanged trip.
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False,
+              stuck=StuckFlag(repeat_limit=100, unchanged_limit=3))
+    f1 = np.zeros((144, 160, 3), dtype=np.uint8)
+    f2 = f1.copy()
+    f2[70, 80, 0] = 3
+    assert bot.stuck.signature(f1) != bot.stuck.signature(f2)
+    log = []
+    bot.loop.pressed_log = lambda: log
+    for i, frame in enumerate((f1, f2, f1, f2)):
+        log.append((i + 1, "slow", A))
+        bot._track_progress(SimpleNamespace(frame=frame, memory={}))
+    assert bot.stuck.reason == "unchanged"
 
 
 def _add_lessons(bot, votes):
@@ -1062,16 +1153,40 @@ def test_next_turn_screenshot_is_settled_after_presses(tmp_path):
     assert checked >= 2
 
 
-def test_other_triggers_still_start_a_turn_while_presses_are_queued(tmp_path):
-    for setup in (
-        lambda b: setattr(b, "_turn_now", True),
-        lambda b: setattr(b, "_stuck_pending", True),
-        lambda b: setattr(b, "_handed_back", True),
-        lambda b: setattr(b, "_last_turn_t", -1000.0),  # the turn_every_s timer has expired
-    ):
+TRIGGER_SETUPS = (
+    lambda b: setattr(b, "_turn_now", True),
+    lambda b: setattr(b, "_stuck_pending", True),
+    lambda b: setattr(b, "_handed_back", True),
+    lambda b: setattr(b, "_last_turn_t", -1000.0),  # the turn_every_s timer has expired
+)
+
+
+def test_other_triggers_wait_for_the_settle_too(tmp_path):
+    for setup in TRIGGER_SETUPS:
+        pending = [5]
+        bot = _bot_with_queue(tmp_path, pending)
+        setup(bot)
+        assert bot._want_turn(_obs(100), 0.0) is False
+        pending[0] = 0
+        assert bot._want_turn(_obs(101), 0.0) is False
+        assert bot._want_turn(_obs(101 + SETTLE_FRAMES), 0.0) is True
+
+
+def test_with_the_fast_loop_active_other_triggers_do_not_wait(tmp_path):
+    for setup in TRIGGER_SETUPS:
         bot = _bot_with_queue(tmp_path, [5])
+        bot.fast_loop = object()
+        bot.notebook.fast = object()
         setup(bot)
         assert bot._want_turn(_obs(100), 0.0) is True
+
+
+def test_with_the_fast_loop_active_a_settled_queue_alone_starts_no_turn(tmp_path):
+    bot = _bot_with_queue(tmp_path, [0])
+    bot.fast_loop = object()
+    bot.notebook.fast = object()
+    assert bot._want_turn(_obs(100), 0.0) is False
+    assert bot._want_turn(_obs(100 + SETTLE_FRAMES), 0.0) is False
 
 
 def test_turns_without_presses_do_not_wait_again(tmp_path):
@@ -1086,3 +1201,113 @@ def test_turns_without_presses_do_not_wait_again(tmp_path):
     # turn 1 starts on the startup timer and turn 2 waits one settle; after that no-press turns follow at once
     gaps = [b - a for a, b in zip(frames[1:], frames[2:])]
     assert gaps and max(gaps) < SETTLE_FRAMES, frames
+
+
+class EarlyBrain(FakeBrain):
+    """Hands its presses over early, then waits until the emulator has actually run them."""
+
+    def __init__(self, emu, presses):
+        super().__init__(presses)
+        self.emu, self.seen = emu, []
+
+    def take_turn(self, inp, escalate):
+        self.calls.append(escalate)
+        if inp.on_presses is not None:
+            inp.on_presses(list(self.presses))
+        want, before = self.presses[0].buttons, len(self.emu.steps)
+        end = time.monotonic() + 2
+        while time.monotonic() < end and want not in self.emu.steps[before:]:  # presses from older turns don't count
+            time.sleep(0.005)
+        self.seen.append(want in self.emu.steps[before:])
+        return SlowDecision("t", list(self.presses), [], [], [], "m", 0.0, None, None)
+
+
+def test_early_presses_run_before_the_reply_finishes(tmp_path):
+    emu = FakeEmu()
+    brain = EarlyBrain(emu, [Press(frozenset({"UP"}), 3, 0)])
+    bot = Bot(emu, brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(brain.seen) >= 3)
+    bot.stop()
+    t.join(5)
+    assert brain.seen[0] is True
+    slow = [e for e in bot.loop.pressed_log() if e[1] == "slow"]
+    assert len(brain.seen) <= len(slow) <= len(brain.calls)
+
+
+def test_early_presses_dropped_when_turn_is_discarded(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    bot._early = queue.SimpleQueue()
+    bot._discard_turn = True
+    bot._early.put([A])
+    bot._start_early_presses()
+    assert bot.loop.pending() == 0 and bot._early_started is False
+
+
+def test_early_presses_dropped_when_paused(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    bot._early = queue.SimpleQueue()
+    bot._paused = True
+    bot._early.put([A])
+    bot._start_early_presses()
+    assert bot.loop.pending() == 0 and bot._early_started is False
+
+
+def test_early_presses_submitted_only_once(tmp_path):
+    ref = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    ref.loop.submit([A], "slow")
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    bot._early = queue.SimpleQueue()
+    bot._early.put([A])
+    bot._early.put([A])
+    bot._start_early_presses()
+    assert bot.loop.pending() == ref.loop.pending() == 1
+
+
+def test_finish_turn_does_not_resubmit_early_presses(tmp_path):
+    def finish(early_started):
+        bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+        fut = Future()
+        fut.set_result(SlowDecision("t", [A], [], [], [], "m", 0.0, None, None))
+        bot._turn_future, bot._early_started = fut, early_started
+        bot._finish_turn(SimpleNamespace(frame_no=0))
+        return bot.loop.pending()
+
+    assert finish(True) == 0
+    assert finish(False) > 0
+
+
+def test_settle_clock_runs_while_the_reply_is_still_streaming(tmp_path):
+    bot = _bot_with_queue(tmp_path, [0])
+    bot._turn_future = Future()
+    bot._track_running_turn(_obs(100))
+    bot._turn_future = None
+    assert bot._want_turn(_obs(100 + SETTLE_FRAMES), 0.0) is True
+
+
+class EarlyNoWaitBrain(RecordingBrain):
+    def take_turn(self, inp, escalate):
+        self.inputs = getattr(self, "inputs", []) + [inp]
+        self.calls.append(escalate)
+        if inp.on_presses is not None:
+            inp.on_presses(list(self.presses))
+        time.sleep(0.05)
+        return SlowDecision("t", list(self.presses), [], [], [], "m", 0.0, None, None)
+
+
+def test_early_presses_are_settled_before_the_next_turn(tmp_path):
+    brain = EarlyNoWaitBrain([Press(frozenset({"A"}), 4, 0)])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=True)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 5, timeout=10)
+    bot.stop()
+    t.join(5)
+    checked = 0
+    for frame_no, _source, press in bot.loop.pressed_log():
+        later = [inp for inp in brain.inputs if inp.obs.frame_no > frame_no]
+        if not later:
+            continue
+        last_held = frame_no + press.hold
+        assert later[0].obs.frame_no - last_held >= SETTLE_FRAMES - 1
+        checked += 1
+    assert checked >= 2

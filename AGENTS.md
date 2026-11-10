@@ -20,9 +20,11 @@ disagree, the spec wins and this file should be fixed.
 5. **No rewinds; mistakes stand.** Save states are only for crash recovery and tests, never to undo
    a bad move. **RAM is read-only.**
 6. **Allowed generic aids:** stuck flag, grid overlay, screen-changed signal, memory diffs, bot-
-   written text routines, RAM monitoring for Laya, and the press histogram (recent press counts
-   and how long the goal has been held, approved 2026-11-09). Anything else that helps the bot
-   needs the owner's approval.
+   written text routines, RAM monitoring for Laya, the press histogram (recent press counts
+   and how long the goal has been held, approved 2026-11-09), and screen memory (each turn's
+   screen as a 64-bit fingerprint: the prompt says whether it is new or how often it was seen,
+   and a new screen is the stuck flag's progress signal; approved 2026-11-09). Anything else
+   that helps the bot needs the owner's approval.
 7. **Models:** Bonsai 2 9B is the default slow brain. The 27B is the escalation model, used when the
    bot is stuck twice in a row and on every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
    The admin page hot-swaps models per role without a restart.
@@ -80,7 +82,8 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     look_discarded`; product readers map them with `progress.event_kind` (the standalone scripts in
     `docs/measurements/` keep their own copy of the map), and old files are never rewritten.
   - **`turn` fields:** `thought, buttons, expect, notebook_ops, goal, model, latency_s, problems`.
-  - **`turn_start` fields:** `model, escalated, screen_changed` (whether the screen changed since the previous turn).
+  - **`turn_start` fields:** `model, escalated, screen_changed` (whether the screen changed since the previous turn), `screen_new` (this turn's screen was never seen before), `screen_seen` (times it was seen before).
+  - **`stuck` fields:** `reason`: `repeat` (6 identical presses), `unchanged` (20 presses without a new turn screen or a named-byte change) or `goal` (200 turns with an unchanged goal).
   - If you add or rename a field, update `overlay.py`'s `EventFollower` and its tests in the same
     change.
 - **Progress format** (`progress.json`, `progress.jsonl`) is version 2: totals `turns`/`turn_failures`
@@ -122,11 +125,21 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - **Dedupe** needs word Jaccard ≥ 0.75 and no button or number in the difference ("Press A…" and
     "Press B…" are different facts). A duplicate add is rejected and is **not** a vote: re-adding a
     superstition every time the bot repeated it kept false beliefs at 20 votes.
+  - **Topic dedupe** (owner-approved 2026-11-09): an add whose character-trigram cosine with an
+    entry of the same kind is ≥ 0.45 is refused ("same topic as l7"), with no button or number
+    exception; the bot must edit that entry instead. Rewordings of one lesson (19 of 25 live
+    entries) shared too few whole words for the word dedupe (`docs/measurements/2026-11-memory-tools-2.md`).
 - **Frame bus:** never truncate `frame.bin` while a reader has it mapped (SIGBUS). The writer only
   grows the file and zeroes the header.
 - **Turn screenshot settle:** a turn that starts because the press queue emptied first waits
   `SETTLE_FRAMES` (30) game frames. Games take 5-25 frames to show a press, so a screenshot taken
   at once showed the pre-press screen and the bot saw each menu toggle a turn late.
+- **Stuck flag progress and goal age** (owner-approved 2026-11-09): progress is a turn screen not
+  seen before by fingerprint (`screens.py`: difference hash, same screen within 4 bits, kept in
+  `runs/<id>/screens.json`), or a change in a named byte. An exact hash of every frame counted
+  6,393 "new" screens in 58 minutes while the bot walked ground it knew, so the flag rarely
+  tripped. The exact hash still drives the "screen changed" yes/no. Every 200 turns with one goal
+  also count as a trip (reason `goal`).
 - **Stream audio:** the game loop writes samples to `runs/<id>/audio.bin`; the streamer is the
   clock and writes exactly rate/fps samples per video frame through a writer thread (one thread
   writing both ffmpeg pipes can deadlock).
@@ -167,3 +180,4 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | Operator conversation | `runs/<id>/operator.jsonl`, admin `/chat` |
 | Model performance | `docs/measurements/2026-11-fast-vision.md`, `2026-11-bonsai-*.md` |
 | Whether a change helped play | `docs/measurements/2026-11-memory-tools.md`, `2026-11-operator-chat.md` (method: 16-min windows, screenshots every 2 min) |
+| Repetition, stuck trips by cause, 27B use | `docs/measurements/memory_tools.py thoughts`, `2026-11-memory-tools-2.md` |

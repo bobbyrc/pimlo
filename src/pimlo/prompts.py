@@ -58,11 +58,11 @@ REGISTRY: tuple[_Spec, ...] = (
     _Spec("turn_notebook", "Notebook section", "Heading above the bot's notebook.",
           ("notebook",), "Your notebook:\n{notebook}"),
     _Spec("turn_recent", "Recent turns section", "Heading above the recent turn lines.",
-          ("turns",), "Your recent turns (oldest first):\n{turns}"),
+          ("turns",), "Your recent turns (oldest first; they show earlier screens, not this one):\n{turns}"),
     _Spec("turn_line", "One recent turn",
-          "One line per recent turn: what the bot thought, pressed, expected and saw.",
-          ("thought", "pressed", "expected", "changed", "notebook"),
-          "- thought: {thought} | pressed: {pressed} | expected: {expected} | screen changed after: {changed} "
+          "One line per recent turn: what the bot pressed, expected and saw.",
+          ("pressed", "expected", "changed", "notebook"),
+          "- pressed: {pressed} | expected: {expected} | screen changed after: {changed} "
           "| notebook: {notebook}"),
     _Spec("turn_presses", "Press counts",
           "How often each button was pressed over the recent turns, and how long the goal has been held.",
@@ -73,6 +73,15 @@ REGISTRY: tuple[_Spec, ...] = (
           ("actions",), "Your last actions:\n{actions}"),
     _Spec("turn_screen_changed", "Screen changed line", "Whether the screen changed since the last turn.",
           ("changed",), "Screen changed since your last turn: {changed}"),
+    _Spec("turn_screen_seen", "Screen seen before",
+          "Shown when this turn's screen matches one seen before: how often, how recently, and how many new screens lately.",
+          ("seen", "ago", "new", "turns"),
+          "This screen: you have seen it {seen} times before, last {ago} turns ago "
+          "(nearly identical screens count as one). New screens in your last {turns} turns: {new}."),
+    _Spec("turn_screen_new", "New screen",
+          "Shown when this turn's screen has not been seen before, with how many new screens lately.",
+          ("new", "turns"),
+          "This screen is new: you have not seen it before. New screens in your last {turns} turns: {new}."),
     _Spec("turn_stuck", "Stuck line", "Shown when the stuck flag is set.",
           (), "You seem stuck: what you have been doing is not working. The goal and notebook entries you followed in "
           "your recent turns got you here: vote them down or forget them. Then try something you have not tried, "
@@ -88,7 +97,7 @@ REGISTRY: tuple[_Spec, ...] = (
           ("problems",), "Problems with your last answer:\n{problems}"),
     _Spec("turn_closing", "Closing request", "The last line of every slow turn: what to answer.",
           (),
-          "Choose up to 12 button presses (or run a saved routine), update your notebook, and optionally ask to read memory next time. Vote on an entry only when this screen shows whether what you expected happened. The image is the current screen with a faint grid every 16 pixels."),
+          "Choose up to 12 button presses (or run a saved routine), update your notebook, and optionally ask to read memory next time. Vote on an entry only when this screen shows whether what you expected happened. The image is the current screen with a faint grid every 16 pixels. Base your \"thought\" on this screen: what it shows now, not what your recent turns saw."),
     _Spec("fast_failed_lesson", "Fast question failed lesson",
           "Notebook lesson the fast loop adds when a fast question breaks.",
           ("error",), "fast question failed: {error}"),

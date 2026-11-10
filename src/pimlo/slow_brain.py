@@ -8,10 +8,12 @@ import copy
 import json
 import os
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from pimlo import prompts
+from pimlo.screens import Visit, prompt_line
 from pimlo.brief import player_brief
 from pimlo.buttons import Press
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
@@ -89,6 +91,8 @@ class TurnInput:
     operator_history: list[tuple[str, str]] = field(default_factory=list)  # (who, text), oldest first
     operator_latest: str = ""  # the newest operator message, shown on turns with no new message
     run_dir: Path | None = None  # where last_prompt.json is written; None = don't write it
+    on_presses: Callable[[list[Press]], None] | None = None  # called once, as soon as the reply's presses are complete
+    screen_visit: Visit | None = None  # this turn's screen in the run's screen memory; None = no line
 
 
 @dataclass
@@ -111,8 +115,8 @@ def _turn_line(t: Turn, texts: dict[str, str]) -> str:
         return " ".join(s.split())[:n]  # one line per turn, whatever the model wrote
 
     changed = {True: "yes", False: "no", None: "not yet"}[t.screen_changed]
+    # old thought left out: the model copied it instead of reading the screen (docs/measurements/2026-11-thought-lag.md)
     return prompts.fill(texts["turn_line"], {
-        "thought": clip(t.thought, 160),
         "pressed": ", ".join(t.buttons) or "-",
         "expected": clip(t.expect, 120) or "-",
         "changed": changed,
@@ -140,7 +144,8 @@ def _press_counts(turns: list[Turn]) -> str:
     return line
 
 
-def build_prompt(inp: TurnInput, texts: dict[str, str] | None = None) -> tuple[str, bytes]:
+def build_sections(inp: TurnInput, texts: dict[str, str] | None = None) -> list[str]:
+    """The turn prompt as up to three groups (operator, notebook, the rest), each joined by a blank line."""
     texts = prompts.defaults() if texts is None else texts
     parts = []
     latest = bool(inp.operator_latest) and not inp.operator_new  # shown above; its history entry is dropped
@@ -162,8 +167,10 @@ def build_prompt(inp: TurnInput, texts: dict[str, str] | None = None) -> tuple[s
         hist = "\n".join(f"- {who.get(w, w)}: {' '.join(t.split())[:MAX_HISTORY_CHARS]}"
                          for w, t in history[-MAX_OPERATOR_HISTORY:])
         parts.append(prompts.fill(texts["turn_operator_history"], {"history": hist}))
+    op_end = len(parts)
     if rendered := inp.notebook.render():
         parts.append(prompts.fill(texts["turn_notebook"], {"notebook": rendered}))
+    nb_end = len(parts)
     if inp.recent_turns:
         recent = inp.recent_turns[-MAX_RECENT_TURNS:]
         parts.append(prompts.fill(texts["turn_recent"], {"turns": "\n".join(_turn_line(t, texts) for t in recent)}))
@@ -178,6 +185,8 @@ def build_prompt(inp: TurnInput, texts: dict[str, str] | None = None) -> tuple[s
     if inp.actions:
         parts.append(prompts.fill(texts["turn_actions"], {"actions": "\n".join(inp.actions[-10:])}))
     parts.append(prompts.fill(texts["turn_screen_changed"], {"changed": "yes" if inp.screen_changed else "no"}))
+    if inp.screen_visit is not None:
+        parts.append(prompt_line(inp.screen_visit, texts))
     if inp.stuck:
         parts.append(prompts.fill(texts["turn_stuck"], {}))
     if inp.previous_memory is not None:
@@ -191,7 +200,12 @@ def build_prompt(inp: TurnInput, texts: dict[str, str] | None = None) -> tuple[s
     if inp.feedback:
         parts.append(prompts.fill(texts["turn_problems"], {"problems": "\n".join(inp.feedback)}))
     parts.append(prompts.fill(texts["turn_closing"], {}))
-    return "\n\n".join(parts), grid_png(inp.obs.frame)
+    groups = [parts[:op_end], parts[op_end:nb_end], parts[nb_end:]]
+    return ["\n\n".join(g) for g in groups if g]
+
+
+def build_prompt(inp: TurnInput, texts: dict[str, str] | None = None) -> tuple[str, bytes]:
+    return "\n\n".join(build_sections(inp, texts)), grid_png(inp.obs.frame)
 
 
 def _items(data: dict, key: str, problems: list[str]) -> list:
@@ -204,13 +218,9 @@ def _items(data: dict, key: str, problems: list[str]) -> list:
     return []
 
 
-def parse(data: dict, notebook: Notebook, valid_buttons) -> SlowDecision:
-    problems: list[str] = []
-    if not isinstance(data, dict):
-        problems.append("reply was not a JSON object")
-        data = {}
+def parse_presses(items: list, notebook: Notebook, valid_buttons, problems: list[str]) -> list[Press]:
     presses: list[Press] = []
-    for item in _items(data, "presses", problems):
+    for item in items:
         try:
             if isinstance(item, dict) and "routine" in item:
                 if item["routine"] not in notebook.routines:
@@ -225,6 +235,83 @@ def parse(data: dict, notebook: Notebook, valid_buttons) -> SlowDecision:
     if len(presses) > MAX_PRESSES:
         problems.append(f"too many presses; only the first {MAX_PRESSES} were used")
         presses = presses[:MAX_PRESSES]
+    return presses
+
+
+_DEC = json.JSONDecoder()
+
+
+def _ws(text: str, i: int) -> int:
+    while i < len(text) and text[i] in " \t\r\n":
+        i += 1
+    return i
+
+
+def _top_level_fields(text: str) -> dict:
+    """The complete top-level fields of a JSON object prefix, in order; stops at the first incomplete one."""
+    out: dict = {}
+    i = _ws(text, 0)
+    if i >= len(text) or text[i] != "{":
+        return out
+    i += 1
+    first = True
+    while True:
+        i = _ws(text, i)
+        if not first:
+            if i >= len(text) or text[i] != ",":
+                return out  # members must be separated by commas; anything else is not (yet) valid JSON
+            i = _ws(text, i + 1)
+        first = False
+        if i >= len(text) or text[i] != '"':
+            return out
+        try:
+            key, i = _DEC.raw_decode(text, i)
+        except ValueError:
+            return out
+        i = _ws(text, i)
+        if i >= len(text) or text[i] != ":":
+            return out
+        i = _ws(text, i + 1)
+        try:
+            value, j = _DEC.raw_decode(text, i)
+        except ValueError:
+            return out
+        if j >= len(text) and not isinstance(value, (str, list, dict)):
+            return out  # a number or literal at the very end may still be growing
+        out[key] = value
+        i = j
+
+
+class _PressWatcher:
+    """Watches a streamed reply and hands its presses over once, as soon as the "presses" array is complete."""
+
+    def __init__(self, notebook: Notebook, on_presses) -> None:
+        self.notebook, self.on_presses = notebook, on_presses
+        self.items: list | None = None  # the complete "presses" array, once seen
+        self.presses: list[Press] = []
+        self.thought = ""
+
+    def feed(self, text: str) -> None:
+        if self.items is not None:
+            return
+        fields = _top_level_fields(text)
+        if "presses" not in fields:
+            return
+        thought = fields.get("thought")
+        self.thought = thought if isinstance(thought, str) else ""
+        items = fields["presses"]
+        self.items = items if isinstance(items, list) else []
+        self.presses = parse_presses(self.items, self.notebook, BUTTONS, [])
+        if self.presses and self.on_presses is not None:
+            self.on_presses(list(self.presses))
+
+
+def parse(data: dict, notebook: Notebook, valid_buttons) -> SlowDecision:
+    problems: list[str] = []
+    if not isinstance(data, dict):
+        problems.append("reply was not a JSON object")
+        data = {}
+    presses = parse_presses(_items(data, "presses", problems), notebook, valid_buttons, problems)
     reads: list[tuple[int, int]] = []
     total = 0
     for item in _items(data, "read", problems):
@@ -269,7 +356,9 @@ class SlowBrain:
         texts, prompt_problems = prompts.effective_texts(getattr(self.settings, "data_dir", None))
         system = self.system if self.system is not None else prompts.fill(
             texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS))})
-        text, png = build_prompt(inp, texts)
+        sections = build_sections(inp, texts)
+        text = "\n\n".join(sections)
+        png = grid_png(inp.obs.frame)
         if inp.run_dir is not None:  # the exact prompt of the latest turn, for the admin page
             record = {"t": time.time(), "model": model, "system": system, "user": text}
             try:
@@ -279,9 +368,16 @@ class SlowBrain:
         schema = SCHEMA
         if inp.operator_new:  # an operator message must get a "reply"; copied so SCHEMA stays unchanged
             schema = {**SCHEMA, "required": [*SCHEMA["required"], "reply"]}
+        watcher = _PressWatcher(inp.notebook, inp.on_presses)
         try:
-            res = client.complete_json(system, text, png, schema, reasoning="off")
+            res = client.complete_json(system, sections, png, schema, reasoning="off", on_partial=watcher.feed)
         except PlannerError as e:
+            if watcher.presses:  # already handed to the bot: report the cut-off as feedback, keep the presses
+                d = parse({"thought": watcher.thought, "presses": watcher.items}, inp.notebook, BUTTONS)
+                d.model = model
+                d.problems = [*prompt_problems, *d.problems,
+                              f"your reply was cut off after its presses ({e}); the rest of it was lost"]
+                return d
             return SlowDecision("", [], [], [], [*prompt_problems, f"planner call failed: {e}"], model, 0.0, None, None)
         d = parse(res.data, inp.notebook, BUTTONS)
         # a reply only answers a new operator message; junk replies crowded out the operator's directions

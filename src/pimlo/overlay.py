@@ -569,6 +569,12 @@ def _ago(seconds: float) -> str:
     return f"{s // 3600} h ago"
 
 
+def _age(seconds: float) -> str:
+    """Seconds-precise age for things a few seconds old; falls back to _ago."""
+    s = max(0, int(seconds))
+    return f"{s} s ago" if s < 60 else _ago(seconds)
+
+
 def _ordinal(n: int) -> str:
     suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
     return f"{n}{suffix}"
@@ -802,11 +808,16 @@ def _noted(img, y: int, s: OverlayState) -> None:
         d.text((VAL_X, y + 16), "—", font=f_mono, fill=MUTED, anchor="lm")
 
 
-def _previous(img, y: int, s: OverlayState, now: float, layer: Layer) -> None:
+def _previous(img, y: int, s: OverlayState, now: float, layer: Layer,
+              label: str = "Previous thought", dim: bool = True) -> None:
+    """A captioned thought. The age shows only while a turn is in flight: the streamer redraws every
+    second only then, so an age drawn while idle would freeze."""
     d = ImageDraw.Draw(img)
     y += 18
-    _label(d, CX0, y, "Previous thought", anchor="la")
-    _thought(img, y + 20, s, now, layer, dim=True)
+    end = _label(d, CX0, y, label, anchor="la")
+    if s.thinking_since is not None and s.turn_t is not None:
+        d.text((end + 12, y), _age(now - s.turn_t), font=font("mono", 22), fill=MUTED, anchor="la")
+    _thought(img, y + 20, s, now, layer, dim=dim)
 
 
 def _chat(img, y: int, s: OverlayState, now: float, layer: Layer) -> None:
@@ -862,7 +873,7 @@ def _draw_mind(img, s: OverlayState, now: float, layer: Layer) -> None:
         reason = "answering the operator" if s.escalate_reason == "operator" else "stuck twice in a row"
         d.text((chip_x1 + 12, y + 18), reason, font=f_mono, fill=VIOLET, anchor="lm")
     else:
-        _label(d, CX0, y + 18, "Thinking")
+        _label(d, CX0, y + 18, "Thinking" if inflight else "Last turn")
     if slow:
         meta = (f"{int(now - s.thinking_since)} s", VIOLET)
     elif esc:
@@ -896,11 +907,17 @@ def _draw_mind(img, s: OverlayState, now: float, layer: Layer) -> None:
         title = f"Stuck — {_ordinal(n)} time in 10 minutes" if n >= 2 else "Stuck"
         y = _notice(img, y, AMBER, AMBER_BG, AMBER_LINE, "alert", title,
                     "Its last presses repeated or changed nothing.")
-        _thought(img, y, s, now, layer, dim=False)
+        if s.thought:
+            _previous(img, y, s, now, layer, "Last thought", dim=False)
+        else:
+            _thought(img, y, s, now, layer, dim=False)
     elif esc and inflight:
         _previous(img, y, s, now, layer)
     else:
-        _thought(img, y, s, now, layer, dim=False)
+        if s.thought:
+            _previous(img, y, s, now, layer, "Last thought", dim=False)
+        else:
+            _thought(img, y, s, now, layer, dim=False)
 
 
 def _draw_items(d, items: list[tuple[str, str]], y: int) -> None:

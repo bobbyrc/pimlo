@@ -1,4 +1,5 @@
-"""Stuck detection: trips when presses repeat or nothing changes; escalates after repeated trips."""
+"""Stuck detection: trips when presses repeat, nothing changes, or the goal stays the same
+for too many turns; escalates after repeated trips without progress."""
 
 import hashlib
 
@@ -8,24 +9,46 @@ from pimlo.buttons import Press
 
 
 class StuckFlag:
-    def __init__(self, repeat_limit: int = 6, unchanged_limit: int = 20):
+    def __init__(self, repeat_limit: int = 6, unchanged_limit: int = 20, goal_limit: int = 200):
         self.repeat_limit = repeat_limit
         self.unchanged_limit = unchanged_limit
+        self.goal_limit = goal_limit
+        self.reason: str | None = None  # why the last trip happened: "repeat", "unchanged" or "goal"
         self._last: Press | None = None
         self._repeats = 0
         self._unchanged = 0
+        self._goal: str | None = None
+        self._goal_turns = 0
         self._trips = 0  # trips since the last on_progress or escalate
         self._tripped = False
+
+    def _trip(self, reason: str) -> None:
+        self._tripped = True
+        self._trips += 1
+        self.reason = reason
 
     def on_press(self, press: Press, screen_changed: bool, named_changed: bool) -> None:
         self._repeats = self._repeats + 1 if press == self._last else 1
         self._last = press
         self._unchanged = 0 if screen_changed or named_changed else self._unchanged + 1
-        if self._repeats >= self.repeat_limit or self._unchanged >= self.unchanged_limit:
-            self._tripped = True
-            self._trips += 1
-            self._repeats = 0
-            self._unchanged = 0
+        if self._repeats >= self.repeat_limit:
+            self._trip("repeat")
+        elif self._unchanged >= self.unchanged_limit:
+            self._trip("unchanged")
+        else:
+            return
+        self._repeats = 0
+        self._unchanged = 0
+
+    def on_turn(self, goal: str) -> None:
+        """Call once per turn with the notebook goal after that turn. Every goal_limit turns in a row with
+        the same goal count as one trip, however much the screen changes."""
+        if goal != self._goal:
+            self._goal, self._goal_turns = goal, 0
+        self._goal_turns += 1
+        if self._goal_turns >= self.goal_limit:
+            self._goal_turns = 0
+            self._trip("goal")
 
     def on_progress(self) -> None:
         self._trips = 0
