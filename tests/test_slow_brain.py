@@ -11,7 +11,7 @@ from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
 from pimlo.planner_client import PlannerError, PlanResult
 from pimlo.buttons import Press
 from pimlo.slow_brain import (SCHEMA, SYSTEM, SlowDecision, TurnInput, SlowBrain, Turn, _PressWatcher, _is_no_reply,
-                             _press_counts, _top_level_fields, build_prompt, build_sections, parse, serve_reads)
+                             _press_counts, _top_level_fields, build_prompt, build_sections, normalise_keys, parse, serve_reads)
 
 GAME_WORDS = re.compile(r"\b(pok[eé]mon|gym|trainer|route|badge|oak|pallet|red|blue|town|battle)\b", re.I)
 
@@ -699,3 +699,67 @@ def test_take_turn_repeat_presses_switch_strips_the_sentence(tmp_path):
     run_settings.save(tmp_path, "repeat_presses", False)
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path), False)
     assert _REPEAT_SENTENCE not in rec.systems[-1] and '"repeat"' not in rec.systems[-1]
+
+
+OP = [{"op": "goal", "text": "g"}]
+
+
+@pytest.mark.parametrize("key, canon, value", [
+    ("notebook-op", "notebook", OP), ("notebook_op", "notebook", OP), ("expectates", "expect", "e"),
+    ("expect-screen-changed", "expect", "e"), ("Thought", "thought", "t"), (" presses ", "presses", []),
+])
+def test_parse_accepts_misspelled_key_names(key, canon, value):
+    data = {"thought": "t", "presses": []}
+    data.pop(canon, None)
+    data[key] = value
+    d = parse(data, Notebook(), BUTTONS)
+    assert not any("unknown field" in p for p in d.problems)
+    assert {"notebook": d.ops, "expect": d.expect, "thought": d.thought, "presses": d.presses}[canon] == value
+
+
+def test_parse_misspelled_notebook_and_expect_are_read():
+    d = parse({"thought": "t", "presses": [], "notebook-op": [{"op": "goal", "text": "g"}], "expect ": "e"},
+              Notebook(), BUTTONS)
+    assert d.ops == [{"op": "goal", "text": "g"}] and d.expect == "e"
+    assert not any("unknown field" in p for p in d.problems)
+
+
+def test_parse_reports_unknown_key_once():
+    d = parse({"thought": "t", "presses": [], "mood": "happy"}, Notebook(), BUTTONS)
+    assert d.problems == ["unknown field 'mood' ignored; use: thought, presses, expect, notebook, read, reply"]
+
+
+def test_parse_exact_key_wins_over_alias():
+    d = parse({"thought": "t", "presses": [], "notebook": [{"op": "goal", "text": "a"}],
+               "notebook_op": [{"op": "goal", "text": "b"}]}, Notebook(), BUTTONS)
+    assert d.ops == [{"op": "goal", "text": "a"}]
+    assert len(d.problems) == 1 and "'notebook_op'" in d.problems[0]
+
+
+def test_parse_non_dict_reply_reports_and_does_not_raise():
+    d = parse(["x"], Notebook(), BUTTONS)
+    assert d.problems == ["reply was not a JSON object"] and d.presses == []
+
+
+def test_normalise_keys_skips_non_string_keys_as_unknown():
+    problems: list[str] = []
+    assert normalise_keys({"thought": "t", 5: "x"}, problems) == {"thought": "t"}
+    assert len(problems) == 1 and "5" in problems[0]
+
+
+def test_schema_is_closed_everywhere_it_matters():
+    press_items = SCHEMA["properties"]["presses"]["items"]["anyOf"]
+    assert SCHEMA["additionalProperties"] is False
+    assert all(p["additionalProperties"] is False for p in press_items)
+    assert SCHEMA["properties"]["read"]["items"]["additionalProperties"] is False
+    notebook_item = SCHEMA["properties"]["notebook"]["items"]
+    assert notebook_item["additionalProperties"] is False and notebook_item["required"] == ["op"]
+    assert notebook_item["properties"]["options"] == {"type": "object", "additionalProperties": {"type": "string"}}
+    assert notebook_item["properties"]["presses"]["items"] == SCHEMA["properties"]["presses"]["items"]
+
+
+def test_watcher_starts_on_misspelled_presses_key():
+    got = []
+    w = _PressWatcher(Notebook(), got.append)
+    w.feed('{"thought": "x", "Presses": [{"buttons": ["A"]}], ')
+    assert len(got) == 1 and len(got[0]) == 1

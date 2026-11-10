@@ -100,3 +100,33 @@
 
 - Known limits (from review, accepted): (1) the outcome note is attached to the turn that is current when the next turn starts; turns wait for the press queue to settle, but while a fast question is active they skip that wait, so a repeat still running then is reported on the following turn. (2) If the queue is cleared mid-repeat (pause, or a new answer replacing old presses), that press logs no `repeat` event and no note. (3) There is no cap on a turn's total frames: 12 presses × 16 repeats × (hold 60 + wait 120) is about 10 minutes of queue; in practice repeats stop at the first unchanged screen, and long holds were not seen in the runs so far.
 - Not yet measured: the effect on play. Night-bench ARM3 is planned for that.
+
+## 3. Strict response schema (bug fix)
+
+- Bug (found by night-bench): the escalation model `google/gemma-4-26b-a4b-qat` ignored the
+  schema's key names. In the CONTROL arm, 49 of 55 of its answers wrote "notebook-op" or
+  "notebook_op" for "notebook", or "expectates" or "expect-screen-changed" for "expect"
+  (TREATMENT: 24 of 25). The schema had no `additionalProperties: false`, and parse read exact
+  keys only, so those turns silently lost their notebook ops (goals included) and their expect.
+- Fix:
+  - `additionalProperties: false` on the top level, every press item, read items and notebook op
+    objects. The op object lists every key the notebook reads. "options" stays a free object of
+    button to text.
+  - `parse()` first maps near-miss top-level keys: case, whitespace, and `-` and `_` variants,
+    plus a small alias map such as `notebook_op` to `notebook` and `expectates` to `expect`. An
+    exact key wins. Every remaining unknown key becomes one problem note: "unknown field 'x'
+    ignored; use: thought, presses, expect, notebook, read, reply".
+  - The streaming press watcher uses the same mapping.
+- Probe (2026-11-10 03:57 to 03:59, 4 calls 30 s apart during the TREATMENT arm, a real production
+  prompt from the bench and its screenshot):
+  - LM Studio accepted the strict schema for both models (no HTTP 400).
+  - ternary-bonsai-2-9b: 2 of 2 replies had only known keys (3.7 s, 2.3 s).
+  - gemma-4-26b: 2 of 2 replies had only known keys, with notebook ops using op, kind, text and
+    evidence (4.9 s, 4.9 s). parse reported no problems.
+  - n=2 per model. This shows the schema is accepted and enforced on these replies. The next bench
+    arm will show the rate.
+- Rerun (4 live calls; it reads `last_prompt.json` from a bench run dir):
+
+  ```
+  uv run python docs/measurements/move_and_see_schema_probe.py --out probe.jsonl
+  ```

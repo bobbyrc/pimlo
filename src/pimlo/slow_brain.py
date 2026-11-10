@@ -7,6 +7,7 @@ back in `problems` (fed into the next prompt); a failed call yields an empty dec
 import copy
 import json
 import os
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -30,6 +31,21 @@ GOAL_STALE_TRIPS = 3  # stuck trips under one goal topic before the turn prompt 
 MAX_OPERATOR_HISTORY = 8
 MAX_HISTORY_CHARS = 300
 SYSTEM = player_brief(BUTTONS, FPS)
+KEYS = ("thought", "presses", "expect", "notebook", "read", "reply")
+# misspellings the model actually sent (benchmark: 49 of 55 escalation replies); each maps to a KEYS name
+_KEY_ALIASES = {"notebook_op": "notebook", "notebook_ops": "notebook", "notes": "notebook", "expectates": "expect",
+                "expect_screen_changed": "expect", "expected": "expect", "expectation": "expect", "press": "presses",
+                "thoughts": "thought", "reads": "read", "replies": "reply"}
+_PRESS_ITEM = {"anyOf": [
+    {"type": "object", "properties": {
+        "buttons": {"type": "array", "items": {"type": "string", "enum": ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START", "SELECT"]}},
+        "hold": {"type": "integer"},
+        "wait": {"type": "integer"},
+        "repeat": {"type": "integer"},
+    }, "required": ["buttons"], "additionalProperties": False},
+    {"type": "object", "properties": {"wait": {"type": "integer"}}, "required": ["wait"], "additionalProperties": False},
+    {"type": "object", "properties": {"routine": {"type": "string"}}, "required": ["routine"], "additionalProperties": False},
+]}
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -40,18 +56,27 @@ SCHEMA = {
             "maxItems": 12,
             # each press needs buttons, a wait or a routine, so {} can't be sent; empty buttons stay allowed
             # (minItems 1 made the model invent a button when it meant to wait)
-            "items": {"anyOf": [
-                {"type": "object", "properties": {
-                    "buttons": {"type": "array", "items": {"type": "string", "enum": ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START", "SELECT"]}},
-                    "hold": {"type": "integer"},
-                    "wait": {"type": "integer"},
-                    "repeat": {"type": "integer"},
-                }, "required": ["buttons"]},
-                {"type": "object", "properties": {"wait": {"type": "integer"}}, "required": ["wait"]},
-                {"type": "object", "properties": {"routine": {"type": "string"}}, "required": ["routine"]},
-            ]},
+            "items": _PRESS_ITEM,
         },
-        "notebook": {"type": "array", "items": {"type": "object"}},
+        "notebook": {"type": "array", "items": {
+            "type": "object",
+            "properties": {
+                "op": {"type": "string"},
+                "kind": {"type": "string"},
+                "text": {"type": "string"},
+                "evidence": {"type": "string"},
+                "id": {"type": "string"},
+                "delta": {"type": "integer"},
+                "ids": {"type": "array", "items": {"type": "string"}},
+                "name": {"type": "string"},
+                "address": {"type": "string"},
+                "question": {"type": "string"},
+                "options": {"type": "object", "additionalProperties": {"type": "string"}},  # button -> text
+                "presses": {"type": "array", "items": _PRESS_ITEM},  # routine ops
+            },
+            "required": ["op"],
+            "additionalProperties": False,
+        }},
         "read": {
             "type": "array",
             "maxItems": 4,
@@ -59,11 +84,13 @@ SCHEMA = {
                 "type": "object",
                 "properties": {"start": {"type": "string"}, "length": {"type": "integer"}},
                 "required": ["start", "length"],
+                "additionalProperties": False,
             },
         },
         "reply": {"type": "string"},
     },
     "required": ["thought", "presses"],
+    "additionalProperties": False,
 }
 
 
@@ -324,7 +351,7 @@ class _PressWatcher:
     def feed(self, text: str) -> None:
         if self.items is not None:
             return
-        fields = _top_level_fields(text)
+        fields = normalise_keys(_top_level_fields(text), [])  # parse() reports the problems
         if "presses" not in fields:
             return
         thought = fields.get("thought")
@@ -336,11 +363,33 @@ class _PressWatcher:
             self.on_presses(list(self.presses))
 
 
+def _key_name(k) -> str | None:
+    if not isinstance(k, str):
+        return None
+    n = re.sub(r"[\s\-]+", "_", k.strip().lower())
+    return _KEY_ALIASES.get(n, n)
+
+
+def normalise_keys(data: dict, problems: list[str]) -> dict:
+    """Maps misspelled top-level keys ("notebook-op", "Expect ") to KEYS; an exact key always wins, and unknown keys are reported."""
+    out = {k: v for k, v in data.items() if k in KEYS}
+    for k, v in data.items():
+        if k in KEYS:
+            continue
+        n = _key_name(k)
+        if n in KEYS and n not in out:
+            out[n] = v
+        else:
+            problems.append(f"unknown field {k!r} ignored; use: {', '.join(KEYS)}")
+    return out
+
+
 def parse(data: dict, notebook: Notebook, valid_buttons) -> SlowDecision:
     problems: list[str] = []
     if not isinstance(data, dict):
         problems.append("reply was not a JSON object")
         data = {}
+    data = normalise_keys(data, problems)
     presses = parse_presses(_items(data, "presses", problems), notebook, valid_buttons, problems)
     reads: list[tuple[int, int]] = []
     total = 0

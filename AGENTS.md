@@ -112,6 +112,12 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 
 - **LM Studio thinking:** Bonsai is a thinking model. Send `reasoning_effort: "none"`; `"off"`
   returns HTTP 400 and `"low"/"medium"` are silently ignored (27B then took 20+ min per call).
+- **Response schema keys:** the slow-brain SCHEMA sets `additionalProperties: false` everywhere;
+  without it the escalation model (gemma-4-26b) misspelled "notebook" and "expect" in 49 of 55
+  replies, and those turns silently lost their ops. `parse()` also maps near-miss keys
+  (`slow_brain.normalise_keys`) and reports each unknown key as a problem. A new reply field or
+  op key must be added to SCHEMA, or the model cannot send it
+  (`docs/measurements/2026-11-move-and-see.md`).
 - **Local Network privacy (macOS):** a detached or launchd-started Homebrew Python on apple gets
   `[Errno 65] No route to host` to LAN addresses. Apple's `/usr/bin/curl` is exempt, so testing
   with curl lies. Use aspen's Tailscale address, or a root LaunchDaemon (exempt).
