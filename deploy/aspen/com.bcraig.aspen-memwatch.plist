@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- aspen runs LLMs with little memory headroom; swap growth or macOS memory pressure can slow or
+     stall them without a visible error. Every 60 s, post to ntfy.sh/your-topic when pressure reaches
+     warn or swap use reaches 8 GB, and again when it clears. Runs at login and every 60 s after.
+     User LaunchAgent, no sudo. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.bcraig.aspen-memwatch</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>exec "$HOME/.local/bin/aspen-memwatch.sh" &gt;&gt; "$HOME/Library/Logs/aspen-memwatch.log" 2&gt;&amp;1</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>60</integer>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>
