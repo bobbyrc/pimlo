@@ -12,12 +12,11 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 import numpy as np
-from types import MappingProxyType
 
-from pimlo.buttons import REPEAT_SETTLE, Press
+from pimlo.buttons import REPEAT_SETTLE, Press, limits
 from pimlo.memory import REGIONS, snapshot_memory
 
-FPS = 59.7275
+FPS = 59.7275  # compatibility value for importers; the game loop paces itself by the platform's fps
 
 
 class _Repeat:
@@ -48,6 +47,10 @@ class GameLoop:
         self.realtime = realtime
         self.publish_memory_every = publish_memory_every
         self.audio_sink = audio_sink
+        p = getattr(emu, "platform", None)  # shortcut: test fakes without a platform use the compatibility values
+        self._regions = p.regions if p else REGIONS["GameBoy"]
+        self._fps = p.fps if p else FPS
+        self._repeat_settle = p.repeat_settle if p else REPEAT_SETTLE
         self.thread_ident: int | None = None
         self._lock = threading.Lock()
         # (buttons, (source, press) on a press's first frame else None, _Repeat or None,
@@ -82,7 +85,7 @@ class GameLoop:
 
     def submit(self, presses: list[Press], source: str) -> None:
         for p in presses:
-            p.validate(self.emu.buttons)
+            p.validate(self.emu.buttons, *limits(self.emu))
         items = []
         for p in presses:
             if p.repeat == 1:
@@ -90,7 +93,7 @@ class GameLoop:
                 items += [(b, (source, p) if i == 0 else None, None, 0) for i, b in enumerate(frames)]  # marker on the press's first frame
                 continue
             group = _Repeat(p)
-            rep = [p.buttons] * p.hold + [frozenset()] * max(p.wait, REPEAT_SETTLE)
+            rep = [p.buttons] * p.hold + [frozenset()] * max(p.wait, self._repeat_settle)
             for k in range(1, p.repeat + 1):
                 for i, b in enumerate(rep):
                     first = (source, p) if k == 1 and i == 0 else None
@@ -136,9 +139,8 @@ class GameLoop:
         return fut
 
     def _publish(self, frame_no: int) -> None:
-        regions = REGIONS["GameBoy"]
         if frame_no % self.publish_memory_every == 0 or self._obs is None:
-            memory = MappingProxyType(snapshot_memory(self.emu.read_memory, regions))
+            memory = snapshot_memory(self.emu.read_memory, self._regions)
         else:
             memory = self._obs.memory
         with self._lock:
@@ -189,7 +191,7 @@ class GameLoop:
         frame_no = 0
         self._publish(frame_no)
         self._ready.set()
-        step = 1 / FPS
+        step = 1 / self._fps
         deadline = time.perf_counter()
         while not self._stop.is_set():
             self._serve_requests()
@@ -218,3 +220,5 @@ class GameLoop:
                     deadline = now
                 elif deadline > now:
                     time.sleep(deadline - now)
+            else:
+                time.sleep(0)  # yield the GIL each frame: a free-running loop otherwise starves the bot's threads

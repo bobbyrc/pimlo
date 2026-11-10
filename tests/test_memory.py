@@ -1,7 +1,10 @@
+import pytest
+
 from pimlo.memory import (
     REGIONS,
     ByteChange,
     NoiseFilter,
+    Snapshot,
     diff_memory,
     format_changes,
     snapshot_memory,
@@ -70,3 +73,40 @@ def test_press_table_ranks_consistent_bytes_first():
     lines = press_table(steps, NoiseFilter()).split("\n")[1:]
     # 1: consistent under both buttons; 2: changed once (RIGHT 0,0 ok; LEFT 0,+1 inconsistent); 3: RIGHT inconsistent
     assert [l[:6] for l in lines] == ["0x0001", "0x0002", "0x0003"]
+
+
+def _fake_read(start, n):
+    return bytes(range(start % 256, start % 256 + n))
+
+
+def test_snapshot_is_read_only_mapping():
+    snap = snapshot_memory(_fake_read, [(0x10, 3), (0x7E0000, 2)])
+    assert snap[0x11] == 0x11
+    assert 0x7E0001 in snap and 0x13 not in snap and "x" not in snap
+    assert len(snap) == 5
+    assert list(snap) == [0x10, 0x11, 0x12, 0x7E0000, 0x7E0001]
+    assert snap == {0x10: 0x10, 0x11: 0x11, 0x12: 0x12, 0x7E0000: 0, 0x7E0001: 1}
+    assert snap.get(0x99) is None
+    with pytest.raises(KeyError):
+        snap[0x99]
+    with pytest.raises(TypeError):
+        snap[0x10] = 1  # type: ignore[index]
+
+
+def test_snapshot_copies_its_bytes():
+    buf = bytearray(b"\x01\x02")
+    snap = snapshot_memory(lambda start, n: buf, [(0x20, 2)])
+    buf[0] = 99
+    assert snap[0x20] == 1
+
+
+def test_diff_memory_accepts_snapshots():
+    before = Snapshot([(0x10, b"\x01\x02")])
+    after = Snapshot([(0x10, b"\x01\x05")])
+    assert diff_memory(before, after) == [ByteChange(0x11, 2, 5)]
+    assert diff_memory(before, {0x10: 1, 0x11: 9}) == [ByteChange(0x11, 2, 9)]
+    assert diff_memory({0x10: 1, 0x11: 9}, before) == [ByteChange(0x11, 9, 2)]
+
+
+def test_empty_regions_give_empty_snapshot():
+    assert len(snapshot_memory(_fake_read, [])) == 0
