@@ -849,41 +849,77 @@
   }
 
   // ---------- run settings ----------
-  // The switch shows what /status reports. While a change is being saved, and for any status reply
-  // requested before the last save started or finished, the poll leaves it alone (settingGen).
+  // Per-run switches (run_settings.DEFAULTS on the server). One entry per switch.
+  const RUN_SETTINGS = [
+    { name: "memory_diffs", label: "Memory changes", helper: "Memory changes shown to pimlo each turn" },
+    { name: "affordances", label: "Button effects", helper: "What each button did on this screen before, shown to pimlo" },
+  ];
+  const settingId = (name) => "set-" + name.replace(/_/g, "-");  // memory_diffs -> set-memory-diffs (unchanged id)
+
+  // The switches show what /status reports. While a change is being saved, and for any status reply
+  // requested before the last save started or finished, the poll leaves them alone (settingGen).
   let settingSaving = false;
   let settingGen = 0;
 
-  function syncSettings(st, gen) {
-    const cb = $("set-memory-diffs");
-    if (!cb || settingSaving || gen !== settingGen) return;
-    const v = st && st.settings ? st.settings.memory_diffs : undefined;
-    if (typeof v !== "boolean") {
-      cb.disabled = true; // an older service without settings
-      return;
+  function renderSettings() {
+    const box = clear($("run-settings"));
+    for (const entry of RUN_SETTINGS) {
+      const id = settingId(entry.name);
+      const why = h("span", "why", entry.helper);
+      why.id = id + "-why";
+      const text = h("span", "setting-text");
+      text.append(h("span", "setting-name", entry.label), why);
+      const input = h("input");
+      input.type = "checkbox";
+      input.id = id;
+      input.setAttribute("role", "switch");
+      input.setAttribute("aria-describedby", why.id);
+      input.disabled = true;
+      const label = h("label", "toggle setting");
+      label.setAttribute("for", id);
+      const sw = h("span", "switch");
+      sw.setAttribute("aria-hidden", "true");
+      label.append(text, input, sw);
+      on(input, "change", (e) => setSetting(entry, e.target.checked));
+      box.appendChild(label);
     }
-    cb.checked = v;
-    cb.disabled = false;
   }
 
-  async function setMemoryDiffs(value) {
-    const cb = $("set-memory-diffs");
+  function syncSettings(st, gen) {
+    if (settingSaving || gen !== settingGen) return;
+    for (const entry of RUN_SETTINGS) {
+      const cb = $(settingId(entry.name));
+      if (!cb) continue;
+      const v = st && st.settings ? st.settings[entry.name] : undefined;
+      if (typeof v !== "boolean") {
+        cb.disabled = true; // an older service without this setting
+        continue;
+      }
+      cb.checked = v;
+      cb.disabled = false;
+    }
+  }
+
+  async function setSetting(entry, value) {
+    const cb = $(settingId(entry.name));
+    const all = RUN_SETTINGS.map((e) => $(settingId(e.name)));
     settingSaving = true;
     settingGen++;
-    cb.disabled = true;
+    for (const sw of all) sw.disabled = true; // one save at a time: the guard is shared
     try {
-      const res = await post("/settings", { name: "memory_diffs", value });
-      if (res.ok && res.data && res.data.settings && typeof res.data.settings.memory_diffs === "boolean") {
-        cb.checked = res.data.settings.memory_diffs;
-        toast(cb.checked ? "Memory changes on from the next turn" : "Memory changes off from the next turn", "ok");
+      const res = await post("/settings", { name: entry.name, value });
+      const saved = res.ok && res.data && res.data.settings ? res.data.settings[entry.name] : undefined;
+      if (typeof saved === "boolean") {
+        cb.checked = saved;
+        toast(entry.label + (saved ? " on" : " off") + " from the next turn", "ok");
       } else {
         cb.checked = !value;
-        toast("Memory changes failed: " + (res.error || "bad reply"), "err");
+        toast(entry.label + " failed: " + (res.error || "bad reply"), "err");
       }
     } finally {
       settingSaving = false;
       settingGen++;
-      cb.disabled = false;
+      for (const sw of all) sw.disabled = false;
     }
   }
 
@@ -1853,7 +1889,7 @@
     // models
     on($("models-refresh"), "click", () => loadModels("refresh"));
     // run settings
-    on($("set-memory-diffs"), "change", (e) => setMemoryDiffs(e.target.checked));
+    renderSettings();
     for (const role of ["slow", "esc"]) on($("model-" + role), "change", () => updateModels());
     on($("models-revert"), "click", () => {
       for (const role of ["slow", "esc"]) $("model-" + role).value = modelState.current[role];

@@ -165,7 +165,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;heigh
 .role .why{font-size:12.5px;color:var(--muted);overflow-wrap:anywhere}
 #models-error{margin-bottom:12px}
 .card-actions{display:flex;gap:8px;justify-content:flex-end;padding-top:6px}
-.setting{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;height:auto;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);white-space:normal}
+.toggle.setting{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;height:auto;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);white-space:normal}
 .setting:has(input:disabled){cursor:default}
 .setting-text{display:grid;gap:2px;min-width:0}
 .setting-name{font-weight:600;color:var(--text)}

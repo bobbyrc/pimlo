@@ -538,3 +538,40 @@ def test_cut_off_after_presses_answer_holds_thought_and_presses(tmp_path):
 def test_slow_decision_positional_construction_defaults_to_none():
     d = SlowDecision("t", [], [], [], [], "m", 0.0, None, None)
     assert d.prompt is None and d.answer is None
+
+
+def _stats():
+    from pimlo.affordances import ActionStats
+    return [ActionStats("UP", {"new": 0, "other": 0, "changed": 0, "nothing": 4}, 3)]
+
+
+def test_build_sections_affordance_line_follows_screen_seen_line():
+    from pimlo.screens import Visit
+    sections = build_sections(inp(screen_visit=Visit(False, 2, 3, 0), affordances=_stats()))
+    parts = "\n\n".join(sections).split("\n\n")
+    i = next(i for i, p in enumerate(parts) if p.startswith("On this screen before"))
+    assert parts[i] == "On this screen before (what each set of presses you sent from here led to, this run): " \
+        "UP → nothing changed 4×. Buttons not pressed on this screen yet: A, B, SELECT, START, DOWN, LEFT, RIGHT."
+    assert parts[i - 1].startswith("This screen: you have seen it 2 times before")
+
+
+def test_build_sections_affordance_line_off_or_empty_has_no_line():
+    from pimlo.screens import Visit
+    text = "\n\n".join(build_sections(inp(screen_visit=Visit(False, 2, 3, 0), affordances=_stats()),
+                                     None, True, False))
+    assert "On this screen before" not in text
+    for stats in (None, []):
+        text = "\n\n".join(build_sections(inp(screen_visit=Visit(False, 2, 3, 0), affordances=stats)))
+        assert "On this screen before" not in text
+    assert "On this screen before" in "\n\n".join(build_sections(inp(affordances=_stats())))
+
+
+def test_build_sections_untried_skips_buttons_pressed_outside_the_stats():
+    from pimlo.affordances import ActionStats
+    stats = [ActionStats("A then A then A then A then …", {"new": 0, "other": 0, "changed": 0, "nothing": 1}, 1)]
+    text = "\n\n".join(build_sections(inp(affordances=stats, affordance_pressed={"A", "START"})))
+    line = next(p for p in text.split("\n\n") if p.startswith("On this screen before"))
+    untried = line.split("Buttons not pressed on this screen yet: ")[1].rstrip(".").split(", ")
+    assert "START" not in untried
+    assert "A" not in untried
+    assert "B" in untried

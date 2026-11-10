@@ -84,7 +84,7 @@ class FakeController:
 
     def set_run_setting(self, name, value):
         self._record("set_run_setting", name, value)
-        return {"memory_diffs": value}
+        return {name: value}
 
     def reset_prompt(self, prompt_id):
         self._record("reset_prompt", prompt_id)
@@ -486,6 +486,27 @@ def test_real_page_points_at_app_js(make_server, run_dir):
     base = make_server(FakeController(run_dir))
     status, _, body = request(base + "/")
     assert status == 200 and b"/static/app.js" in body
+
+
+def test_real_page_renders_run_switches_from_app_js(make_server, run_dir):
+    index = admin.STATIC_DIR / "index.html"
+    script = admin.STATIC_DIR / "app.js"
+    base = make_server(FakeController(run_dir))
+    _, _, page = request(base + "/")
+    assert b'id="run-settings"' in page
+    assert b"set-memory-diffs" not in page  # the switches are built by app.js, not hardcoded
+    js = script.read_text(encoding="utf-8")
+    assert '"memory_diffs"' in js and '"affordances"' in js
+    assert "settingId(entry.name)" in js
+    assert index.exists()
+
+
+def test_settings_post_forwards_affordances(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    status, _, body = post_json(base, "/settings", {"name": "affordances", "value": False})
+    assert status == 200 and json.loads(body) == {"ok": True, "settings": {"affordances": False}}
+    assert ctl.calls[-1] == ("set_run_setting", "affordances", False)
 
 
 def test_index_served_from_static_dir(make_server, run_dir, static_dir):

@@ -205,7 +205,8 @@ def test_brief_without_memory_diffs():
     assert "Memory is read-only." in off
     assert '{"op": "name"' in off
     assert "ask to read it every turn" in off
-    assert "whether you have seen this screen before and how often, the results of any memory reads you asked for" in off
+    assert ("whether you have seen this screen before and how often, what your presses did on this screen before, "
+            "the results of any memory reads you asked for") in off
     assert "did what you wanted.\nJudge a turn" in off
     for w in GAME_WORDS:
         assert w not in off.lower()
@@ -216,3 +217,40 @@ def test_brief_with_memory_diffs_on_is_unchanged():
     text = player_brief(BUTTONS, FPS)
     for on, _ in MEMORY_DIFF_TEXT:
         assert on in text
+
+
+
+def test_brief_with_affordances_on_has_the_sentence():
+    from pimlo.brief import _AFFORDANCE_SENTENCE
+    text = player_brief(BUTTONS, FPS)
+    assert "On this screen before" in text
+    assert "what your presses did on this screen before" in text
+    assert _AFFORDANCE_SENTENCE in text
+
+
+def test_brief_without_affordances():
+    from pimlo.brief import AFFORDANCE_TEXT, MEMORY_DIFF_TEXT, PLAYER, _AFFORDANCE_SENTENCE
+    from pimlo.brief import without_affordances, without_memory_diffs
+    base = player_brief(BUTTONS, FPS)
+    for on, _ in AFFORDANCE_TEXT:
+        assert on in PLAYER and PLAYER.count(on) == 1
+    off = without_affordances(base)
+    assert "On this screen before" not in off
+    assert "what your presses did on this screen before" not in off
+    assert _AFFORDANCE_SENTENCE not in off
+    assert "Judge a turn by your" in off
+    for w in GAME_WORDS:
+        assert w not in off.lower()
+    # both removals, in either order, give the same text with no dangling commas or doubled spaces
+    both = without_affordances(without_memory_diffs(base))
+    assert both == without_memory_diffs(without_affordances(base))
+    assert ", ," not in both and "  " not in both
+    assert "whether you have seen this screen before and how often, the results" in both
+    assert "changed bytes" not in both.lower() and "what your presses" not in both
+
+
+def test_affordance_sentence_is_game_agnostic():
+    from pimlo.brief import _AFFORDANCE_SENTENCE
+    low = _AFFORDANCE_SENTENCE.lower()
+    for word in ("game boy", "pokemon", "pokémon", "nintendo"):
+        assert word not in low

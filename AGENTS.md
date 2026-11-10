@@ -21,10 +21,13 @@ disagree, the spec wins and this file should be fixed.
    a bad move. **RAM is read-only.**
 6. **Allowed generic aids:** stuck flag, grid overlay, screen-changed signal, memory diffs, bot-
    written text routines, RAM monitoring for Laya, the press histogram (recent press counts
-   and how long the goal has been held, approved 2026-11-09), and screen memory (each turn's
+   and how long the goal has been held, approved 2026-11-09), screen memory (each turn's
    screen as a 64-bit fingerprint: the prompt says whether it is new or how often it was seen,
-   and a new screen is the stuck flag's progress signal; approved 2026-11-09). Anything else
-   that helps the bot needs the owner's approval.
+   and a new screen is the stuck flag's progress signal; approved 2026-11-09), and per-screen
+   action memory (for each screen fingerprint, what each turn's set of presses led to there: a new
+   screen, another seen screen, a change on the same screen, or nothing; the prompt line also lists
+   the buttons not pressed there yet; approved 2026-11-09 under the owner's overnight mandate,
+   toggleable). Anything else that helps the bot needs the owner's approval.
 7. **Models:** Bonsai 2 9B is the default slow brain. The 27B is the escalation model, used when the
    bot is stuck twice in a row and on every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
    The admin page hot-swaps models per role without a restart.
@@ -145,6 +148,12 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   6,393 "new" screens in 58 minutes while the bot walked ground it knew, so the flag rarely
   tripped. The exact hash still drives the "screen changed" yes/no. Every 200 turns with one goal
   also count as a trip (reason `goal`).
+- **Action memory** (`affordances.py`, `runs/<id>/affordances.json`): at each turn start the bot
+  credits the presses that ran since the previous turn start (all sources) to the previous turn's
+  screen. "Nothing changed" uses the exact pixel hash, not the fingerprint: 38% of same-fingerprint
+  turns still changed pixels (`docs/measurements/2026-11-affordances.md`). Per press is not
+  possible: only turn-start screens are settled. While the fast loop runs, turns don't wait for a
+  settle, so a few fast presses can be credited to the next turn.
 - **Stream audio:** the game loop writes samples to `runs/<id>/audio.bin`; the streamer is the
   clock and writes exactly rate/fps samples per video frame through a writer thread (one thread
   writing both ffmpeg pipes can deadlock).
@@ -164,10 +173,13 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - If the current run's game isn't playable (missing ROM) or the pointer is broken, startup falls
     back to the newest playable run. Never let it crash-loop.
   - The run that is playing can't be archived.
-  - Per-run switches live in `runs/<id>/settings.json` (`memory_diffs`, default on: the turn
-    prompt lists the memory bytes that changed). The admin page writes it (`POST /settings`) and
-    every turn reads it, so a flip applies from the next turn; when off, the brief's sentences
-    about that list are reworded too (`brief.MEMORY_DIFF_TEXT`).
+  - Per-run switches live in `runs/<id>/settings.json`. There are two: `memory_diffs` (default
+    on: the turn prompt lists the memory bytes that changed) and `affordances` (default on: the
+    turn prompt shows the "On this screen before" line; when off, the brief's sentences about it
+    are removed too, `brief.AFFORDANCE_TEXT`; recording continues while it is off). The admin
+    page writes it (`POST /settings`) and every turn reads it, so a flip applies from the next
+    turn; when off, the brief's sentences about the memory list are reworded too
+    (`brief.MEMORY_DIFF_TEXT`).
 - **Operator chat:** messages live in `runs/<id>/operator.jsonl`.
   - `delivered` marker lines record what has reached the model, so pending messages survive
     restarts.
@@ -207,3 +219,4 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | Model performance | `docs/measurements/2026-11-fast-vision.md`, `2026-11-bonsai-*.md` |
 | Whether a change helped play | `docs/measurements/2026-11-memory-tools.md`, `2026-11-operator-chat.md` (method: 16-min windows, screenshots every 2 min) |
 | Repetition, stuck trips by cause, 27B use | `docs/measurements/memory_tools.py thoughts`, `2026-11-memory-tools-2.md` |
+| What each press did on a screen | `src/pimlo/affordances.py`, `runs/<id>/affordances.json`, `docs/measurements/2026-11-affordances.md` |
