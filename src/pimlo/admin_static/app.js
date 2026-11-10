@@ -14,7 +14,7 @@
     operator: ["operator", "reply", "operator_dropped", "operator_undeliverable"],
     stuck: ["stuck", "notebook_drop"],
     lifecycle: ["start", "resume", "snapshot", "fatal", "command", "command_failed",
-      "paused", "resumed_play", "run_switch"],
+      "paused", "resumed_play", "run_switch", "setting"],
   };
   const ROLE_BASE = {
     slow: "Every turn.",
@@ -275,6 +275,7 @@
     status = st;
     renderHeader();
     syncModelCurrent(st);
+    syncSettings(st);
     renderChat(false); // the typing indicator depends on the status
   }
 
@@ -844,6 +845,41 @@
       }
     }
     if (changed) updateModels();
+  }
+
+  // ---------- run settings ----------
+  // The switch shows what /status reports; while a change is being saved the poll leaves it alone.
+  let settingSaving = false;
+
+  function syncSettings(st) {
+    const cb = $("set-memory-diffs");
+    if (!cb || settingSaving) return;
+    const v = st && st.settings ? st.settings.memory_diffs : undefined;
+    if (typeof v !== "boolean") {
+      cb.disabled = true; // an older service without settings
+      return;
+    }
+    cb.checked = v;
+    cb.disabled = false;
+  }
+
+  async function setMemoryDiffs(value) {
+    const cb = $("set-memory-diffs");
+    settingSaving = true;
+    cb.disabled = true;
+    try {
+      const res = await post("/settings", { name: "memory_diffs", value });
+      if (res.ok && res.data && res.data.settings && typeof res.data.settings.memory_diffs === "boolean") {
+        cb.checked = res.data.settings.memory_diffs;
+        toast(cb.checked ? "Memory changes on from the next turn" : "Memory changes off from the next turn", "ok");
+      } else {
+        cb.checked = !value;
+        toast("Memory changes failed: " + (res.error || "bad reply"), "err");
+      }
+    } finally {
+      settingSaving = false;
+      cb.disabled = false;
+    }
   }
 
   // ---------- notebook ----------
@@ -1806,6 +1842,8 @@
 
     // models
     on($("models-refresh"), "click", () => loadModels("refresh"));
+    // run settings
+    on($("set-memory-diffs"), "change", (e) => setMemoryDiffs(e.target.checked));
     for (const role of ["slow", "esc"]) on($("model-" + role), "change", () => updateModels());
     on($("models-revert"), "click", () => {
       for (const role of ["slow", "esc"]) $("model-" + role).value = modelState.current[role];

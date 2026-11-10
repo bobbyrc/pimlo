@@ -19,7 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pimlo
-from pimlo import admin, bot as botmod, prompts
+from pimlo import admin, bot as botmod, prompts, run_settings
 from pimlo.audiobus import AudioBus
 from pimlo.config import load_settings
 from pimlo.framebus import FrameBus
@@ -86,7 +86,7 @@ class Service:
         p = self._proc
         run = self.run and {"id": self.run.id, "name": self.run.name, "game": self.run.game}
         return {**self.bot.status(), "run": run, "stream_alive": p is not None and p.poll() is None,
-                "stream_restarts": self.stream_restarts}
+                "stream_restarts": self.stream_restarts, "settings": run_settings.load(self.run_dir)}
 
     def latest_frame(self):
         return self.bot.loop.latest().frame
@@ -170,6 +170,12 @@ class Service:
     def reset_prompt(self, prompt_id: str) -> None:
         prompts.reset_prompt(self.settings.data_dir, prompt_id)
         self.bot._event_quiet("prompt_edit", id=prompt_id, action="reset")
+
+    # -- run settings ---------------------------------------------------------------------
+    def set_run_setting(self, name: str, value: bool) -> dict:
+        settings = run_settings.save(self.run_dir, name, value)
+        self.bot._event_quiet("setting", name=name, value=value)
+        return settings
 
     # -- streamer child -------------------------------------------------------------------
     def start_monitor(self) -> None:
