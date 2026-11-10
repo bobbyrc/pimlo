@@ -17,7 +17,7 @@ Rerun commands (run from the repo root; <run> is a run directory that has a hist
     uv run python docs/measurements/evidence_replay.py selftest
     uv run python docs/measurements/evidence_replay.py select <run> --n 30
     uv run python docs/measurements/evidence_replay.py run <run> --log replay.jsonl --dry-run
-    uv run python docs/measurements/evidence_replay.py run <run> --log replay.jsonl --n 30 --gap 20 --max-calls 90
+    uv run python docs/measurements/evidence_replay.py run <run> --log replay.jsonl --n 30 --gap 20 --max-calls 90 --pause-latency 20 --pause-s 120 --max-latency 180
     uv run python docs/measurements/evidence_replay.py summarize replay.jsonl --run <run>
 
 Never run `run` without --dry-run while a live bot or a benchmark shares the model server.
@@ -312,7 +312,8 @@ def cmd_run(args, p: argparse.ArgumentParser) -> None:
         if not (args.model or c.model):
             raise SystemExit("no model: pass --model, or the record must carry one")
     s = load_settings()
-    calls = [(c, v) for k, c in enumerate(chosen) for v in ROTATIONS[k % 3]][:args.max_calls]
+    # k is the index in the chosen list, so --start resumes with the same variant rotation
+    calls = [(c, v) for k, c in enumerate(chosen) if k >= args.start for v in ROTATIONS[k % 3]][:args.max_calls]
     args.log.parent.mkdir(parents=True, exist_ok=True)
     rows: list[dict] = []
     errors = 0  # consecutive calls with an error; a success resets it
@@ -346,6 +347,10 @@ def cmd_run(args, p: argparse.ArgumentParser) -> None:
         if args.max_latency is not None and row["latency_s"] is not None and row["latency_s"] > args.max_latency:
             print(f"stopping: latency {row['latency_s']:.1f} s > {args.max_latency:.1f} s", flush=True)
             break
+        if args.pause_latency is not None and row["latency_s"] is not None and row["latency_s"] > args.pause_latency:
+            print(f"slow call ({row['latency_s']:.1f} s > {args.pause_latency} s): pausing {args.pause_s:.0f} s",
+                  flush=True)
+            time.sleep(args.pause_s)
     print()
     summarize(rows, archived_for(chosen, {r["rec_t"] for r in rows}))
 
@@ -424,6 +429,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--gap", type=float, default=20.0, help="seconds between calls; default 20")
     r.add_argument("--max-calls", type=int, default=90)
     r.add_argument("--max-latency", type=float, help="stop the run when a call takes longer than this (s)")
+    r.add_argument("--pause-latency", type=float, help="pause after a call slower than this (s); does not stop")
+    r.add_argument("--pause-s", type=float, default=120.0, help="pause length for --pause-latency; default 120")
+    r.add_argument("--start", type=int, default=0, help="skip the first K chosen records (resume); default 0")
     r.add_argument("--model", help="default: each record's own model")
     r.add_argument("--dry-run", action="store_true", help="no network: print the first record's variants")
 
