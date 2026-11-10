@@ -1478,7 +1478,7 @@ def test_turn_discarded_at_pause_is_archived_with_reason(tmp_path):
 def blocked_archive_dir(gate):
     """Stands in for macOS holding a file call while a privacy dialog is open."""
     def ensure_dir(self):
-        gate.wait(10)
+        gate.wait(60)
         raise PermissionError("denied")
     return ensure_dir
 

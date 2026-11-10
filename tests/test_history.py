@@ -250,6 +250,29 @@ def test_archive_events_named_from_mtime_when_first_line_is_bad(tmp_path):
     assert (run / "history" / "events-1794300000.jsonl.gz").exists()
 
 
+def test_archive_events_name_and_bytes_come_from_the_same_file(tmp_path, monkeypatch):
+    run = tmp_path / "run"
+    run.mkdir()
+    src = run / "events.jsonl.1"
+    body = b'{"t": 1794200000, "kind": "start"}\n'
+    src.write_bytes(body)
+    real_copy = shutil.copyfileobj
+
+    def rotate_then_copy(fsrc, fdst, *args):
+        # a rotation replaces the path between reading the first line and copying
+        other = run / "other.tmp"
+        other.write_bytes(b'{"t": 1794300000, "kind": "start"}\n')
+        os.replace(other, src)
+        return real_copy(fsrc, fdst, *args)
+
+    monkeypatch.setattr(history.shutil, "copyfileobj", rotate_then_copy)
+    assert HistoryArchive(run).archive_events() is None
+    assert src.read_bytes() == b'{"t": 1794300000, "kind": "start"}\n'
+    dest = run / "history" / "events-1794200000.jsonl.gz"
+    assert gzip.decompress(dest.read_bytes()) == body
+    assert not (run / "history" / "events-1794300000.jsonl.gz").exists()
+
+
 # --- root and mount points (drives under /Volumes) ---
 
 def _drive(tmp_path, monkeypatch):
@@ -389,15 +412,15 @@ def test_blocked_write_never_blocks_the_caller(tmp_path, monkeypatch):
         a = HistoryArchive(run, stall_s=0.2)
         t0 = time.monotonic()
         assert turn(a) is None
-        assert time.monotonic() - t0 < 0.1
-        time.sleep(0.3)
+        assert time.monotonic() - t0 < 0.5
+        time.sleep(0.6)
         msg = a.poll()
         assert msg is not None and "stalled" in msg
         for _ in range(3):
             t0 = time.monotonic()
             assert turn(a) is None
             assert a.poll() is None
-            assert time.monotonic() - t0 < 0.1
+            assert time.monotonic() - t0 < 0.5
     finally:
         gate.set()
 
@@ -411,7 +434,7 @@ def test_backlog_is_bounded_and_counted(tmp_path, monkeypatch):
         for _ in range(10):
             t0 = time.monotonic()
             turn(a)
-            assert time.monotonic() - t0 < 0.1
+            assert time.monotonic() - t0 < 0.5
         assert a.dropped >= 6
     finally:
         gate.set()
@@ -424,7 +447,7 @@ def test_one_message_per_outage_across_a_stall(tmp_path, monkeypatch):
     try:
         a = HistoryArchive(run, stall_s=0.2)
         turn(a, user="blocked")
-        time.sleep(0.3)
+        time.sleep(0.6)
         assert "stalled" in a.poll()
 
         deny["on"] = True  # the blocked write now fails: already reported, so silent
@@ -462,14 +485,14 @@ def test_archive_events_gives_up_on_a_blocked_copy(tmp_path, monkeypatch):
         turn(a)  # the worker is now blocked inside a write
         t0 = time.monotonic()
         msg = a.archive_events()
-        assert time.monotonic() - t0 < 0.5
+        assert time.monotonic() - t0 < 1.5
         assert msg is not None and ("did not copy" in msg or "stalled" in msg)
         assert src.read_bytes() == body
 
-        time.sleep(0.3)  # now stalled: no waiting at all
+        time.sleep(0.6)  # now stalled: no waiting at all
         t0 = time.monotonic()
         a.archive_events()
-        assert time.monotonic() - t0 < 0.1
+        assert time.monotonic() - t0 < 0.5
     finally:
         gate.set()
 

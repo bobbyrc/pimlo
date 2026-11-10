@@ -197,8 +197,7 @@ class HistoryArchive:
         b = self._busy_since
         if self._stalled() and b != self._stall_reported_for:
             self._stall_reported_for = b
-            m = self._fail(f"history archive stalled: a write to {self.dir} has been blocked for "
-                           f"over {self.stall_s:g} s (a macOS privacy prompt or a hung drive?)")
+            m = self._fail(f"history archive stalled: a write to {self.dir} has been blocked for over {self.stall_s:g} s (a macOS privacy prompt or a hung drive?); new records are dropped while it lasts")
             if m is not None:
                 msgs.append(m)
         return "; ".join(msgs) or None
@@ -287,19 +286,27 @@ class HistoryArchive:
 
     def _archive_events_sync(self) -> str | None:
         src = self.run_dir / "events.jsonl.1"
-        if not src.exists():
+        try:  # one handle for the name and the bytes: a rotation may replace the path at any time
+            f = open(src, "rb")
+        except FileNotFoundError:
             return None
+        except OSError as e:
+            return self._fail(e)
         try:
-            self._ensure_dir()
-            with open(src, "rb") as f:
+            with f:
+                self._ensure_dir()
                 first = f.readline(1_000_000)
-            try:
-                t0 = int(json.loads(first)["t"])
-            except (ValueError, KeyError, TypeError, OverflowError):  # OverflowError: "t": Infinity
-                t0 = int(src.stat().st_mtime)
-            dest = self.dir / f"events-{t0}.jsonl.gz"
-            if not dest.exists():
-                _gzip_to(src, dest)
+                try:
+                    t0 = int(json.loads(first)["t"])
+                except (ValueError, KeyError, TypeError, OverflowError):  # OverflowError: "t": Infinity
+                    t0 = int(os.fstat(f.fileno()).st_mtime)
+                dest = self.dir / f"events-{t0}.jsonl.gz"
+                if not dest.exists():
+                    f.seek(0)
+                    tmp = dest.with_name(dest.name + ".tmp")
+                    with gzip.open(tmp, "wb", compresslevel=6) as g:
+                        shutil.copyfileobj(f, g)
+                    os.replace(tmp, dest)
         except (OSError, ValueError) as e:
             return self._fail(e)
         self._ok()
