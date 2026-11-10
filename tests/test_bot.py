@@ -225,7 +225,7 @@ class BadQuestionFast:
 
 
 def test_fast_question_failure_reaches_the_next_turn_not_the_notebook(tmp_path):
-    brain = RecordingBrain([])
+    brain = RecordingBrain([], delay=0.3)  # a turn in flight gives the fast loop its frames, as in test_fast_step_waits_for_queue_to_play
     bot = Bot(FakeEmu(), brain, BadQuestionFast(), tmp_path, realtime=False)
     bot.notebook.fast = FastQuestion("q", {"B": "b"})
     t = run_bg(bot)
