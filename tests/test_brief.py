@@ -26,8 +26,8 @@ def test_player_brief_contents():
     assert "Both are optional: hold defaults to 8 and wait to 0." in text
     assert "Your next screen is taken about half a second after your last press ends." in text
     assert ("Thinking is slow and pressing is fast: each turn costs you several seconds, while a tap takes "
-            "about a tenth of a second.") in text
-    assert "Once you know what a press does, send in one turn all the presses you are sure of" in text
+            "a fraction of a second.") in text
+    assert "Once you know what a press does, you can send in one turn all the presses you are sure of" in text
     assert "Keep to one press per turn while you are still testing what a press does." in text
     assert 'Reply in JSON on one line, without indentation, with "thought" (one short sentence)' in text
     assert '"expect" (one short sentence: what you expect the screen to show after your presses)' in text
