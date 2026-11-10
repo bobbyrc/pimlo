@@ -22,6 +22,7 @@ SUBDIR = "history"
 TURN_RETENTION_DAYS = 90
 MAX_THUMB_W, MAX_THUMB_H = 256, 240
 FORMAT_VERSION = 1
+VOLUMES = Path("/Volumes")  # external drives mount here; a missing drive must not fall back to the system disk
 
 _SEGMENT_GZ = re.compile(r"turns-(\d{8})-(\d{2})\.jsonl\.gz")
 
@@ -105,15 +106,19 @@ class HistoryArchive:
         self._failing = False
 
     def _ensure_dir(self) -> None:
-        if self.root is not None and not self.root.is_dir():
-            p = self.root
-            while not p.exists() and p != p.parent:
-                p = p.parent
-            if p == p.parent or not os.path.ismount(p):  # never treat "/" as a mounted drive
+        if self.root is None:
+            self.dir.mkdir(exist_ok=True)
+            return
+        try:
+            rel = self.root.relative_to(VOLUMES)
+        except ValueError:
+            rel = None
+        if rel is not None and rel.parts:  # under /Volumes/<name>/: that drive must be mounted
+            mount = VOLUMES / rel.parts[0]
+            if not os.path.ismount(mount):
                 raise HistoryUnavailable(
-                    f"history dir {self.root} is not available (is its drive mounted?)")
-            self.root.mkdir(parents=True, exist_ok=True)
-        self.dir.mkdir(exist_ok=True)
+                    f"history dir {self.root} is not available ({mount} is not mounted)")
+        self.dir.mkdir(parents=True, exist_ok=True)
 
     def _fail(self, e: Exception) -> str | None:
         if self._failing:

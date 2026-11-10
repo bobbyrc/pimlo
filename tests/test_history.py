@@ -227,46 +227,76 @@ def test_archive_events_named_from_mtime_when_first_line_is_bad(tmp_path):
     assert (run / "history" / "events-1794300000.jsonl.gz").exists()
 
 
-# --- root and mount points ---
+# --- root and mount points (drives under /Volumes) ---
 
-def test_root_on_mounted_drive_writes_under_run_name(tmp_path, monkeypatch):
-    data = tmp_path / "Data"
-    data.mkdir()
-    root = data / "pimlo" / "history"
+def _drive(tmp_path, monkeypatch):
+    """Fake mount table: the Data drive counts as mounted only while state["on"] is True."""
+    volumes = tmp_path / "Volumes"
+    drive = volumes / "Data"
+    state = {"on": False}
+    monkeypatch.setattr("pimlo.history.VOLUMES", volumes)
+    monkeypatch.setattr(history.os.path, "ismount", lambda p: state["on"] and Path(p) == drive)
+    return drive, state
+
+
+def test_mounted_drive_creates_missing_history_dirs(tmp_path, monkeypatch):
+    drive, state = _drive(tmp_path, monkeypatch)
+    (drive / "pimlo").mkdir(parents=True)
+    root = drive / "pimlo" / "history"
     run = tmp_path / "run-1"
     run.mkdir()
-    monkeypatch.setattr(history.os.path, "ismount", lambda p: Path(p) == data)
-    a = HistoryArchive(run, root=root)
-    assert a.dir == root / "run-1"
-    assert turn(a) is None
+    state["on"] = True
+    assert turn(HistoryArchive(run, root=root)) is None
     assert (root / "run-1" / seg(T0)).exists()
-    assert not (run / "history").exists()
 
 
-def test_unmounted_root_is_reported_once_and_recovers(tmp_path):
-    data = tmp_path / "Data"
-    data.mkdir()
-    root = data / "pimlo" / "history"
+def test_second_run_gets_its_own_subdir_under_same_root(tmp_path, monkeypatch):
+    drive, state = _drive(tmp_path, monkeypatch)
+    root = drive / "pimlo" / "history"
+    state["on"] = True
+    run2 = tmp_path / "run-2"
+    run2.mkdir()
+    assert turn(HistoryArchive(run2, root=root)) is None
+    assert (root / "run-2" / seg(T0)).exists()
+
+
+def test_unmounted_drive_reports_once_creates_nothing_and_recovers(tmp_path, monkeypatch):
+    drive, state = _drive(tmp_path, monkeypatch)
+    drive.mkdir(parents=True)  # stale plain folder where the mount point should be
+    root = drive / "pimlo" / "history"
     run = tmp_path / "run-1"
     run.mkdir()
+    (run / "events.jsonl.1").write_bytes(b'{"t": 1}\n')
     a = HistoryArchive(run, root=root)
 
     msg = turn(a)
-    assert isinstance(msg, str) and "not available" in msg
+    assert isinstance(msg, str) and "not mounted" in msg
     assert turn(a) is None
-    assert list(data.iterdir()) == []
-    assert not (run / "history").exists()
+    assert list(drive.iterdir()) == []
+    assert a.archive_events() is None  # already failing: silent
+    assert (run / "events.jsonl.1").read_bytes() == b'{"t": 1}\n'
 
-    # The drive comes back.
-    root.mkdir(parents=True)
+    state["on"] = True  # drive comes back
     assert turn(a) is None
     assert (root / "run-1" / seg(T0)).exists()
 
-    # The drive goes away again: one message, then silence.
-    shutil.rmtree(root)
-    msg = turn(a)
-    assert isinstance(msg, str)
+    state["on"] = False  # and goes away again: one message
+    assert isinstance(turn(a), str)
     assert turn(a) is None
+
+
+def test_root_outside_volumes_is_created_with_parents(tmp_path, monkeypatch):
+    monkeypatch.setattr("pimlo.history.VOLUMES", tmp_path / "Volumes")
+
+    def no_check(p):
+        raise AssertionError("ismount must not be consulted outside /Volumes")
+
+    monkeypatch.setattr(history.os.path, "ismount", no_check)
+    root = tmp_path / "plain" / "a" / "b"
+    run = tmp_path / "run-1"
+    run.mkdir()
+    assert turn(HistoryArchive(run, root=root)) is None
+    assert (root / "run-1" / seg(T0)).exists()
 
 
 # --- never raise ---
@@ -294,16 +324,6 @@ def test_failed_write_mid_line_does_not_glue_next_record(tmp_path):
     assert turn(a, user="second") is None
     last = path.read_bytes().splitlines()[-1]
     assert json.loads(last)["user"] == "second"
-
-
-def test_root_under_filesystem_root_is_never_created(tmp_path, monkeypatch):
-    monkeypatch.setattr(history.os.path, "ismount", lambda p: True)
-    root = Path("/nonexistent-pimlo-test-dir/history")
-    run = tmp_path / "run-1"
-    run.mkdir()
-    msg = turn(HistoryArchive(run, root=root))
-    assert isinstance(msg, str) and "not available" in msg
-    assert not Path("/nonexistent-pimlo-test-dir").exists()
 
 
 def test_lone_surrogate_in_user_text_round_trips(tmp_path):
