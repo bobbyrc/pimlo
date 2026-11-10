@@ -179,3 +179,13 @@ How the two lists compared:
   - It marked "save your progress regularly" as unapproved. spec:56 lists it as an owner rule.
   - It said "Your next screen is taken about half a second..." has no record. PR #16 records it as an owner decision.
   - It said "Base your thought on this screen" has no record. PR #20 lists it as owner-approved F2.
+
+## Owner decisions (2026-11-10)
+
+The refactor streams cite the item numbers above, so those numbers stay as they are.
+
+- Refactor every model-specific and game-specific item in this audit.
+- Facts become a game plug-in. Names stay behind their own switch, and every fact defaults to off.
+- Advice lines become facts with no imperatives.
+- Delete `forced_explore`, `rules_reminder`, `contradiction_marks` and `affordance_untried_first`.
+- Prove the result on a second console, which the owner will supply.
