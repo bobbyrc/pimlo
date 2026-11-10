@@ -25,6 +25,8 @@ run. The run id gives the start time.
 
 The live run's frames come from its history archive, which starts at 04 UTC on 2026-11-10.
 
+Total: 5,778 turns with frames (control 1,866, treatment 2,086, ARM3 1,065, live 761).
+
 Terms used below:
 
 - **Screen key**: the turn's screen fingerprint (a 64-bit picture hash), matched to earlier
@@ -217,6 +219,7 @@ with the risk in view.
   in the untried or pressed-alone sets. The effect is confined to ARM3. The scripts keep this
   behaviour unchanged, and it should be fixed in the product code before the untried list is
   judged.
+- **The tap shares a turn with the bot's presses.** The affordance memory records them together, so a turn with a tap is keyed "UP then B", not "UP", and it gives no on-its-own evidence for UP. A failed or discarded turn still uses up its slot: turn 4 failing means the next tap is at turn 8.
 - **Risk versus variant V4.** The risk simulation counts each tap as a press (the owner's rule),
   while the variants script does not. Both give 663 taps at K=4; their tie-breaks can differ, which
   was not checked.

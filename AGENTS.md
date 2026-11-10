@@ -227,6 +227,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     about 1,400 of 5,778 turns (an optimistic proxy), with 663 taps. Emulator: one A or B tap
     advanced ARM3's intro dialogue (the bot spent 74 turns there), while on treatment's stairs A, B
     and SELECT did nothing. See `docs/measurements/2026-11-forced-exploration.md`.
+  - **Limits:** the tap runs in the same turn as the bot's presses, so the affordance memory records them together (e.g. "UP then B") and that turn gives no on-its-own evidence for UP; recording UP alone would credit B's effect to UP. A failed or discarded turn still uses up its slot (turn 4 failing means the next tap is at turn 8).
 - **Stream audio:** the game loop writes samples to `runs/<id>/audio.bin`; the streamer is the
   clock and writes exactly rate/fps samples per video frame through a writer thread (one thread
   writing both ffmpeg pipes can deadlock).

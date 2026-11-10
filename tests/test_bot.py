@@ -1810,3 +1810,34 @@ def test_forced_explore_does_not_tap_while_the_fast_loop_runs(tmp_path):
     stop_join(bot, t)
     assert _explore_events(tmp_path) == []
 
+
+def test_forced_explore_tap_is_recorded_with_the_turns_presses(tmp_path):
+    _forced(tmp_path)
+    emu, brain = WideEmu(), RecordingBrain([UP])
+    bot = Bot(emu, brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(_explore_events(tmp_path)) >= 1 and len(brain.inputs) >= EXPLORE_EVERY + 2)
+    stop_join(bot, t)
+    # the tap runs in the same turn as UP, so the memory records them together, not UP alone
+    stats = {s.key: s for s in bot.affordances.lookup(fingerprint(emu.frame()))}
+    assert sum(stats["UP then A"].counts.values()) == 1  # the 4th turn only; turns 1-3 are plain "UP"
+
+
+def test_forced_explore_no_tap_on_a_failed_turn(tmp_path, monkeypatch):
+    monkeypatch.setattr("pimlo.bot.BACKOFF_START_S", 0.0)  # retry at once
+
+    class FailFourthBrain(RecordingBrain):
+        def take_turn(self, inp, escalate):
+            self.inputs = getattr(self, "inputs", []) + [inp]
+            if len(self.inputs) == 4:
+                raise RuntimeError("planner exploded")
+            return FakeBrain.take_turn(self, inp, escalate)
+
+    _forced(tmp_path)
+    brain = FailFourthBrain([UP])
+    bot = Bot(WideEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 6)
+    stop_join(bot, t)
+    assert "turn_failed" in kinds(tmp_path)
+    assert all(e["turns"] != 4 for e in _explore_events(tmp_path))
