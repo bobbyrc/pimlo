@@ -610,6 +610,14 @@ def test_rules_reminder_falls_back_when_override_brief_has_no_rules_heading():
     assert "follow your rules: the RULES section of your instructions" in text
 
 
+def test_rules_reminder_fills_placeholders_in_override_brief_rules():
+    texts = prompts.defaults()
+    texts["player_brief"] = "You are pimlo.\n\nRULES\nUse only {buttons}.\n\nReply in JSON."
+    text = "\n\n".join(build_sections(inp(screen_visit=_new_screen()), texts))
+    assert "follow your rules: Use only A," in text
+    assert "{buttons}" not in text
+
+
 def test_goal_stale_line_after_repeated_trips():
     text = "\n\n".join(build_sections(inp(notebook=_goal_notebook(), goal_trips=3, goal_age=40)))
     assert ('Your goal "find the exit" has not changed in 40 turns, and you have been stuck 3 times under it.'

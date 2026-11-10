@@ -200,7 +200,8 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     if inp.screen_visit is not None:
         parts.append(prompt_line(inp.screen_visit, texts))
     if rules_reminder and inp.screen_visit is not None and inp.screen_visit.new:
-        rules = rules_section(texts["player_brief"]) or RULES_FALLBACK
+        brief = prompts.fill(texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS))})
+        rules = rules_section(brief) or RULES_FALLBACK
         parts.append(prompts.fill(texts["turn_rules_reminder"], {"rules": rules}))
     if affordances and inp.affordances:
         line = affordance_line(inp.affordances, BUTTONS, texts["turn_affordances"], pressed=inp.affordance_pressed)

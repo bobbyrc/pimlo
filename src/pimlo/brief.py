@@ -105,10 +105,11 @@ def without_affordances(brief: str) -> str:
 def rules_section(brief: str) -> str:
     """The paragraph under the brief's RULES heading, joined into one line; "" when the brief has no such heading."""
     lines = brief.splitlines()
-    if "RULES" not in lines:
+    starts = [i for i, line in enumerate(lines) if line.strip() == "RULES"]
+    if not starts:
         return ""
     out = []
-    for line in lines[lines.index("RULES") + 1:]:
+    for line in lines[starts[0] + 1:]:
         if not line.strip():
             break
         out.append(line.strip())

@@ -272,3 +272,13 @@ def test_rules_section_without_heading_is_empty():
 def test_rules_section_joins_lines_up_to_the_blank_line():
     from pimlo.brief import rules_section
     assert rules_section("X\n\nRULES\nline one\nline two\n\nafter") == "line one line two"
+
+
+def test_rules_section_matches_heading_with_trailing_spaces():
+    from pimlo.brief import rules_section
+    assert rules_section("intro\n\nRULES  \nbe kind\n\nend") == "be kind"
+
+
+def test_rules_section_handles_crlf_line_endings():
+    from pimlo.brief import rules_section
+    assert rules_section("intro\r\n\r\nRULES\r\nbe kind\r\nalso this\r\n\r\nend") == "be kind also this"
