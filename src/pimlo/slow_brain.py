@@ -48,6 +48,31 @@ _PRESS_ITEM = {"anyOf": [
     {"type": "object", "properties": {"wait": {"type": "integer"}}, "required": ["wait"], "additionalProperties": False},
     {"type": "object", "properties": {"routine": {"type": "string"}}, "required": ["routine"], "additionalProperties": False},
 ]}
+_S, _I = {"type": "string"}, {"type": "integer"}
+
+
+def _op(op: str, required: tuple[str, ...], **props) -> dict:
+    """One notebook op's schema: only its own fields, in the order a model should write them."""
+    return {"type": "object", "properties": {"op": {"enum": [op]}, **props},
+            "required": ["op", *required], "additionalProperties": False}
+
+
+# One closed schema per op: a single flat object fixed the key order for every op (op, kind, text, evidence,
+# id, ...), so a constrained edit that had written "id" could no longer write "text" (85 of 98 edits refused).
+_NOTEBOOK_OP = {"anyOf": [
+    _op("add", ("kind", "text"), kind=_S, text=_S, evidence=_S),
+    _op("vote", ("id", "delta"), id=_S, delta=_I),
+    _op("edit", ("id", "text"), id=_S, text=_S, evidence=_S),
+    _op("merge", ("ids", "text"), ids={"type": "array", "items": _S}, text=_S, evidence=_S),
+    _op("forget", ("id",), id=_S),
+    _op("goal", ("text",), text=_S),
+    _op("routine", ("name", "presses"), name=_S, presses={"type": "array", "items": _PRESS_ITEM}),
+    _op("name", ("name", "address"), name=_S, address=_S),
+    _op("fast", ("question", "options"), question=_S,
+        options={"type": "object", "additionalProperties": _S}),  # button -> text
+    _op("clear_fast", ()),
+]}
+
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -60,25 +85,7 @@ SCHEMA = {
             # (minItems 1 made the model invent a button when it meant to wait)
             "items": _PRESS_ITEM,
         },
-        "notebook": {"type": "array", "items": {
-            "type": "object",
-            "properties": {
-                "op": {"type": "string"},
-                "kind": {"type": "string"},
-                "text": {"type": "string"},
-                "evidence": {"type": "string"},
-                "id": {"type": "string"},
-                "delta": {"type": "integer"},
-                "ids": {"type": "array", "items": {"type": "string"}},
-                "name": {"type": "string"},
-                "address": {"type": "string"},
-                "question": {"type": "string"},
-                "options": {"type": "object", "additionalProperties": {"type": "string"}},  # button -> text
-                "presses": {"type": "array", "items": _PRESS_ITEM},  # routine ops
-            },
-            "required": ["op"],
-            "additionalProperties": False,
-        }},
+        "notebook": {"type": "array", "items": _NOTEBOOK_OP},
         "read": {
             "type": "array",
             "maxItems": 4,

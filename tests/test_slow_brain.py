@@ -869,10 +869,47 @@ def test_schema_is_closed_everywhere_it_matters():
     assert SCHEMA["additionalProperties"] is False
     assert all(p["additionalProperties"] is False for p in press_items)
     assert SCHEMA["properties"]["read"]["items"]["additionalProperties"] is False
-    notebook_item = SCHEMA["properties"]["notebook"]["items"]
-    assert notebook_item["additionalProperties"] is False and notebook_item["required"] == ["op"]
-    assert notebook_item["properties"]["options"] == {"type": "object", "additionalProperties": {"type": "string"}}
-    assert notebook_item["properties"]["presses"]["items"] == SCHEMA["properties"]["presses"]["items"]
+    ops = {b["properties"]["op"]["enum"][0]: b for b in SCHEMA["properties"]["notebook"]["items"]["anyOf"]}
+    assert set(ops) == {"add", "vote", "edit", "merge", "forget", "goal", "routine", "name", "fast", "clear_fast"}
+    assert all(b["additionalProperties"] is False and b["required"][0] == "op" for b in ops.values())
+    assert ops["fast"]["properties"]["options"] == {"type": "object", "additionalProperties": {"type": "string"}}
+    assert ops["routine"]["properties"]["presses"]["items"] == SCHEMA["properties"]["presses"]["items"]
+
+
+def _in_schema_order(op: dict) -> dict:
+    """The op as a grammar-constrained model writes it: it writes keys in its natural order (the fixture's), but the
+    grammar only allows keys in schema property order, so a key that comes after a later-ordered key is lost."""
+    branch = next(b for b in SCHEMA["properties"]["notebook"]["items"]["anyOf"]
+                  if b["properties"]["op"]["enum"] == [op["op"]])
+    order, out, last = list(branch["properties"]), {}, -1
+    for k, v in op.items():
+        if k in order and order.index(k) > last:
+            out[k], last = v, order.index(k)
+    return json.loads(json.dumps(out))
+
+
+def test_every_notebook_op_survives_its_schema_order():
+    # ARM3: the flat op schema put "name" before "text", so edits came out as {"op":"edit","id":"p1","name":...}
+    nb = Notebook()
+    ops = [
+        {"op": "add", "kind": "place", "text": "door at the top left", "evidence": "walked there"},
+        {"op": "add", "kind": "lesson", "text": "UP moves the cursor up", "evidence": "tried twice"},
+        {"op": "add", "kind": "lesson", "text": "B closes the window", "evidence": "once"},
+        {"op": "edit", "id": "p1", "text": "CANCEL is at bottom; press UP to go up.", "evidence": "menu"},
+        {"op": "vote", "id": "p1", "delta": 1},
+        {"op": "merge", "ids": ["l1", "l2"], "text": "UP moves up and B closes", "evidence": "both"},
+        {"op": "goal", "text": "leave the room"},
+        {"op": "routine", "name": "walk", "presses": [{"buttons": ["UP"], "hold": 8, "wait": 0, "repeat": 4}]},
+        {"op": "name", "name": "x", "address": "C0F3"},
+        {"op": "fast", "question": "Which way to x=4? x is {x}", "options": {"UP": "x is {x}, below 4", "DOWN": "x is {x}, above 4"}},
+        {"op": "clear_fast"},
+        {"op": "forget", "id": "l1"},
+    ]
+    for i, op in enumerate(ops):
+        assert _in_schema_order(op) == op, op  # nothing lost to the key order
+        assert nb.apply([_in_schema_order(op)], float(i)) == [], op
+    assert nb.goal == "leave the room" and "walk" in nb.routines and nb.named == {"x": 0xC0F3}
+    assert set(nb.entries) == {"p1"} and nb.entries["p1"].text == "CANCEL is at bottom; press UP to go up."
 
 
 def test_watcher_starts_on_misspelled_presses_key():
