@@ -8,6 +8,7 @@ from pimlo.run_settings import DEFAULTS, load, save
 DEFAULT = {"memory_diffs": True, "affordances": True, "rules_reminder": False, "goal_staleness": True,
            "repeat_presses": True, "contradiction_marks": False, "affordance_untried_first": False,
            "movement_summary": False, "forced_explore": False, "button_labels_note": False,
+           "show_removed": False, "halve_keeps_start": False,
            "facts_location": True, "facts_party": True, "facts_player_marker": True, "facts_dwell": True,
            "facts_money": False, "facts_badges": False, "facts_battle": False}
 
@@ -117,6 +118,15 @@ def test_movement_summary_defaults_off_and_round_trips(tmp_path):
     assert load(tmp_path) == {**DEFAULT, "movement_summary": True}
     assert json.loads((tmp_path / "settings.json").read_text()) == {**DEFAULT, "movement_summary": True}
     assert save(tmp_path, "movement_summary", False) == DEFAULT
+
+
+def test_show_removed_and_halve_keeps_start_default_off_and_round_trip(tmp_path):
+    for key in ("show_removed", "halve_keeps_start"):
+        assert load(None)[key] is False
+        assert save(tmp_path, key, True) == {**DEFAULT, key: True}
+        assert load(tmp_path) == {**DEFAULT, key: True}
+        assert json.loads((tmp_path / "settings.json").read_text()) == {**DEFAULT, key: True}
+        assert save(tmp_path, key, False) == DEFAULT
 
 
 def test_game_facts_defaults_and_round_trip(tmp_path):

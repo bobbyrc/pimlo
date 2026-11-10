@@ -24,6 +24,7 @@ MAX_ROUTINES = 8  # a new name past this drops the oldest; enforce_cap cannot tr
 MAX_NAMED = 24
 GOAL_MAX = 200
 VOTE_CAP = 20  # a wrong belief must be voteable out, so votes never grow past this
+START_VOTES = 2  # votes a new entry starts with
 DEDUPE = 0.75  # word-set Jaccard at or above this, same kind, and no differing number or button
 TOPIC = 0.45  # char-trigram cosine at or above this, same kind: one topic; edit the entry instead of adding a copy
 _BUTTON_WORDS = frozenset(b.lower() for b in BUTTONS)
@@ -32,6 +33,7 @@ _HEX = re.compile(r"[0-9a-fA-F]{1,4}")
 MAX_ADDS = 2  # new entries per apply() call; duplicate adds do not count
 PROTECTED = 5  # the newest entries enforce_cap keeps while any older one remains
 TOMBSTONES = 32  # removed entries remembered, so a vote or edit on a gone id gets a useful answer
+REMOVED_SHOWN = 5  # removed entries the show_removed switch lists under the notebook
 HALVE_EVERY = 100  # halve_votes() acts at most once per this many apply() calls (turns)
 REPEAT_TURNS = 100  # an add on the same topic as an entry voted out this recently gets a reminder
 _ID_IN_TEXT = re.compile(r"\b[blp]\d+\b")  # an entry id cited inside text or evidence; used for feedback only, never to refuse
@@ -363,7 +365,7 @@ class Notebook:
             prefix = KINDS[k]
             eid = f"{prefix}{self._next[prefix]}"
             self._next[prefix] += 1
-            self.entries[eid] = Entry(eid, k, text, evidence, 2, now, now)
+            self.entries[eid] = Entry(eid, k, text, evidence, START_VOTES, now, now)
             notes = [] if echo is None else [echo]
             repeats = [t for t in self.tombstones.values() if t.how == "voted out" and t.kind == k
                        and self.turns - t.turn <= REPEAT_TURNS and _topic_similarity(text, t.text) >= TOPIC]
@@ -478,6 +480,16 @@ class Notebook:
         extra = sum(len(m) + 1 for i, m in marks.items() if i in self.entries) if marks else 0
         return self._full(marks=marks)[: self.cap_chars + extra]  # truncation is only a backstop; enforce_cap drops entries
 
+    def removed_lines(self, n: int = REMOVED_SHOWN) -> str:
+        """The newest n removed entries, newest first, one line each, for the show_removed switch; "" when none.
+        Shown before the next apply(), so a removal on the latest turn reads "1 turn ago" as in op feedback."""
+        out = []
+        for t in list(self.tombstones.values())[::-1][:n]:
+            how = (f"merged into {t.into}" if t.how == "merged" else
+                   "dropped to keep the notebook short" if t.how == "dropped" else t.how)
+            out.append(f"- {t.id} {how} {_ago(self.turns - t.turn + 1)}: {_short(t.text, 60)}")
+        return "\n".join(out)
+
     def enforce_cap(self) -> list[str]:
         dropped = []
         if len(self._full(with_entries=False)) > self.cap_chars:
@@ -491,16 +503,18 @@ class Notebook:
             dropped.append(worst.id)
         return dropped
 
-    def halve_votes(self) -> bool:
+    def halve_votes(self, keep_start: bool = False) -> bool:
         """A stuck escalation wears down the entries that led there: every entry except the PROTECTED
         newest keeps half its votes, rounded down, and at least 1. Entries that still work are voted back up.
         It acts at most once per HALVE_EVERY turns, because stuck escalations come every few minutes and
-        halving on each one kept every entry at 1 vote."""
+        halving on each one kept every entry at 1 vote.
+        keep_start=True (run setting halve_keeps_start) never lowers an entry below START_VOTES, so only votes an entry earned are worn down."""
         if self._last_halve is not None and self.turns - self._last_halve < HALVE_EVERY:
             return False
         by_age = sorted(self.entries.values(), key=lambda e: e.created)
+        floor = START_VOTES if keep_start else 1
         for e in by_age[:-PROTECTED]:
-            e.votes = max(1, e.votes // 2)
+            e.votes = max(min(e.votes, floor), e.votes // 2)  # never raises an entry already below the floor
         self._last_halve = self.turns
         return True
 

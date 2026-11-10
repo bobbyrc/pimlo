@@ -594,6 +594,65 @@ def test_halve_votes_spares_five_newest_and_keeps_at_least_one():
     assert [n.entries[f"l{i}"].votes for i in range(1, 9)] == [10, 1, 1, 7, 8, 9, 10, 11]
 
 
+def test_removed_lines_empty_on_fresh_notebook():
+    assert Notebook().removed_lines() == ""
+
+
+def test_removed_lines_forgotten_reads_one_turn_ago():
+    n = Notebook()
+    _spaced_lessons(n, 2)
+    n.apply([{"op": "forget", "id": "l1"}], 3.0)
+    assert n.removed_lines() == f"- l1 forgotten 1 turn ago: {n.tombstones['l1'].text}"
+
+
+def test_removed_lines_voted_out_and_merged():
+    n = Notebook()
+    _spaced_lessons(n, 3)
+    n.apply([{"op": "vote", "id": "l3", "delta": -1}, {"op": "vote", "id": "l3", "delta": -1}], 4.0)
+    n.apply([{"op": "merge", "ids": ["l1", "l2"], "text": "walls and doors", "evidence": "e"}], 5.0)
+    lines = n.removed_lines().split("\n")
+    assert lines[0].startswith("- l2 merged into l1 1 turn ago: ")
+    assert lines[1].startswith("- l3 voted out 2 turns ago: ")
+
+
+def test_removed_lines_cap_drop_reads_dropped_to_keep_the_notebook_short():
+    n = Notebook()
+    _spaced_lessons(n, 6)
+    n.cap_chars = len(n._full()) - 1
+    assert n.enforce_cap() == ["l1"]
+    assert n.removed_lines() == f"- l1 dropped to keep the notebook short 1 turn ago: {n.tombstones['l1'].text}"
+
+
+def test_removed_lines_shows_newest_five_newest_first_and_cuts_long_text():
+    n = Notebook()
+    _spaced_lessons(n, 12)
+    n.entries["l7"].text = "x" * 80
+    n.apply([{"op": "forget", "id": f"l{i}"} for i in range(1, 8)], 20.0)
+    lines = n.removed_lines().split("\n")
+    assert [line.split()[1] for line in lines] == ["l7", "l6", "l5", "l4", "l3"]
+    assert "l1 " not in n.removed_lines()
+    text = lines[0].split(": ", 1)[1]
+    assert len(text) == 60 and text.endswith("…")
+
+
+def test_halve_votes_keep_start_never_lowers_below_two():
+    n = Notebook()
+    _spaced_lessons(n, 9)
+    for eid, votes in zip([f"l{i}" for i in range(1, 10)], [20, 3, 2, 1, 7, 8, 9, 10, 11]):
+        n.entries[eid].votes = votes
+    assert n.halve_votes(keep_start=True)
+    assert [n.entries[f"l{i}"].votes for i in range(1, 10)] == [10, 2, 2, 1, 7, 8, 9, 10, 11]
+
+
+def test_halve_votes_without_keep_start_goes_to_one():
+    n = Notebook()
+    _spaced_lessons(n, 9)
+    for eid, votes in zip([f"l{i}" for i in range(1, 10)], [20, 3, 2, 1, 7, 8, 9, 10, 11]):
+        n.entries[eid].votes = votes
+    assert n.halve_votes()
+    assert [n.entries[f"l{i}"].votes for i in range(1, 5)] == [10, 1, 1, 1]
+
+
 def test_halve_votes_noop_with_five_or_fewer_entries():
     n = Notebook()
     _spaced_lessons(n, 5)

@@ -495,7 +495,7 @@ class Bot:
             self._event_quiet("screens_save_failed", error=repr(e))
         stuck_escalate = self._stuck_pending and self.stuck.escalate()
         if stuck_escalate:
-            self.notebook.halve_votes()  # a long stuck stretch wears down the entries that led there
+            self.notebook.halve_votes(keep_start=run_settings.load(self.run_dir)["halve_keeps_start"])  # a long stuck stretch wears down the entries that led there
         stuck = self._stuck_pending
         self._stuck_pending = self._handed_back = self._turn_now = False
         self._last_turn_t = t

@@ -41,6 +41,20 @@ What was lost was mostly low-value. Turn 946 deleted, among others, seven place 
 laptop at seven different cells ((5,3), (0,2), (3,2), (2,1), (2,0), (2,5), (2,4)). The notebook grew
 back to 21 entries by 2:00 and 27 by 2:10.
 
+## What changed (2026-11-10)
+
+- The stuck line (`turn_stuck`, same id, so overrides still load) now asks for an audit of the one or two
+  entries the bot relied on, says to leave every other entry as it is, and states that one -1 deletes an
+  entry at [1].
+- Run setting `show_removed` (default off): under the notebook, the turn prompt lists the last 5 entries
+  that left it, newest first, with how and when, so the bot can see what it lost and add it again.
+- Run setting `halve_keeps_start` (default off): a stuck halving never lowers an entry below the 2 votes it
+  started with, so it wears down only votes an entry earned.
+- Not done: holding back a turn that would delete many entries until the bot confirms. It would in practice
+  block a deliberate choice, since the turn after a stuck escalation usually goes to the slow model.
+
+Neither switch has been measured on a bench yet.
+
 ## Earlier runs
 
 Turns whose ops removed at least 5 entries, read from the archived prompts (`notebook_wipe_scan.py`):

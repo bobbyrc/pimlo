@@ -7,7 +7,7 @@ import pytest
 from pimlo import prompts, slow_brain
 from pimlo.bot import EXPLORE_EVERY
 from pimlo.brief import (fast_brief, fast_user, player_brief, without_button_labels_note, without_contradiction_marks,
-                         without_forced_explore, without_movement_summary)
+                         without_forced_explore, without_movement_summary, without_show_removed)
 from pimlo.buttons import Press
 from pimlo.config import Settings
 from pimlo.notebook import BUTTONS, MAX_PRESSES, READABLE, Notebook, readable
@@ -127,8 +127,8 @@ def test_slow_brain_system_prompt(tmp_path):
     assert slow_brain.SYSTEM == player_brief(BUTTONS, FPS)
     rec = Recorder()
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_turn_input(), False)
-    assert rec.systems == [without_button_labels_note(without_forced_explore(
-        without_movement_summary(without_contradiction_marks(slow_brain.SYSTEM))))]  # switch off by default
+    assert rec.systems == [without_show_removed(without_button_labels_note(without_forced_explore(
+        without_movement_summary(without_contradiction_marks(slow_brain.SYSTEM)))))]  # switch off by default
     rec = Recorder()
     SlowBrain(rec, Settings(data_dir=tmp_path), system="X").take_turn(_turn_input(), False)
     assert rec.systems == ["X"]
@@ -175,8 +175,9 @@ REPLY_LINE = ('Reply in JSON on one line, without indentation, with "thought" (o
 def test_brief_has_edit_and_merge_after_forget():
     lines = player_brief(BUTTONS, FPS).split("\n")
     i = lines.index('{"op": "forget", "id": "b3"} deletes an entry.')
-    assert lines[i + 1] == EDIT_LINE
-    assert lines[i + 2] == MERGE_LINE
+    assert lines[i + 1].startswith('Under your notebook, "Recently removed"')  # the show_removed sentence
+    assert lines[i + 2] == EDIT_LINE
+    assert lines[i + 3] == MERGE_LINE
 
 
 HYGIENE = (' Write entries as plain statements of what you saw: an add, edit or merge whose text or evidence asks a '
@@ -419,3 +420,20 @@ def test_brief_movement_summary_sentence_is_game_agnostic():
     from pimlo.brief import _MOTION_SENTENCE
     for w in GAME_WORDS:
         assert w not in _MOTION_SENTENCE.lower()
+
+
+def test_brief_without_show_removed_removes_only_its_sentence():
+    from pimlo.brief import _REMOVED_SENTENCE
+    base = player_brief(BUTTONS, FPS)
+    assert base.count(_REMOVED_SENTENCE) == 1
+    off = without_show_removed(base)
+    assert off == base.replace("\n" + _REMOVED_SENTENCE, "")
+    assert len(base) - len(off) == len("\n" + _REMOVED_SENTENCE)
+    assert "deletes an entry.\n{\"op\": \"edit\"" in off
+    assert _REMOVED_SENTENCE not in off
+
+
+def test_brief_show_removed_sentence_is_game_agnostic():
+    from pimlo.brief import _REMOVED_SENTENCE
+    for w in GAME_WORDS:
+        assert w not in _REMOVED_SENTENCE.lower()
