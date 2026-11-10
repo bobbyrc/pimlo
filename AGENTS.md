@@ -117,7 +117,10 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   replies, and those turns silently lost their ops. `parse()` also maps near-miss keys
   (`slow_brain.normalise_keys`) and reports each unknown key as a problem. A new reply field or
   op key must be added to SCHEMA, or the model cannot send it
-  (`docs/measurements/2026-11-move-and-see.md`).
+  (`docs/measurements/2026-11-move-and-see.md`). The constrained grammar also fixes key order:
+  notebook ops are an anyOf of one schema per op (`slow_brain._NOTEBOOK_OP`), each listing only its
+  own fields in writing order. One flat op object put "name" before "text" for every op, so an
+  edit that had written "id" could not write "text"; 85 of 98 edits were refused in ARM3.
 - **Local Network privacy (macOS):** a detached or launchd-started Homebrew Python on apple gets
   `[Errno 65] No route to host` to LAN addresses. Apple's `/usr/bin/curl` is exempt, so testing
   with curl lies. Use aspen's Tailscale address, or a root LaunchDaemon (exempt).

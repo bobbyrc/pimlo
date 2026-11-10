@@ -130,3 +130,11 @@
   ```
   uv run python docs/measurements/move_and_see_schema_probe.py --out probe.jsonl
   ```
+- Regression (night-bench ARM3, fixed): the closed op object listed one fixed key order for every op (op, kind, text,
+  evidence, id, delta, ids, name, ...). A grammar-constrained model writes keys only in that order, so an edit that had
+  written "id" could no longer write "text" and put it in "name": `{"op":"edit","id":"p1","name":"CANCEL is at bottom;
+  press UP to go up."}` was refused. 85 of 98 edit ops were refused in ARM3, against 0 of 134 in TREATMENT and 0 of 153
+  in CONTROL. Notebook ops are now an anyOf of one closed schema per op, with "op" pinned by a one-value enum and only
+  that op's fields in writing order (edit: op, id, text, evidence; vote: op, id, delta; add: op, kind, text, evidence).
+  `tests/test_slow_brain.py::test_every_notebook_op_survives_its_schema_order` simulates the order constraint for every
+  op. Live check that LM Studio accepts the anyOf: pending (at most 3 calls, after the bench arms end at 07:45).
