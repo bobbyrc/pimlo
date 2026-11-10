@@ -407,6 +407,15 @@ def test_turn_events_and_png(tmp_path):
     assert turn["prompt_tokens"] is None and turn["completion_tokens"] is None
 
 
+def test_wait_only_turn_is_labelled_wait(tmp_path):
+    bot = Bot(FakeEmu(), SettingsBrain([Press(frozenset(), 0, 30)]), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn" in kinds(tmp_path))
+    stop_join(bot, t)
+    turn = next(e for e in events(tmp_path) if e["kind"] == "turn")
+    assert turn["buttons"] == ["wait 30"]
+
+
 def test_turn_writes_only_turn_event_kinds(tmp_path, monkeypatch):
     monkeypatch.setattr("pimlo.bot.BACKOFF_START_S", 0.0)  # retry the failed turn at once
     bot = Bot(FakeEmu(), ChatBrain(fail_first=True), None, tmp_path, realtime=False)

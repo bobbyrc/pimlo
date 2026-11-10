@@ -32,3 +32,8 @@ def apply_press(emu, press: Press) -> None:
 def label(press: Press) -> str:
     """How a press is shown in history and logs: its buttons joined by +, or "wait N" when it presses nothing."""
     return "+".join(sorted(press.buttons)) or f"wait {press.hold + press.wait}"
+
+
+def describe(press: Press) -> str:
+    """A press in full for logs: "A hold 8 wait 4", or just "wait N" when it presses nothing."""
+    return f"{label(press)} hold {press.hold} wait {press.wait}" if press.buttons else label(press)

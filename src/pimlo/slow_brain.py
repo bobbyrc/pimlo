@@ -36,18 +36,17 @@ SCHEMA = {
         "presses": {
             "type": "array",
             "maxItems": 12,
-            "items": {
-                "type": "object",
-                "properties": {
-                    "buttons": {
-                        "type": "array",
-                        "items": {"type": "string", "enum": ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START", "SELECT"]},
-                    },
+            # each press needs buttons, a wait or a routine, so {} can't be sent; empty buttons stay allowed
+            # (minItems 1 made the model invent a button when it meant to wait)
+            "items": {"anyOf": [
+                {"type": "object", "properties": {
+                    "buttons": {"type": "array", "items": {"type": "string", "enum": ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START", "SELECT"]}},
                     "hold": {"type": "integer"},
                     "wait": {"type": "integer"},
-                    "routine": {"type": "string"},
-                },
-            },
+                }, "required": ["buttons"]},
+                {"type": "object", "properties": {"wait": {"type": "integer"}}, "required": ["wait"]},
+                {"type": "object", "properties": {"routine": {"type": "string"}}, "required": ["routine"]},
+            ]},
         },
         "notebook": {"type": "array", "items": {"type": "object"}},
         "read": {

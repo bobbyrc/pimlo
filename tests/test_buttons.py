@@ -1,6 +1,6 @@
 import pytest
 
-from pimlo.buttons import Press, apply_press, label
+from pimlo.buttons import Press, apply_press, describe, label
 
 GB = ("A", "B", "UP", "DOWN", "LEFT", "RIGHT", "START", "SELECT")
 
@@ -56,3 +56,8 @@ def test_label():
     assert label(Press(frozenset({"B", "A"}), 8, 0)) == "A+B"
     assert label(Press(frozenset(), 0, 30)) == "wait 30"
     assert label(Press(frozenset(), 8, 30)) == "wait 38"
+
+
+def test_describe_full_press_or_wait():
+    assert describe(Press(frozenset({"A"}), 8, 4)) == "A hold 8 wait 4"
+    assert describe(Press(frozenset(), 0, 30)) == "wait 30"

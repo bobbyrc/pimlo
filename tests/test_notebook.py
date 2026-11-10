@@ -1,3 +1,4 @@
+import json
 import random
 import string
 from dataclasses import asdict
@@ -26,6 +27,31 @@ def test_press_defaults_hold_and_wait():
     assert _press({"buttons": ["A"], "wait": 4}).hold == 8
     with pytest.raises(ValueError):
         _press({"buttons": ["A"], "wait": "x"})
+
+
+def test_wait_only_press_and_bad_presses():
+    assert _press({"wait": 30}) == Press(frozenset(), 0, 30)
+    assert _press({"buttons": [], "hold": 8, "wait": 4}) == Press(frozenset(), 0, 4)
+    assert _press({"buttons": ["A"]}) == Press(frozenset({"A"}), 8, 0)
+    for bad in [{}, {"wait": 0}, {"buttons": []}, {"hold": 8}]:
+        with pytest.raises(ValueError, match='to do nothing, send {"wait": 30}'):
+            _press(bad)
+    with pytest.raises(ValueError):
+        _press({"wait": 121})
+
+
+def test_routine_with_wait_only_press_renders_it():
+    n = Notebook()
+    assert n.apply([{"op": "routine", "name": "pause", "presses": [{"wait": 30}]}], 1.0) == []
+    assert "pause: wait 30" in n.render()
+
+
+def test_legacy_empty_buttons_routine_still_loads(tmp_path):
+    n = Notebook(); n.apply([{"op": "routine", "name": "old", "presses": [{"buttons": ["A"]}]}], 1.0)
+    p = tmp_path / "nb.json"; n.save(p)
+    d = json.loads(p.read_text()); d["routines"]["old"] = [{"buttons": [], "hold": 8, "wait": 0}]
+    p.write_text(json.dumps(d))
+    assert Notebook.load(p).routines == {"old": [Press(frozenset(), 8, 0)]}
 
 
 def test_add_vote_delete():

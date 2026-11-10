@@ -28,6 +28,7 @@ from pimlo.screen import grid_png
 from pimlo.runtime import FPS, GameLoop, GameLoopError
 from pimlo.history import HistoryArchive
 from pimlo.screens import ScreenMemory, fingerprint
+from pimlo.buttons import describe, label
 from pimlo.notebook import Notebook, describe_op
 from pimlo.progress import ProgressCollector, load_probe
 from pimlo.slow_brain import PRESS_HISTORY_TURNS, TurnInput, Turn, serve_reads
@@ -43,7 +44,7 @@ MAX_PENDING, MAX_PER_TURN, MAX_CARRIES = 20, 5, 3  # operator queue: total, per 
 
 
 def _fmt(press, source: str) -> str:
-    return f"{'+'.join(sorted(press.buttons))} hold {press.hold} wait {press.wait} ({source})"
+    return f"{describe(press)} ({source})"
 
 
 def _submit_daemon(fn, *args) -> Future:
@@ -561,7 +562,7 @@ class Bot:
             self.loop.submit(d.presses, "slow")
             self._idle_from = None
         self._handed_back = False
-        buttons = ["+".join(sorted(p.buttons)) for p in d.presses]
+        buttons = [label(p) for p in d.presses]
         notebook_ops = [describe_op(o) for o in d.ops]
         self._turns.append(Turn(d.thought, buttons, d.expect, None, notebook_ops, self.notebook.goal or ""))
         self.stuck.on_turn(self.notebook.goal or "")
