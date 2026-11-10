@@ -9,7 +9,7 @@ from pimlo import prompts, run_settings
 from pimlo.config import Settings
 from pimlo.motion import MotionSummary
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
-from pimlo.planner_client import PlannerError, PlanResult
+from pimlo.planner_client import PlannerError, PlanResult, ReplyCutOff
 from pimlo.buttons import Press
 from pimlo.slow_brain import (CUT_OFF_TAIL_CHARS, MAX_REPLY_TOKENS, SCHEMA, SYSTEM, SlowDecision, TurnInput, SlowBrain,
                              Turn, _PressWatcher, _is_no_reply, _press_counts, _top_level_fields, build_prompt, build_sections, normalise_keys, parse, serve_reads)
@@ -524,6 +524,31 @@ def test_cut_off_before_presses_is_a_failed_call(tmp_path):
         inp(on_presses=lambda p: handed.append(p)), False)
     assert handed == [] and d.presses == []
     assert any(p.startswith("planner call failed") and "boom" in p for p in d.problems)
+
+
+def test_cut_off_after_presses_reports_real_latency_and_tokens(tmp_path):
+    cut = PRESS_REPLY.index('"expect"')
+    exc = ReplyCutOff("reply hit the 1024-token limit", 16.2, 3000, 1024)
+    fake = StreamFake(PRESS_REPLY, exc=exc, cut=cut + len('"expect": "mo'))
+    handed = []
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(
+        inp(on_presses=lambda p: handed.append(p)), False)
+    assert d.latency_s == 16.2 and d.prompt_tokens == 3000 and d.completion_tokens == 1024
+    assert len(handed) == 1 and d.presses == handed[0]
+
+
+def test_cut_off_before_presses_reports_real_latency_and_tokens(tmp_path):
+    exc = ReplyCutOff("reply hit the 1024-token limit", 16.2, 3000, 1024)
+    fake = StreamFake('{"thought": "go", "presses": [{"butt', exc=exc)
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(), False)
+    assert d.presses == []
+    assert d.latency_s == 16.2 and d.prompt_tokens == 3000 and d.completion_tokens == 1024
+
+
+def test_plain_planner_error_keeps_zero_latency_and_no_tokens(tmp_path):
+    fake = StreamFake('{"thought": "go", "presses": [{"butt', exc=PlannerError("timed out"))
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(), False)
+    assert d.latency_s == 0.0 and d.prompt_tokens is None and d.completion_tokens is None
 
 
 def test_streaming_works_without_on_presses(tmp_path):

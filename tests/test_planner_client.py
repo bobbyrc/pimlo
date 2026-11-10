@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from pimlo.planner_client import PlannerClient, PlannerError
+from pimlo.planner_client import PlannerClient, PlannerError, ReplyCutOff
 
 DEFAULT_BODY = {"choices": [{"message": {"content": '{"goal": "x"}'}}]}
 
@@ -432,3 +432,37 @@ def test_non_streaming_length_finish_raises_limit_error(fake_server):
     with pytest.raises(PlannerError, match="reply hit the 50-token limit"):
         PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {}, max_tokens=50)
 
+
+def test_stream_cut_at_max_tokens_carries_latency_and_usage(fake_server):
+    fake_server.reply_raw(
+        [
+            SSE_HEAD,
+            sse_line(delta('{"thought": "a')),
+            sse_line({"choices": [{"delta": {}, "finish_reason": "length"}]}),
+            sse_line({"choices": [], "usage": {"prompt_tokens": 1200, "completion_tokens": 1024}}),
+            b"data: [DONE]\n\n",
+        ]
+    )
+    with pytest.raises(ReplyCutOff) as info:
+        PlannerClient(fake_server.url, "m", None, 5).complete_json(
+            "s", "u", None, {}, max_tokens=1024, on_partial=lambda _: None
+        )
+    e = info.value
+    assert isinstance(e, PlannerError)
+    assert e.prompt_tokens == 1200 and e.completion_tokens == 1024
+    assert isinstance(e.latency_s, float) and e.latency_s >= 0
+
+
+def test_non_streaming_cut_at_max_tokens_carries_latency_and_usage(fake_server):
+    fake_server.reply(
+        {
+            "choices": [{"message": {"content": '{"goal": "x"}'}, "finish_reason": "length"}],
+            "usage": {"prompt_tokens": 900, "completion_tokens": 50},
+        }
+    )
+    with pytest.raises(ReplyCutOff) as info:
+        PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {}, max_tokens=50)
+    e = info.value
+    assert isinstance(e, PlannerError)
+    assert e.prompt_tokens == 900 and e.completion_tokens == 50
+    assert isinstance(e.latency_s, float) and e.latency_s >= 0

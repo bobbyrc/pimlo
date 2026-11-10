@@ -24,7 +24,7 @@ from pimlo.buttons import Press
 from pimlo.game_facts import DwellSummary
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook, _press, named_buttons, parse_address
-from pimlo.planner_client import PlannerClient, PlannerError
+from pimlo.planner_client import PlannerClient, PlannerError, ReplyCutOff
 from pimlo.runtime import FPS
 from pimlo.screen import grid_png
 
@@ -526,15 +526,19 @@ class SlowBrain:
             res = client.complete_json(system, sections, png, schema, reasoning="off", on_partial=watcher.feed,
                                        max_tokens=MAX_REPLY_TOKENS)
         except PlannerError as e:
+            # a cut-off reply still reports how long the call ran and what the server counted
+            lat, pt, ct = (e.latency_s, e.prompt_tokens, e.completion_tokens) if isinstance(e, ReplyCutOff) \
+                else (0.0, None, None)
             if watcher.presses:  # already handed to the bot: report the cut-off as feedback, keep the presses
                 partial = {"thought": watcher.thought, "presses": watcher.items}
                 d = parse(partial, inp.notebook, BUTTONS)
                 d.model = model
+                d.latency_s, d.prompt_tokens, d.completion_tokens = lat, pt, ct
                 d.problems = [*prompt_problems, *d.problems,
                               f"your reply was cut off after its presses ({e}); the rest of it was lost"]
                 d.prompt, d.answer = prompt, {**partial, "cut_off_tail": watcher.text[-CUT_OFF_TAIL_CHARS:]}
                 return d
-            return SlowDecision("", [], [], [], [*prompt_problems, f"planner call failed: {e}"], model, 0.0, None, None,
+            return SlowDecision("", [], [], [], [*prompt_problems, f"planner call failed: {e}"], model, lat, pt, ct,
                                 prompt=prompt,
                                 answer={"cut_off_tail": watcher.text[-CUT_OFF_TAIL_CHARS:]} if watcher.text else None)
         d = parse(res.data, inp.notebook, BUTTONS)
