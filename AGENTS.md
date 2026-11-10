@@ -81,7 +81,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     - turns: `turn_start, turn, turn_failed, turn_discarded, escalate` (escalate has `reason` when it is `operator`);
     - fast layer: `fast, handback`;
     - stuck flag and notebook: `stuck, notebook_drop`;
-    - repeat presses: `repeat` (`buttons`, `of`, `ran`, `stopped`: unchanged|limit; one per repeat press, logged when it ends).
+    - repeat presses: `repeat` (`buttons`, `of`, `ran`, `stopped`: unchanged|limit; one per repeat press, logged when it ends; logged only, the overlay ignores it).
     - admin commands: `command, command_failed, paused, resumed_play, run_switch, prompt_edit,
       setting` (`prompt_edit` has `id` and `action` set|reset; `setting` has `name` and `value`,
       one per flip of a per-run switch; both logged only, never shown on stream);
