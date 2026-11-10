@@ -2,7 +2,8 @@
 
 Read-only observation of RAM: it turns raw bytes into a readable state, a display list and the
 milestones reached so far. It is pure (no state kept between calls) and never shown to the model;
-the bot learns the game itself.
+the bot learns the game itself. Until RAM holds a real in-game state (see in_game) it reports
+only that the game has not started.
 """
 
 from collections.abc import Mapping
@@ -35,6 +36,16 @@ _PLAY_MINUTES = SYMBOLS["wPlayTimeMinutes"]
 _PLAY_SECONDS = SYMBOLS["wPlayTimeSeconds"]
 _TOWNS = SYMBOLS["wTownVisitedFlag"]
 _EVENTS = SYMBOLS["wEventFlags"]
+_STATUS_FLAGS6 = SYMBOLS["wStatusFlags6"]
+_PLAYER_NAME = SYMBOLS["wPlayerName"]
+# BIT_GAME_TIMER_COUNTING: set by SpecialEnterMap on entering the overworld
+_GAME_TIMER_BIT = 0
+_NAME_LENGTH = 11
+_NAME_END = 0x50
+_PARTY_END = 0xFF
+NOT_STARTED_DISPLAY = [
+    {"key": "status", "label": "Status", "value": "Game not started yet"}
+]
 
 _DEX_COUNT = 151  # bit 151 of the 19-byte dex field is not a Pokemon
 _EVENT_BYTES = 320
@@ -162,8 +173,35 @@ def _holds(test: tuple, memory: Mapping[int, int], dex_owned: int) -> bool:
     raise ValueError(f"unknown detection {test!r}")
 
 
+def in_game(memory: Mapping[int, int]) -> bool:
+    """True once RAM holds a real in-game state. At power-on work RAM reads 0xFF; the title
+    screen and the new-game intro have it zeroed (the intro already sets the map), and the game
+    timer bit is set only when the player first enters the overworld (or after Continue)."""
+    if not memory[_STATUS_FLAGS6] >> _GAME_TIMER_BIT & 1:
+        return False
+    if memory[_CUR_MAP] not in MAP_NAMES:
+        return False
+    count = memory[_PARTY_COUNT]
+    if count > _PARTY_MAX:
+        return False
+    if any(memory[_PARTY_SPECIES + i] not in SPECIES_NAMES for i in range(count)):
+        return False
+    if memory[_PARTY_SPECIES + count] != _PARTY_END:
+        return False
+    name = [memory[_PLAYER_NAME + i] for i in range(_NAME_LENGTH)]
+    return _NAME_END in name and name.index(_NAME_END) >= 1
+
+
 def probe(memory: Mapping[int, int]) -> dict:
-    """Read progress from RAM bytes (address -> value) for 0xC000-0xDFFF."""
+    """Read progress from RAM bytes (address -> value) for 0xC000-0xDFFF. Until RAM holds a real
+    game state the result is only {"valid": False, "display": [...]}: no state, position, area,
+    phase or reached milestones."""
+    if not in_game(memory):
+        return {"valid": False, "display": [dict(row) for row in NOT_STARTED_DISPLAY]}
+    return _read(memory)
+
+
+def _read(memory: Mapping[int, int]) -> dict:
     map_id = memory[_CUR_MAP]
     x, y = memory[_X], memory[_Y]
     map_name = MAP_NAMES.get(map_id, f"Map {map_id}")
@@ -243,6 +281,7 @@ def probe(memory: Mapping[int, int]) -> dict:
     reached = [i for i, _, _, test in _MILESTONES if _holds(test, memory, dex_owned)]
 
     return {
+        "valid": True,
         "state": state,
         "display": display,
         "position": [map_id, x, y],
