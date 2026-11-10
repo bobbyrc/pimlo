@@ -10,6 +10,13 @@ disagree, the spec wins and this file should be fixed.
 1. **The bot learns the game itself.** Nothing may set it up for success: no game names, maps,
    characters, strategies, RAM addresses or genre hints may reach a model. Game data lives only in
    `src/pimlo/games/` and is never imported by product modules (`tests/test_no_game_knowledge.py`).
+   **Facts carve-out (owner ruling 2026-11-10):** the game integration may supply plain facts about the
+   current state (area and position, party, which figure is the player, money, badges, battle state),
+   shown each turn as one "Game facts" block, each fact behind its own run setting `facts_<key>`; the
+   product adds a generic time-in-area line (`facts_dwell`). Facts describe; never strategies, solutions,
+   hints about what to do next, milestones or next goals. Product code still contains no game words: it
+   renders what the game's probe supplies (`src/pimlo/game_facts.py`). The end goal stays that the bot
+   works these out from the video, so every fact can be switched off.
 2. **Interface documentation is not game knowledge.** The models must be told they are playing a
    game, that the goal is to beat it, exactly how presses work, and every tool they can use (with
    examples). A model that cannot use its own tools from the prompt alone is a bug in the prompt.
@@ -37,6 +44,10 @@ disagree, the spec wins and this file should be fixed.
    `movement_summary`, default off, for owner review). Anything else that helps the bot needs the
    owner's approval.
    **Owner review required (built default off, 2026-11-10):** the forced exploration tap (run setting `forced_explore`; see Gotchas, Forced exploration, and its RISK) and the button-labels brief sentence (`button_labels_note`).
+   **The harness never issues inputs (owner ruling 2026-11-10):** the model presses every button.
+   `forced_explore` goes against this: it stays off and is not to be extended; its code stays until the
+   owner decides to remove it. **Game facts** (rule 1's carve-out, 2026-11-10) are approved, per-fact
+   switches `facts_*`: location, party, player marker and dwell on; money, badges and battle off.
 7. **Models:** Bonsai 2 9B is the default slow brain. The escalation model is Gemma 4 26B
    (`google/gemma-4-26b-a4b-qat`, set by the owner), used when the bot is stuck twice in a row and on
    every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
@@ -241,6 +252,16 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     advanced ARM3's intro dialogue (the bot spent 74 turns there), while on treatment's stairs A, B
     and SELECT did nothing. See `docs/measurements/2026-11-forced-exploration.md`.
   - **Limits:** the tap runs in the same turn as the bot's presses, so the affordance memory records them together (e.g. "UP then B") and that turn gives no on-its-own evidence for UP; recording UP alone would credit B's effect to UP. A failed or discarded turn still uses up its slot (turn 4 failing means the next tap is at turn 8).
+- **Game facts** (`game_facts.py`; probe result keys `facts` and `xy`): the probe runs every 8 frames on
+  the game thread and the progress collector keeps the latest valid result's facts and (area id, x, y); a
+  turn shows them as they were at most 7 frames before its screenshot (after the 30-frame settle nothing
+  has moved). An invalid probe (game not started) or a probe disabled by an error shows no facts. A game
+  fact whose key has no `facts_<key>` run setting is never shown: a new fact needs an entry in
+  `run_settings.DEFAULTS` and a switch in `admin_static/app.js`. The dwell line counts turns since the
+  area id last changed and the positions over the last 200 of them; it lives in memory, so a restart
+  starts it again. The player marker reads the player sprite's screen position and is left out while
+  the sprite is not drawn (image index 0xFF, e.g. under the save menu) or in battle. Facts never feed the
+  stuck flag, action memory or anything else. Measurements: `docs/measurements/2026-11-game-facts.md`.
 - **Stream audio:** the game loop writes samples to `runs/<id>/audio.bin`; the streamer is the
   clock and writes exactly rate/fps samples per video frame through a writer thread (one thread
   writing both ffmpeg pipes can deadlock).
@@ -261,7 +282,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - If the current run's game isn't playable (missing ROM) or the pointer is broken, startup falls
     back to the newest playable run. Never let it crash-loop.
   - The run that is playing can't be archived.
-  - Per-run switches live in `runs/<id>/settings.json`. There are seven: `memory_diffs` (default
+  - Per-run switches live in `runs/<id>/settings.json`. There are seventeen: `memory_diffs` (default
     on: the turn prompt lists the memory bytes that changed) and `affordances` (default on: the
     turn prompt shows the "On this screen before" line; when off, the brief's sentences about it
     are removed too, `brief.AFFORDANCE_TEXT`; recording continues while it is off),
@@ -275,7 +296,12 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     off, `brief.CONTRADICTION_TEXT`) and `affordance_untried_first` (default off; no benefit in the
     same replay, slightly more presses of the failed button: the "On this screen
     before" line leads with untried buttons and counts, without naming, the press sets that only did
-    nothing). The admin
+    nothing), `movement_summary` (default off: the movement line; see the movement-summary gotcha),
+    `forced_explore` (default off, owner review required, not to be extended: see Forced
+    exploration), `button_labels_note` (default off: the brief says button names are only labels)
+    and the seven game-fact switches `facts_location`, `facts_party`, `facts_player_marker`,
+    `facts_dwell` (default on), `facts_money`, `facts_badges`, `facts_battle` (default off; see
+    the Game facts gotcha). `run_settings.DEFAULTS` is the authoritative list. The admin
     page writes it (`POST /settings`) and every turn reads it, so a flip applies from the next
     turn; when off, the brief's sentences about the memory list are reworded too
     (`brief.MEMORY_DIFF_TEXT`).

@@ -24,6 +24,8 @@ _SYMBOL_NAMES = {
     "wPlayerMoney", "wObtainedBadges", "wCurMap", "wYCoord", "wXCoord", "wTownVisitedFlag",
     "wEventFlags", "wPlayTimeHours", "wPlayTimeMinutes", "wPlayTimeSeconds",
     "wStatusFlags6", "wPlayerName",
+    "wSpritePlayerStateData1ImageIndex", "wSpritePlayerStateData1YPixels",
+    "wSpritePlayerStateData1XPixels", "wSpritePlayerStateData1FacingDirection", "wShadowOAM",
 }  # fmt: skip
 
 _OUT = Path(__file__).with_name("tables.py")
@@ -181,7 +183,12 @@ def verify(maps: dict[int, str], map_ids: dict[str, int], species: dict[int, str
                        ("wCurMap", 0xD35E), ("wYCoord", 0xD361), ("wXCoord", 0xD362),
                        ("wTownVisitedFlag", 0xD70B), ("wEventFlags", 0xD747),
                        ("wPlayTimeHours", 0xDA41), ("wPlayTimeMinutes", 0xDA43),
-                       ("wStatusFlags6", 0xD732), ("wPlayerName", 0xD158)]:  # fmt: skip
+                       ("wStatusFlags6", 0xD732), ("wPlayerName", 0xD158),
+                       ("wSpritePlayerStateData1ImageIndex", 0xC102),
+                       ("wSpritePlayerStateData1YPixels", 0xC104),
+                       ("wSpritePlayerStateData1XPixels", 0xC106),
+                       ("wSpritePlayerStateData1FacingDirection", 0xC109),
+                       ("wShadowOAM", 0xC300)]:  # fmt: skip
         _check(f"SYMBOLS[{name}]", symbols[name], want)
     _check(
         "wPartyMon2 - wPartyMon1", symbols["wPartyMon2"] - symbols["wPartyMon1"], 0x2C

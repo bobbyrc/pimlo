@@ -31,6 +31,7 @@ from pimlo.history import HistoryArchive
 from pimlo.screens import ScreenMemory, fingerprint, nearest
 from pimlo import run_settings
 from pimlo.buttons import Press, describe, label, repeat_note, shown
+from pimlo.game_facts import Dwell
 from pimlo.motion import MotionTracker, Odometer
 from pimlo.notebook import BUTTONS, Notebook, describe_op
 from pimlo.progress import ProgressCollector, load_probe
@@ -118,6 +119,7 @@ class Bot:
         self.affordances = Affordances(self.run_dir / "affordances.json")  # what each turn's presses led to, per screen
         self.motion = MotionTracker()  # the view's scroll, read from every frame, for the movement line (run setting movement_summary)
         self.odometer = Odometer()  # per-turn moves of this process; starts empty after a restart
+        self.dwell = Dwell()  # time and positions in the current area from the probe's area id and x/y (run setting facts_dwell); in memory, so a restart starts it again
         self._stay_fp: int | None = None  # fingerprint of the first turn screen of the current stay (consecutive turns on one screen)
         self._stay_turns = 0  # turns in the current stay, this one included
         self._stay_alone: set[str] = set()  # buttons pressed on their own during the stay (a turn whose presses used only that button), or tapped by the harness
@@ -537,6 +539,9 @@ class Bot:
                 self._turns[-1] = dataclasses.replace(self._turns[-1], repeats=self._turns[-1].repeats + tuple(self._repeat_notes))
             self._repeat_notes = []
         self.odometer.add(self.motion.take(), self.notebook.goal)  # the move since the last turn screen, under the goal in effect now
+        spot = self.progress.spot  # game facts (owner ruling 2026-11-10): shown only, never fed to the stuck flag or action memory
+        if spot is not None:
+            self.dwell.add(t, *spot)
         inp = TurnInput(
             obs=obs,
             previous_memory=self._prev_turn_memory,
@@ -558,6 +563,8 @@ class Bot:
             goal_age=self.stuck.goal_age,
             goal_trips=self.stuck.goal_trips,
             motion=self.odometer.summary(),
+            game_facts=list(self.progress.facts),
+            dwell=self.dwell.summary() if spot is not None else None,
         )
         self._last_turn_sig, self._prev_turn_memory = self._last_sig, memory
         self._recent.append(memory)

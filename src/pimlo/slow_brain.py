@@ -13,14 +13,15 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pimlo import prompts, run_settings
+from pimlo import game_facts, prompts, run_settings
 from pimlo.screens import Visit, prompt_line
 from pimlo.motion import MotionSummary, prompt_line as motion_line
 from pimlo.affordances import ActionStats, contradicted, prompt_line as affordance_line, prompt_line_untried_first as affordance_line_untried_first
 from pimlo.brief import (RULES_FALLBACK, player_brief, rules_section, without_affordances, without_button_labels_note,
-                         without_contradiction_marks, without_forced_explore, without_memory_diffs, without_movement_summary,
-                         without_repeat)
+                         without_contradiction_marks, without_forced_explore, without_game_facts, without_memory_diffs,
+                         without_movement_summary, without_repeat)
 from pimlo.buttons import Press
+from pimlo.game_facts import DwellSummary
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook, _press, named_buttons, parse_address
 from pimlo.planner_client import PlannerClient, PlannerError
@@ -140,6 +141,8 @@ class TurnInput:
     goal_age: int = 0  # turns under the current goal topic (StuckFlag.goal_age)
     goal_trips: int = 0  # stuck trips under the current goal topic (StuckFlag.goal_trips)
     motion: MotionSummary | None = None  # the view's movement over recent turns (motion.Odometer.summary); None = no line
+    game_facts: list[dict] = field(default_factory=list)  # the game's facts [{"key", "label", "value"}] (probe "facts"); each shown while run setting facts_<key> is on
+    dwell: DwellSummary | None = None  # time and positions in the current area (game_facts.Dwell.summary); shown while facts_dwell is on
 
 
 @dataclass
@@ -217,7 +220,7 @@ def _contradiction_marks(inp: TurnInput, texts: dict[str, str]) -> dict[str, str
 def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_diffs: bool = True,
                    affordances: bool = True, rules_reminder: bool = True, goal_staleness: bool = True,
                    contradiction_marks: bool = False, untried_first: bool = False,
-                   movement_summary: bool = False) -> list[str]:
+                   movement_summary: bool = False, facts_on: frozenset[str] = frozenset()) -> list[str]:
     """The turn prompt as up to three groups (operator, notebook, the rest), each joined by a blank line.
     memory_diffs=False leaves out the memory bytes that changed (an admin-page switch).
     affordances=False leaves out the "on this screen before" line (an admin-page switch).
@@ -225,7 +228,8 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     goal_staleness=False leaves out the "goal has not changed" line (an admin-page switch).
     contradiction_marks=True notes, on notebook entries naming a button that did nothing here 5+ times, that it did (needs affordances).
     untried_first=True words the affordance line with untried buttons first and failed press sets counted, not named.
-    movement_summary=True adds the view movement line (an admin-page switch)."""
+    movement_summary=True adds the view movement line (an admin-page switch).
+    facts_on: the fact keys whose run setting facts_<key> is on; their game facts (and the time-here line for "dwell") are shown as one block."""
     texts = prompts.defaults() if texts is None else texts
     parts = []
     latest = bool(inp.operator_latest) and not inp.operator_new  # shown above; its history entry is dropped
@@ -268,6 +272,8 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     parts.append(prompts.fill(texts["turn_screen_changed"], {"changed": "yes" if inp.screen_changed else "no"}))
     if inp.screen_visit is not None:
         parts.append(prompt_line(inp.screen_visit, texts))
+    if facts_on and (facts := game_facts.prompt_block(inp.game_facts, inp.dwell, facts_on, texts)):
+        parts.append(facts)
     if movement_summary and inp.motion is not None:
         parts.append(motion_line(inp.motion, texts))
     if rules_reminder and inp.screen_visit is not None and inp.screen_visit.new:
@@ -483,6 +489,7 @@ class SlowBrain:
         rules_reminder, goal_staleness = settings["rules_reminder"], settings["goal_staleness"]
         contradiction_marks, untried_first = settings["contradiction_marks"], settings["affordance_untried_first"]
         movement_summary = settings["movement_summary"]
+        facts_on = game_facts.enabled(settings)
         if not memory_diffs:
             system = without_memory_diffs(system)
         if not affordances:
@@ -497,9 +504,11 @@ class SlowBrain:
             system = without_forced_explore(system)
         if not settings["button_labels_note"]:
             system = without_button_labels_note(system)
+        if not facts_on:
+            system = without_game_facts(system)
         sections = build_sections(inp, texts, memory_diffs, affordances, rules_reminder, goal_staleness,
                                   contradiction_marks=contradiction_marks, untried_first=untried_first,
-                                  movement_summary=movement_summary)
+                                  movement_summary=movement_summary, facts_on=facts_on)
         text = "\n\n".join(sections)
         prompt = {"t": time.time(), "system": system, "user": text}
         png = grid_png(inp.obs.frame)

@@ -861,6 +861,13 @@
     { name: "movement_summary", label: "Movement summary", helper: "The turn prompt says how far the view scrolled, in grid cells, over the last 10 turns and since the goal was set" },
     { name: "forced_explore", label: "Forced exploration (owner review)", helper: "After every 4th turn on one screen, the harness taps one button pimlo has not pressed on its own there; it can make choices pimlo did not intend" },
     { name: "button_labels_note", label: "Button names are labels", helper: "The brief says button names are only labels, so each button should be tested" },
+    { name: "facts_location", label: "Fact: location", helper: "The turn prompt states the area name and position, read from the game's memory" },
+    { name: "facts_party", label: "Fact: party", helper: "The turn prompt states the lead creature's species, level and HP, and the party size" },
+    { name: "facts_player_marker", label: "Fact: which figure is pimlo", helper: "The turn prompt names the grid cell of the figure pimlo controls, and which way it faces" },
+    { name: "facts_dwell", label: "Fact: time in this area", helper: "The turn prompt says how long pimlo has been in this area and which positions it stood on over its last 200 turns" },
+    { name: "facts_money", label: "Fact: money", helper: "The turn prompt states pimlo's money" },
+    { name: "facts_badges", label: "Fact: badges", helper: "The turn prompt states how many badges pimlo holds" },
+    { name: "facts_battle", label: "Fact: battle state", helper: "The turn prompt says whether pimlo is in a battle, and which kind" },
   ];
   const settingId = (name) => "set-" + name.replace(/_/g, "-");  // memory_diffs -> set-memory-diffs (unchanged id)
 

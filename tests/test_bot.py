@@ -1116,6 +1116,42 @@ def test_progress_never_reaches_the_model(tmp_path):
     assert sentinel not in SYSTEM
 
 
+def test_game_facts_reach_the_turn_input(tmp_path):
+    from pimlo.progress import Probe
+    from pimlo.slow_brain import build_sections
+    fact = {"key": "location", "label": "Location", "value": "FACT-SENTINEL"}
+    probe = Probe(fn=lambda memory: {
+        "state": {}, "display": [], "position": [0, 1, 2], "area": {"id": "7", "label": "a"},
+        "phase": "overworld", "reached": [], "facts": [fact], "xy": [1, 2]}, catalog=[])
+    brain = RecordingBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False, progress_probe=probe)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2, timeout=10)
+    bot.stop()
+    t.join(5)
+    assert all(inp.game_facts == [fact] for inp in brain.inputs)
+    assert brain.inputs[0].dwell.turns == 1
+    assert brain.inputs[1].dwell.turns == 2
+    assert brain.inputs[1].dwell.x == 1 and brain.inputs[1].dwell.y == 2
+    text = "\n\n".join(build_sections(brain.inputs[0], facts_on=frozenset({"location"})))
+    assert "- Location: FACT-SENTINEL" in text
+    if (tmp_path / "affordances.json").exists():  # facts never reach action memory
+        assert "FACT-SENTINEL" not in (tmp_path / "affordances.json").read_text()
+
+
+def test_invalid_probe_gives_no_facts_or_dwell(tmp_path):
+    from pimlo.progress import Probe
+    probe = Probe(fn=lambda memory: {"valid": False, "display": []}, catalog=[])
+    brain = RecordingBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False, progress_probe=probe)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2, timeout=10)
+    bot.stop()
+    t.join(5)
+    assert all(inp.game_facts == [] for inp in brain.inputs)
+    assert all(inp.dwell is None for inp in brain.inputs)
+
+
 class PatternEmu(FakeEmu):
     def __init__(self):
         super().__init__()

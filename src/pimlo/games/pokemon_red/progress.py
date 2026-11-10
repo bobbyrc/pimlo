@@ -1,9 +1,10 @@
 """Game-side progress reader for Pokemon Red.
 
 Read-only observation of RAM: it turns raw bytes into a readable state, a display list and the
-milestones reached so far. It is pure (no state kept between calls) and never shown to the model;
-the bot learns the game itself. Until RAM holds a real in-game state (see in_game) it reports
-only that the game has not started.
+milestones reached so far. It is pure (no state kept between calls). Only its "facts" list reaches
+the model (owner ruling 2026-11-10: plain facts about the current state, each behind its own run
+setting); everything else is never shown to it. Until RAM holds a real in-game state (see in_game)
+it reports only that the game has not started.
 """
 
 from collections.abc import Mapping
@@ -38,6 +39,15 @@ _TOWNS = SYMBOLS["wTownVisitedFlag"]
 _EVENTS = SYMBOLS["wEventFlags"]
 _STATUS_FLAGS6 = SYMBOLS["wStatusFlags6"]
 _PLAYER_NAME = SYMBOLS["wPlayerName"]
+_SPRITE_IMAGE = SYMBOLS["wSpritePlayerStateData1ImageIndex"]  # 0xFF: the player's sprite is not drawn
+_SPRITE_Y = SYMBOLS["wSpritePlayerStateData1YPixels"]  # screen pixels of the sprite's top-left corner
+_SPRITE_X = SYMBOLS["wSpritePlayerStateData1XPixels"]
+_SPRITE_FACING = SYMBOLS["wSpritePlayerStateData1FacingDirection"]
+_GRID_PX = 16  # the harness draws its screenshot grid every 16 pixels (pimlo.screen.grid_png)
+_GRID_COLS, _GRID_ROWS = 10, 9  # 160 x 144 screen
+_FACING = {0x0: "down", 0x4: "up", 0x8: "left", 0xC: "right"}
+_BATTLE_TEXT = {"overworld": "not in a battle", "wild_battle": "in a wild battle",
+                "trainer_battle": "in a trainer battle", "blacked_out": "just lost a battle"}
 # BIT_GAME_TIMER_COUNTING: set by SpecialEnterMap on entering the overworld
 _GAME_TIMER_BIT = 0
 _NAME_LENGTH = 11
@@ -201,6 +211,33 @@ def probe(memory: Mapping[int, int]) -> dict:
     return _read(memory)
 
 
+def _facts(memory: Mapping[int, int], map_name: str, x: int, y: int, party: list[dict], money: int,
+           badge_count: int, phase: str) -> list[dict]:
+    """Plain facts about the current state for the turn prompt (owner ruling 2026-11-10), each shown only
+    while its run setting facts_<key> is on. Facts only: never advice, milestones or what to do next."""
+    facts = [{"key": "location", "label": "Location",
+              "value": f"{map_name}, x {x}, y {y} (x counts right, y counts down)"}]
+    col = (memory[_SPRITE_X] + _GRID_PX // 2) // _GRID_PX  # the cell holding the sprite's centre
+    row = (memory[_SPRITE_Y] + _GRID_PX // 2) // _GRID_PX
+    if (memory[_SPRITE_IMAGE] != 0xFF and phase == "overworld"
+            and 0 <= col < _GRID_COLS and 0 <= row < _GRID_ROWS):
+        facing = _FACING.get(memory[_SPRITE_FACING])
+        value = f"the figure at grid cell ({col}, {row})" + (f", facing {facing}" if facing else "")
+        facts.append({"key": "player_marker", "label": "You", "value": value})
+    if party:
+        lead = party[0]
+        party_text = (f"{len(party)} in party; lead {lead['species']} level {lead['level']}, "
+                      f"HP {lead['hp']}/{lead['max_hp']}")
+    else:
+        party_text = "none"
+    facts.append({"key": "party", "label": "Party", "value": party_text})
+    facts.append({"key": "money", "label": "Money", "value": str(money)})
+    facts.append({"key": "badges", "label": "Badges", "value": str(badge_count)})
+    if phase in _BATTLE_TEXT:
+        facts.append({"key": "battle", "label": "Battle", "value": _BATTLE_TEXT[phase]})
+    return facts
+
+
 def _read(memory: Mapping[int, int]) -> dict:
     map_id = memory[_CUR_MAP]
     x, y = memory[_X], memory[_Y]
@@ -288,4 +325,6 @@ def _read(memory: Mapping[int, int]) -> dict:
         "area": {"id": str(map_id), "label": map_name},
         "phase": phase,
         "reached": reached,
+        "facts": _facts(memory, map_name, x, y, party, money, len(badges), phase),
+        "xy": [x, y],
     }

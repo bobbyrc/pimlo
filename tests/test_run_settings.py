@@ -7,7 +7,9 @@ from pimlo.run_settings import DEFAULTS, load, save
 
 DEFAULT = {"memory_diffs": True, "affordances": True, "rules_reminder": False, "goal_staleness": True,
            "repeat_presses": True, "contradiction_marks": False, "affordance_untried_first": False,
-           "movement_summary": False, "forced_explore": False, "button_labels_note": False}
+           "movement_summary": False, "forced_explore": False, "button_labels_note": False,
+           "facts_location": True, "facts_party": True, "facts_player_marker": True, "facts_dwell": True,
+           "facts_money": False, "facts_badges": False, "facts_battle": False}
 
 
 def test_no_file_gives_defaults(tmp_path):
@@ -115,3 +117,10 @@ def test_movement_summary_defaults_off_and_round_trips(tmp_path):
     assert load(tmp_path) == {**DEFAULT, "movement_summary": True}
     assert json.loads((tmp_path / "settings.json").read_text()) == {**DEFAULT, "movement_summary": True}
     assert save(tmp_path, "movement_summary", False) == DEFAULT
+
+
+def test_game_facts_defaults_and_round_trip(tmp_path):
+    assert all(DEFAULTS[k] is True for k in ("facts_location", "facts_party", "facts_player_marker", "facts_dwell"))
+    assert all(DEFAULTS[k] is False for k in ("facts_money", "facts_badges", "facts_battle"))
+    assert save(tmp_path, "facts_money", True) == {**DEFAULT, "facts_money": True}
+    assert load(tmp_path) == {**DEFAULT, "facts_money": True}

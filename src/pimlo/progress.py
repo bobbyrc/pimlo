@@ -3,7 +3,9 @@ game progress, written per run for the admin page, the overlay and the benchmark
 about any game: the game's probe module is named by its integration folder, read as data.
 Two guards drop bad probe reads: an invalid result records nothing, and a sudden burst of
 first-time milestones is ignored until it repeats for SUSPECT_CONFIRM_PROBES probes in a row.
-Nothing here is ever given to the model."""
+Only the probe's facts reach the model: the latest valid "facts" list, and the area id and x/y
+("area", "xy") for the time-in-area line, read by the bot at each turn and shown per run setting
+facts_<key> (owner ruling 2026-11-10)."""
 
 import dataclasses
 import importlib
@@ -224,6 +226,8 @@ class ProgressCollector:
         self.prev_position = None
         self.prev_phase = None
         self.suspect_streak = 0
+        self.facts: list[dict] = []  # the latest valid probe's "facts", for the turn prompt; [] while not valid
+        self.spot: tuple[str, int, int] | None = None  # (area id, x, y) of the latest valid probe, for the dwell line
         self.failing = {"progress": False, "history": False}
         saved = _load_saved(self.run_dir)
         if saved is None:  # bootstrap from the event log (R4: emulated time estimated)
@@ -256,6 +260,7 @@ class ProgressCollector:
             except Exception as e:  # the game's probe is a bug, not a reason to stop play
                 self.probe_error = f"{type(e).__name__}: {e}"
                 self.probe = None
+                self.facts, self.spot = [], None
                 self.on_error(traceback.format_exc())
         now = self.clock()
         if milestone_new or now - self.last_write >= WRITE_EVERY_S:
@@ -276,6 +281,7 @@ class ProgressCollector:
             self.prev_position = None
             self.prev_phase = None
             self.suspect_streak = 0
+            self.facts, self.spot = [], None
             return False
         new_ids = list(dict.fromkeys(rid for rid in r.get("reached", [])
                                      if rid not in self.milestones))
@@ -286,6 +292,9 @@ class ProgressCollector:
             if self.suspect_streak < SUSPECT_CONFIRM_PROBES:
                 return False
         self.suspect_streak = 0
+        self.facts = list(r.get("facts") or [])
+        xy, area = r.get("xy"), r.get("area")
+        self.spot = (str(area["id"]), int(xy[0]), int(xy[1])) if xy is not None and area is not None else None
         if self.steps is None:
             self.steps = 0
         self.state = r.get("state", {})

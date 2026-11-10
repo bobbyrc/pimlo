@@ -281,6 +281,135 @@ def test_intro_state_is_not_a_game_state():
     assert probe(mem)["valid"] is False
 
 
+def _facts(result):
+    return {f["key"]: f["value"] for f in result["facts"]}
+
+
+def _set_party_charmander(mem) -> None:
+    mem[SYMBOLS["wPartyCount"]] = 1
+    mem[SYMBOLS["wPartySpecies"]] = 0xB0  # Charmander
+    mem[SYMBOLS["wPartySpecies"] + 1] = 0xFF
+    mem[SYMBOLS["wPartyMon1Level"]] = 6
+    mem[SYMBOLS["wPartyMon1HP"]], mem[SYMBOLS["wPartyMon1HP"] + 1] = 0x00, 0x14  # 20
+    mem[SYMBOLS["wPartyMon1MaxHP"]], mem[SYMBOLS["wPartyMon1MaxHP"] + 1] = 0x00, 0x16  # 22
+
+
+def test_location_fact_and_xy():
+    mem = _mem()
+    mem[SYMBOLS["wXCoord"]] = 18
+    mem[SYMBOLS["wYCoord"]] = 4
+    result = probe(mem)
+    assert _facts(result)["location"] == (
+        "Pallet Town, x 18, y 4 (x counts right, y counts down)"
+    )
+    assert result["xy"] == [18, 4]
+
+
+def test_fact_keys_and_order_with_sprite_on_screen():
+    mem = _mem()
+    mem[SYMBOLS["wSpritePlayerStateData1XPixels"]] = 64
+    mem[SYMBOLS["wSpritePlayerStateData1YPixels"]] = 60
+    result = probe(mem)
+    assert [f["key"] for f in result["facts"]] == [
+        "location",
+        "player_marker",
+        "party",
+        "money",
+        "badges",
+        "battle",
+    ]
+    for fact in result["facts"]:
+        assert set(fact) == {"key", "label", "value"}
+        assert all(isinstance(fact[k], str) for k in fact)
+
+
+def test_player_marker_grid_cell_and_facing():
+    mem = _mem()
+    mem[SYMBOLS["wSpritePlayerStateData1XPixels"]] = 64
+    mem[SYMBOLS["wSpritePlayerStateData1YPixels"]] = 60
+    assert _facts(probe(mem))["player_marker"] == (
+        "the figure at grid cell (4, 4), facing down"
+    )
+    mem[SYMBOLS["wSpritePlayerStateData1FacingDirection"]] = 0x8
+    assert _facts(probe(mem))["player_marker"] == (
+        "the figure at grid cell (4, 4), facing left"
+    )
+    mem[SYMBOLS["wSpritePlayerStateData1FacingDirection"]] = 0x5
+    assert _facts(probe(mem))["player_marker"] == "the figure at grid cell (4, 4)"
+
+
+def test_player_marker_absent_when_sprite_not_drawn():
+    mem = _mem()
+    mem[SYMBOLS["wSpritePlayerStateData1ImageIndex"]] = 0xFF
+    mem[SYMBOLS["wSpritePlayerStateData1XPixels"]] = 64
+    mem[SYMBOLS["wSpritePlayerStateData1YPixels"]] = 60
+    assert "player_marker" not in _facts(probe(mem))
+
+
+def test_player_marker_absent_in_battle():
+    mem = _mem()
+    mem[SYMBOLS["wSpritePlayerStateData1XPixels"]] = 64
+    mem[SYMBOLS["wSpritePlayerStateData1YPixels"]] = 60
+    mem[SYMBOLS["wIsInBattle"]] = 1
+    facts = _facts(probe(mem))
+    assert "player_marker" not in facts
+    assert facts["battle"] == "in a wild battle"
+
+
+def test_player_marker_absent_off_the_grid():
+    mem = _mem()
+    mem[SYMBOLS["wSpritePlayerStateData1XPixels"]] = 200  # cell 13, past 10 columns
+    mem[SYMBOLS["wSpritePlayerStateData1YPixels"]] = 60
+    assert "player_marker" not in _facts(probe(mem))
+
+
+def test_party_fact_none_and_one_member():
+    assert _facts(probe(_mem()))["party"] == "none"
+    mem = _mem()
+    _set_party_charmander(mem)
+    assert _facts(probe(mem))["party"] == (
+        "1 in party; lead Charmander level 6, HP 20/22"
+    )
+
+
+def test_money_and_badges_facts():
+    mem = _mem()
+    base = SYMBOLS["wPlayerMoney"]
+    mem[base], mem[base + 1], mem[base + 2] = 0x01, 0x23, 0x45
+    mem[SYMBOLS["wObtainedBadges"]] = 0b0000_0011
+    facts = _facts(probe(mem))
+    assert facts["money"] == "12345"
+    assert facts["badges"] == "2"
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        (0, "not in a battle"),
+        (1, "in a wild battle"),
+        (2, "in a trainer battle"),
+        (0xFF, "just lost a battle"),
+    ],
+)
+def test_battle_fact_text(value, text):
+    mem = _mem()
+    mem[SYMBOLS["wIsInBattle"]] = value
+    assert _facts(probe(mem))["battle"] == text
+
+
+def test_battle_fact_absent_for_unknown_phase():
+    mem = _mem()
+    mem[SYMBOLS["wIsInBattle"]] = 7
+    assert "battle" not in _facts(probe(mem))
+
+
+def test_invalid_probe_has_no_facts_or_xy():
+    result = probe({addr: 0 for addr in range(0xC000, 0xE000)})
+    assert result["valid"] is False
+    assert "facts" not in result
+    assert "xy" not in result
+
+
 # --- ROM tests (real save states) ----------------------------------------------------
 
 
@@ -350,6 +479,47 @@ def test_rom_pallet_town(tmp_path):
     assert state["party"][0]["level"] == 6
     assert state["money"] == 3175
     assert state["play_clock_s"] // 3600 == 11
+
+
+def _drawn_cell(mem) -> tuple[int, int]:
+    """Grid cell of the centre of the 16x16 player block drawn by shadow OAM sprites 0-3."""
+    base = SYMBOLS["wShadowOAM"]
+    ys = [mem[base + 4 * i] - 16 for i in range(4)]
+    xs = [mem[base + 4 * i + 1] - 8 for i in range(4)]
+    return ((min(xs) + 8) // 16, (min(ys) + 8) // 16)
+
+
+@pytest.mark.rom
+def test_rom_facts_start_state(tmp_path):
+    mem = _memory_at(_gz(INTEGRATION_DIR / "start.state"), tmp_path)
+    facts = _facts(probe(mem))
+    assert facts["location"].startswith("Reds House 2F, x ")
+    assert facts["player_marker"] == "the figure at grid cell (4, 4), facing up"
+    assert facts["party"] == "none"
+    assert _drawn_cell(mem) == (4, 4)
+
+
+@pytest.mark.rom
+def test_rom_facts_pallet_town(tmp_path):
+    mem = _memory_at(_gz(DATA / "pallet-town.state.gz"), tmp_path)
+    result = probe(mem)
+    facts = _facts(result)
+    assert facts["location"] == (
+        "Pallet Town, x 18, y 4 (x counts right, y counts down)"
+    )
+    assert result["xy"] == [18, 4]
+    assert facts["player_marker"] == "the figure at grid cell (4, 4), facing down"
+    assert facts["party"].startswith("1 in party; lead Charmander level 6, HP ")
+    assert _drawn_cell(mem) == (4, 4)
+
+
+@pytest.mark.rom
+def test_rom_facts_oaks_lab_hides_marker(tmp_path):
+    mem = _memory_at(_gz(DATA / "oaks-lab-starter.state.gz"), tmp_path)
+    facts = _facts(probe(mem))
+    assert "player_marker" not in facts
+    assert facts["location"].startswith("Oaks Lab, x 4, y 1")
+    assert mem[SYMBOLS["wShadowOAM"]] - 16 >= 144  # sprite 0 drawn below the screen
 
 
 @pytest.mark.rom
