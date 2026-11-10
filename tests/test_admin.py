@@ -82,6 +82,10 @@ class FakeController:
     def set_prompt(self, prompt_id, text):
         self._record("set_prompt", prompt_id, text)
 
+    def set_run_setting(self, name, value):
+        self._record("set_run_setting", name, value)
+        return {"memory_diffs": value}
+
     def reset_prompt(self, prompt_id):
         self._record("reset_prompt", prompt_id)
 
@@ -748,6 +752,7 @@ GUARDED_POSTS = [
     ("/command", {"name": "pause", "args": {}}),
     ("/runs/switch", {"id": "r1"}),
     ("/prompts/set", {"id": "player_brief", "text": "new {buttons} {fps}"}),
+    ("/settings", {"name": "memory_diffs", "value": False}),
 ]
 
 
@@ -1029,3 +1034,61 @@ def test_progress_routes_check_host(make_server, run_dir):
     port = base.rsplit(":", 1)[1]
     assert with_host(base, "GET", "/progress", f"evil.example:{port}")[0] == 403
     assert with_host(base, "GET", "/progress/history", f"evil.example:{port}")[0] == 403
+
+
+def test_settings_post_forwards_name_and_value(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    status, _, body = post_json(base, "/settings", {"name": "memory_diffs", "value": False})
+    assert status == 200 and json.loads(body) == {"ok": True, "settings": {"memory_diffs": False}}
+    assert ctl.calls[-1] == ("set_run_setting", "memory_diffs", False)
+
+
+def test_settings_post_rejects_bad_bodies_without_calling(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    bad = [
+        {"name": "nope", "value": True},
+        {"name": "memory_diffs", "value": "false"},
+        {"name": "memory_diffs", "value": 0},
+        {"name": "memory_diffs"},
+        {"value": True},
+        [],
+    ]
+    for obj in bad:
+        assert post_json(base, "/settings", obj)[0] == 400, obj
+    assert ctl.calls == []
+
+
+def test_settings_post_errors_map_to_400_and_500(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    ctl.fail = ValueError("x")
+    status, _, body = post_json(base, "/settings", {"name": "memory_diffs", "value": True})
+    assert status == 400 and json.loads(body) == {"error": "x"}
+    ctl.fail = OSError("disk full")
+    status, _, body = post_json(base, "/settings", {"name": "memory_diffs", "value": True})
+    assert status == 500
+    assert "could not save the setting" in json.loads(body)["error"]
+
+
+@pytest.mark.parametrize("headers, status", [
+    ({"Content-Type": "text/plain"}, 415),
+    ({"Content-Type": "application/json", "Origin": "http://evil.example"}, 403),
+])
+def test_settings_post_is_guarded(make_server, run_dir, headers, status):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    body = json.dumps({"name": "memory_diffs", "value": False}).encode()
+    assert post_with_headers(base, "/settings", body, headers)[0] == status
+    assert ctl.calls == []
+
+
+def test_settings_post_bad_host_is_403(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    port = base.rsplit(":", 1)[1]
+    body = json.dumps({"name": "memory_diffs", "value": False}).encode()
+    status, _ = with_host(base, "POST", "/settings", f"evil.example:{port}", body)
+    assert status == 403
+    assert ctl.calls == []

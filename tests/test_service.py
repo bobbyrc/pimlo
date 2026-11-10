@@ -363,6 +363,9 @@ class _PromptBot:
         with open(self.run_dir / "events.jsonl", "a") as f:
             f.write(json.dumps({"t": 1.0, "kind": kind, **fields}) + "\n")
 
+    def status(self):
+        return {}
+
 
 def _prompt_svc(tmp_path):
     return service.Service(_PromptBot(tmp_path), Settings(data_dir=tmp_path), tmp_path, "libx264")
@@ -423,3 +426,22 @@ def test_unknown_prompt_id_raises_and_logs_nothing(tmp_path):
     with pytest.raises(ValueError):
         svc.reset_prompt("nope")
     assert _prompt_events(tmp_path) == []
+
+
+# -- run settings ---------------------------------------------------------------------------
+
+def test_run_settings_default_in_status_and_flip_is_saved_and_logged(tmp_path):
+    svc = _prompt_svc(tmp_path)
+    assert svc.status()["settings"] == {"memory_diffs": True}
+    assert svc.set_run_setting("memory_diffs", False) == {"memory_diffs": False}
+    assert svc.status()["settings"]["memory_diffs"] is False
+    assert json.loads((tmp_path / "settings.json").read_text()) == {"memory_diffs": False}
+    assert _prompt_events(tmp_path) == [{"t": 1.0, "kind": "setting", "name": "memory_diffs", "value": False}]
+
+
+def test_run_setting_bad_name_raises_and_logs_nothing(tmp_path):
+    svc = _prompt_svc(tmp_path)
+    with pytest.raises(ValueError):
+        svc.set_run_setting("nope", True)
+    assert _prompt_events(tmp_path) == []
+    assert not (tmp_path / "settings.json").exists()

@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 import numpy as np
 from PIL import Image
 
+from pimlo import run_settings
 from pimlo.audiobus import AudioBus
 from pimlo.framebus import FrameBus
 from pimlo.progress import F_TURNS, event_kind, upgrade_progress, upgrade_sample
@@ -44,6 +45,7 @@ class Controller(Protocol):
     def list_prompts(self) -> list[dict]: ...
     def set_prompt(self, prompt_id: str, text: str) -> None: ...
     def reset_prompt(self, prompt_id: str) -> None: ...
+    def set_run_setting(self, name: str, value: bool) -> dict: ...
     run_dir: Path
 
 
@@ -418,7 +420,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlsplit(self.path).path
-        if path != "/command" and path not in RUN_FIELDS and path not in PROMPT_FIELDS:
+        if path not in ("/command", "/settings") and path not in RUN_FIELDS and path not in PROMPT_FIELDS:
             self._send(404, b"not found", "text/plain; charset=utf-8")
             return
         if not self._post_allowed():
@@ -430,6 +432,8 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == "/command":
             self._command(body)
+        elif path == "/settings":
+            self._settings_post(body)
         elif path in RUN_FIELDS:
             self._run_post(path, body)
         else:
@@ -483,6 +487,25 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(400, {"error": "could not write the override: " + str(e)})
             return
         self._json(200, {"ok": True})
+
+    def _settings_post(self, body: Any) -> None:
+        name = body.get("name") if isinstance(body, dict) else None
+        if not isinstance(name, str) or name not in run_settings.DEFAULTS:
+            self._json(400, {"error": f"unknown setting: {name!r}"})
+            return
+        value = body.get("value")
+        if not isinstance(value, bool):
+            self._json(400, {"error": "value must be true or false"})
+            return
+        try:
+            settings = self.server.controller.set_run_setting(name, value)
+        except ValueError as e:
+            self._json(400, {"error": str(e)})
+            return
+        except OSError as e:
+            self._json(500, {"error": "could not save the setting: " + str(e)})
+            return
+        self._json(200, {"ok": True, "settings": settings})
 
     def _run_post(self, path: str, body: Any) -> None:
         if not self._fields_ok(body, RUN_FIELDS[path]):

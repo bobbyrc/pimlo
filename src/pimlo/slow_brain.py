@@ -12,9 +12,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pimlo import prompts
+from pimlo import prompts, run_settings
 from pimlo.screens import Visit, prompt_line
-from pimlo.brief import player_brief
+from pimlo.brief import player_brief, without_memory_diffs
 from pimlo.buttons import Press
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook, _press, parse_address
@@ -145,8 +145,9 @@ def _press_counts(turns: list[Turn]) -> str:
     return line
 
 
-def build_sections(inp: TurnInput, texts: dict[str, str] | None = None) -> list[str]:
-    """The turn prompt as up to three groups (operator, notebook, the rest), each joined by a blank line."""
+def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_diffs: bool = True) -> list[str]:
+    """The turn prompt as up to three groups (operator, notebook, the rest), each joined by a blank line.
+    memory_diffs=False leaves out the memory bytes that changed (an admin-page switch)."""
     texts = prompts.defaults() if texts is None else texts
     parts = []
     latest = bool(inp.operator_latest) and not inp.operator_new  # shown above; its history entry is dropped
@@ -190,7 +191,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None) -> list[
         parts.append(prompt_line(inp.screen_visit, texts))
     if inp.stuck:
         parts.append(prompts.fill(texts["turn_stuck"], {}))
-    if inp.previous_memory is not None:
+    if memory_diffs and inp.previous_memory is not None:
         noise = NoiseFilter()
         noise.observe(inp.recent_memory)
         changes = [c for c in diff_memory(inp.previous_memory, inp.obs.memory) if not noise.is_noise(c.address)]
@@ -357,7 +358,10 @@ class SlowBrain:
         texts, prompt_problems = prompts.effective_texts(getattr(self.settings, "data_dir", None))
         system = self.system if self.system is not None else prompts.fill(
             texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS))})
-        sections = build_sections(inp, texts)
+        memory_diffs = run_settings.load(inp.run_dir)["memory_diffs"]  # read every turn: the admin switch applies next turn
+        if not memory_diffs:
+            system = without_memory_diffs(system)
+        sections = build_sections(inp, texts, memory_diffs)
         text = "\n\n".join(sections)
         prompt = {"t": time.time(), "system": system, "user": text}
         png = grid_png(inp.obs.frame)

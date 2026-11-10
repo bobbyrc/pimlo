@@ -191,3 +191,28 @@ def test_player_brief_teaches_control_and_combinations():
 
 def test_brief_says_how_to_do_nothing():
     assert 'To do nothing this turn, send a press with only "wait", like {"wait": 30}.' in player_brief(BUTTONS, FPS)
+
+
+def test_brief_without_memory_diffs():
+    from pimlo.brief import MEMORY_DIFF_TEXT, PLAYER, without_memory_diffs
+    off = without_memory_diffs(player_brief(BUTTONS, FPS))
+    for on, _ in MEMORY_DIFF_TEXT:
+        assert on in PLAYER
+        assert on not in off
+    assert "changed bytes" not in off.lower()
+    assert "bytes that changed" not in off.lower()
+    assert '"read": [{"start": "C000", "length": 16}]' in off
+    assert "Memory is read-only." in off
+    assert '{"op": "name"' in off
+    assert "ask to read it every turn" in off
+    assert "whether you have seen this screen before and how often, the results of any memory reads you asked for" in off
+    assert "did what you wanted.\nJudge a turn" in off
+    for w in GAME_WORDS:
+        assert w not in off.lower()
+
+
+def test_brief_with_memory_diffs_on_is_unchanged():
+    from pimlo.brief import MEMORY_DIFF_TEXT
+    text = player_brief(BUTTONS, FPS)
+    for on, _ in MEMORY_DIFF_TEXT:
+        assert on in text
