@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pimlo.bot import SETTLE_FRAMES, Bot
+from pimlo.bot import SETTLE_FRAMES, Bot, _fmt
 from pimlo.buttons import Press
 from pimlo.fast_brain import FastQuestion
 from pimlo.fast_loop import FastOutcome
@@ -405,6 +405,15 @@ def test_turn_events_and_png(tmp_path):
     turn = next(e for e in ev if e["kind"] == "turn")
     assert turn["buttons"] == ["B+UP"] and turn["goal"] is None
     assert turn["prompt_tokens"] is None and turn["completion_tokens"] is None
+
+
+def test_wait_only_turn_is_labelled_wait(tmp_path):
+    bot = Bot(FakeEmu(), SettingsBrain([Press(frozenset(), 0, 30)]), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn" in kinds(tmp_path))
+    stop_join(bot, t)
+    turn = next(e for e in events(tmp_path) if e["kind"] == "turn")
+    assert turn["buttons"] == ["wait 30"]
 
 
 def test_turn_writes_only_turn_event_kinds(tmp_path, monkeypatch):
@@ -1521,3 +1530,8 @@ def test_rotation_while_history_is_stalled_does_not_block_the_bot(tmp_path, monk
         assert kinds(tmp_path) == ["history_failed", "x"]
     finally:
         gate.set()
+
+
+def test_actions_history_shows_wait_only_press_as_wait():
+    assert _fmt(Press(frozenset(), 0, 30), "slow") == "wait 30 (slow)"
+    assert _fmt(Press(frozenset({"B", "UP"}), 8, 4), "fast") == "B+UP hold 8 wait 4 (fast)"

@@ -423,6 +423,37 @@ def test_presses_are_handed_over_before_the_reply_finishes(tmp_path):
     assert d.presses == handed[0]
 
 
+def test_schema_accepts_wait_only_presses_and_rejects_empty_ones():
+    items = SCHEMA["properties"]["presses"]["items"]
+    def accepted(p): return any(set(b["required"]) <= p.keys() for b in items["anyOf"])
+    assert not accepted({}) and not accepted({"hold": 8})
+    assert accepted({"wait": 30}) and accepted({"buttons": ["A"], "hold": 8}) and accepted({"routine": "x"})
+    assert "minItems" not in items["anyOf"][0]["properties"]["buttons"]
+
+
+def test_parse_rejects_empty_press_with_feedback():
+    d = parse({"thought": "t", "presses": [{}]}, Notebook(), BUTTONS)
+    assert d.presses == [] and any('to do nothing, send {"wait": 30}' in p for p in d.problems)
+
+
+def test_parse_keeps_wait_only_press():
+    d = parse({"thought": "t", "presses": [{"wait": 30}, {"buttons": ["A"]}]}, Notebook(), BUTTONS)
+    assert d.presses == [Press(frozenset(), 0, 30), Press(frozenset({"A"}), 8, 0)] and d.problems == []
+
+
+def test_wait_only_presses_are_handed_over_early(tmp_path):
+    reply = '{"thought": "wait", "presses": [{"wait": 30}], "expect": "same screen", "notebook": []}'
+    handed = []
+    fake = StreamFake(reply)
+    fed_at = []
+    def on_presses(presses):
+        handed.append(presses)
+        fed_at.append(fake.fed)
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(on_presses=on_presses), False)
+    assert handed == [[Press(frozenset(), 0, 30)]] and fed_at[0] < reply.index('"expect"')
+    assert d.presses == handed[0]
+
+
 def test_unknown_routine_is_left_out_of_handed_over_presses(tmp_path):
     reply = ('{"thought": "t", "presses": [{"routine": "nope"}, {"buttons": ["A"], "hold": 2}], "expect": ""}')
     handed = []

@@ -12,7 +12,7 @@ import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from pimlo.buttons import Press
+from pimlo.buttons import Press, describe
 from pimlo.fast_brain import _SLOT, FastQuestion, TemplateError, fill
 from pimlo.memory import REGIONS
 
@@ -146,15 +146,22 @@ def _evidence(op: dict) -> str:
     return v
 
 
+NO_PRESS = 'a press needs "buttons" or "wait"; to do nothing, send {"wait": 30}'
+
+
 def _press(d) -> Press:
-    if not isinstance(d, dict) or not isinstance(d.get("buttons"), list):
+    if not isinstance(d, dict):
         raise ValueError(f"bad press {d!r}")
-    hold, wait = d.get("hold", 8), d.get("wait", 0)
-    if not all(isinstance(b, str) for b in d["buttons"]) or not all(
+    buttons, hold, wait = d.get("buttons", []), d.get("hold", 8), d.get("wait", 0)
+    if not isinstance(buttons, list) or not all(isinstance(b, str) for b in buttons) or not all(
         isinstance(x, int) and not isinstance(x, bool) for x in (hold, wait)
     ):
         raise ValueError(f"bad press {d!r}")
-    p = Press(frozenset(d["buttons"]), hold, wait)
+    if not buttons:  # no buttons: the press only waits, so hold is ignored
+        if wait == 0:
+            raise ValueError(f"{NO_PRESS} (got {d!r})")
+        hold = 0
+    p = Press(frozenset(buttons), hold, wait)
     p.validate(BUTTONS)
     return p
 
@@ -299,7 +306,7 @@ class Notebook:
         if self.routines:
             lines.append("Routines:")
             for n, ps in self.routines.items():
-                lines.append(f"{n}: " + ", ".join(f"{'+'.join(sorted(p.buttons))} hold {p.hold} wait {p.wait}" for p in ps))
+                lines.append(f"{n}: " + ", ".join(describe(p) for p in ps))
         if self.named:
             lines.append("Named values: " + ", ".join(f"{n}=0x{a:04X}" for n, a in self.named.items()))
         if self.fast:
@@ -348,6 +355,8 @@ class Notebook:
         n.entries = {e["id"]: Entry(**e) for e in d["entries"]}
         for e in n.entries.values():
             e.votes = min(e.votes, VOTE_CAP)
-        n.routines = {k: [_press(p) for p in ps] for k, ps in d["routines"].items()}
+        # saved by save(); _press would reject routines saved under older press rules
+        n.routines = {k: [Press(frozenset(p["buttons"]), p["hold"], p["wait"]) for p in ps]
+                      for k, ps in d["routines"].items()}
         n.fast = FastQuestion(**d["fast"]) if d["fast"] else None
         return n
