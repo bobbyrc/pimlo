@@ -946,7 +946,12 @@
     const td = h("td");
     (Array.isArray(list) ? list : []).forEach((p, i) => {
       if (i) td.appendChild(document.createTextNode(" "));
-      td.appendChild(h("span", "kbd", (p.buttons || []).join("+")));
+      const keys = Array.isArray(p.buttons) ? p.buttons.join("+") : "";
+      if (!keys) { // a wait-only press: nothing is held, so show just the wait
+        td.appendChild(h("span", "muted mono", "wait " + (p.wait > 0 ? p.wait : 0)));
+        return;
+      }
+      td.appendChild(h("span", "kbd", keys));
       if (p.hold > 0) td.appendChild(h("span", "muted mono", " hold " + p.hold));
       if (p.wait > 0) td.appendChild(h("span", "muted mono", " wait " + p.wait));
     });
