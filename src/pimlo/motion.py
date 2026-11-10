@@ -1,0 +1,260 @@
+"""Dead reckoning from pixels: how far the view scrolled between frames. Game-agnostic: no game data."""
+
+import inspect
+import math
+from collections import deque
+from dataclasses import dataclass
+
+import numpy as np
+
+from pimlo.prompts import fill
+from pimlo.screen import grid_png
+
+CELL_PX: int = inspect.signature(grid_png).parameters["every"].default  # the grid overlay's cell size, in game pixels (16)
+MIN_PEAK = 0.1  # a frame pair whose correlation peak is below this is a complete screen change (to be tuned by measurement)
+STRIDE = 4  # compare every 4th frame: shifts of 1 px between consecutive frames are too small to read reliably
+FLAT_STD = 2.0  # a frame whose grey levels have a standard deviation below this is flat (blank/fade) and carries no position
+WINDOW = 10  # turns the first sentence of the movement line covers
+
+
+def _grey(frame: np.ndarray) -> np.ndarray:
+    f = np.asarray(frame, dtype=np.float32)
+    return f.mean(axis=2) if f.ndim == 3 else f
+
+
+def _is_flat(grey: np.ndarray) -> bool:
+    return float(grey.std()) < FLAT_STD
+
+
+def frame_shift(a: np.ndarray, b: np.ndarray) -> tuple[int, int, float] | None:
+    """How far the view moved from frame a to frame b: (dx, dy, peak).
+    dx > 0: the view moved right (the picture's content moved left); dy > 0: the view moved down.
+    peak is the phase-correlation peak height, 0..1 (1 = identical frames).
+    None when either frame is flat (no position information). Frames of different shapes give (0, 0, 0.0)."""
+    if a.shape != b.shape:
+        return (0, 0, 0.0)
+    if np.array_equal(a, b):
+        return (0, 0, 1.0)
+    ga, gb = _grey(a), _grey(b)
+    if _is_flat(ga) or _is_flat(gb):
+        return None
+    h, w = ga.shape
+    fa = np.fft.rfft2(ga - ga.mean())
+    fb = np.fft.rfft2(gb - gb.mean())
+    cross = fa * np.conj(fb)
+    cross /= np.abs(cross) + 1e-9
+    r = np.fft.irfft2(cross, s=(h, w))
+    iy, ix = np.unravel_index(np.argmax(r), r.shape)
+    peak = float(np.clip(r[iy, ix], 0.0, 1.0))
+    if iy > h // 2:
+        iy -= h
+    if ix > w // 2:
+        ix -= w
+    return (int(ix), int(iy), peak)
+
+
+@dataclass(frozen=True)
+class Move:
+    dx: int  # pixels, view moved right (+) / left (-)
+    dy: int  # pixels, view moved down (+) / up (-)
+    walked: int  # pixels, sum over frame pairs of abs(dx) + abs(dy)
+    cut: bool  # the screen changed completely at least once in this interval; dx, dy, walked count only frame pairs after the last cut
+
+
+class MotionTracker:
+    """Accumulates the view's motion between turns. Compares every `stride`-th informative (non-flat)
+    frame with the previously compared one, so slow scrolling is read over several frames.
+    take() first compares any frames fed since the last comparison, so nothing is lost at a turn boundary."""
+
+    def __init__(self, min_peak: float = MIN_PEAK, stride: int = STRIDE) -> None:
+        self.min_peak = min_peak
+        self.stride = stride
+        self._prev: np.ndarray | None = None  # last compared informative frame
+        self._last: np.ndarray | None = None  # newest informative frame not yet compared
+        self._count = 0  # informative frames fed since _prev was set
+        self._dx = 0
+        self._dy = 0
+        self._walked = 0
+        self._cut = False
+        self._blank = False  # a flat frame arrived after _prev: the next comparison is a complete change
+        self._raw: np.ndarray | None = None  # the last frame fed, flat or not
+
+    def feed(self, frame: np.ndarray) -> None:
+        # most game frames repeat the previous one; skipping them avoids the grey conversion
+        if self._raw is not None and np.array_equal(frame, self._raw):
+            return
+        self._raw = np.array(frame)
+        if _is_flat(_grey(frame)):
+            if self._prev is not None:
+                self._blank = True
+            return
+        if self._prev is None:
+            self._prev = np.array(frame)
+            return
+        self._last = np.array(frame)
+        self._count += 1
+        if self._count >= self.stride:
+            self._compare()
+
+    def _compare(self) -> None:
+        if self._last is None:
+            return
+        if self._blank:
+            # a fade to blank between two scenes is a scene change even when the scenes look alike (door/stair transitions)
+            self._dx = self._dy = self._walked = 0
+            self._cut = True
+            self._blank = False
+            self._prev = self._last
+            self._last = None
+            self._count = 0
+            return
+        s = frame_shift(self._prev, self._last)
+        if s is None:
+            self._last = None
+            return
+        dx, dy, peak = s
+        if peak < self.min_peak:
+            self._dx = self._dy = self._walked = 0
+            self._cut = True
+        else:
+            self._dx += dx
+            self._dy += dy
+            self._walked += abs(dx) + abs(dy)
+        self._prev = self._last
+        self._last = None
+        self._count = 0
+
+    def take(self) -> Move:
+        self._compare()
+        move = Move(self._dx, self._dy, self._walked, self._cut)
+        self._dx = self._dy = self._walked = 0
+        self._cut = False
+        return move
+
+
+@dataclass(frozen=True)
+class MotionSummary:
+    turns: int  # turns the first sentence covers (>= 1)
+    dx: int  # pixels over those turns, view moved right (+)
+    dy: int  # pixels, view moved down (+)
+    walked: int  # pixels
+    cut_ago: int | None  # set when the newest complete change is among those turns: turns since it (1 = during the last turn)
+    span_turns: int  # turns since the anchor
+    span_dx: int
+    span_dy: int
+    span_walked: int
+    anchor: str | None  # "goal" (the goal was set), "cut" (the screen last changed completely), or None
+
+
+class Odometer:
+    """Per-turn moves for the movement line: the last WINDOW turns, and the moves since the goal was set or the screen last changed completely, whichever is later."""
+
+    def __init__(self, window: int = WINDOW) -> None:
+        self._moves: deque[Move] = deque(maxlen=window)
+        self._goal: str | None = None
+        self._started = False
+        self._cut_ago: int | None = None
+        self._span_turns = 0
+        self._span_dx = 0
+        self._span_dy = 0
+        self._span_walked = 0
+        self._anchor: str | None = None
+
+    def _reset_span(self) -> None:
+        self._span_turns = self._span_dx = self._span_dy = self._span_walked = 0
+
+    def add(self, move: Move, goal: str | None) -> None:
+        g = " ".join((goal or "").split())
+        if not self._started:
+            # after a restart the goal's start time is unknown, so no anchor
+            self._started = True
+            self._goal = g
+        elif g != self._goal:
+            self._goal = g
+            self._reset_span()
+            self._anchor = "goal" if g else None
+        if move.cut:
+            self._reset_span()
+            self._anchor = "cut"
+            self._cut_ago = 0
+        self._span_turns += 1
+        self._span_dx += move.dx
+        self._span_dy += move.dy
+        self._span_walked += move.walked
+        if self._cut_ago is not None:
+            self._cut_ago += 1
+        self._moves.append(move)
+
+    def summary(self) -> MotionSummary | None:
+        if not self._moves:
+            return None
+        moves = list(self._moves)
+        if self._cut_ago is not None and self._cut_ago <= len(moves):
+            counted, cut_ago = moves[-self._cut_ago :], self._cut_ago
+        else:
+            counted, cut_ago = moves, None
+        return MotionSummary(
+            turns=len(counted),
+            dx=sum(m.dx for m in counted),
+            dy=sum(m.dy for m in counted),
+            walked=sum(m.walked for m in counted),
+            cut_ago=cut_ago,
+            span_turns=self._span_turns,
+            span_dx=self._span_dx,
+            span_dy=self._span_dy,
+            span_walked=self._span_walked,
+            anchor=self._anchor,
+        )
+
+
+def _cells(px: int, cell_px: int) -> int:
+    # round half away from zero; Python's round() sends 8 px to 0 and 24 px to 2
+    return int(math.copysign(math.floor(abs(px) / cell_px + 0.5), px))
+
+
+def _net(dx: int, dy: int, cell_px: int) -> str:
+    cx, cy = _cells(dx, cell_px), _cells(dy, cell_px)
+    parts = []
+    if cx != 0:
+        parts.append(f"{abs(cx)} {'right' if cx > 0 else 'left'}")
+    if cy != 0:
+        parts.append(f"{abs(cy)} {'down' if cy > 0 else 'up'}")
+    return ", ".join(parts) + " net" if parts else "no net movement"
+
+
+def _turns_word(n: int) -> str:
+    return "turn" if n == 1 else f"{n} turns"
+
+
+def _cells_word(n: int) -> str:
+    return "1 cell" if n == 1 else f"{n} cells"
+
+
+def _ago(n: int) -> str:
+    return "1 turn" if n == 1 else f"{n} turns"
+
+
+def prompt_line(s: MotionSummary, texts: dict[str, str], cell_px: int = CELL_PX) -> str:
+    walked = _cells_word(_cells(s.walked, cell_px))
+    if s.cut_ago is not None:
+        first = fill(
+            texts["turn_motion_cut"],
+            {"ago": _ago(s.cut_ago), "net": _net(s.dx, s.dy, cell_px), "walked": walked},
+        )
+    else:
+        first = fill(
+            texts["turn_motion"],
+            {"turns": _turns_word(s.turns), "net": _net(s.dx, s.dy, cell_px), "walked": walked},
+        )
+    if s.anchor is not None and s.span_turns > s.turns:
+        key = "turn_motion_goal" if s.anchor == "goal" else "turn_motion_since_cut"
+        second = fill(
+            texts[key],
+            {
+                "ago": _ago(s.span_turns),
+                "net": _net(s.span_dx, s.span_dy, cell_px),
+                "walked": _cells_word(_cells(s.span_walked, cell_px)),
+            },
+        )
+        return f"{first} {second}"
+    return first

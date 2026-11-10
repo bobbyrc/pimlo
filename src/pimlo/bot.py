@@ -31,6 +31,7 @@ from pimlo.history import HistoryArchive
 from pimlo.screens import ScreenMemory, fingerprint
 from pimlo import run_settings
 from pimlo.buttons import Press, describe, label, repeat_note, shown
+from pimlo.motion import MotionTracker, Odometer
 from pimlo.notebook import Notebook, describe_op
 from pimlo.progress import ProgressCollector, load_probe
 from pimlo.slow_brain import PRESS_HISTORY_TURNS, TurnInput, Turn, serve_reads
@@ -113,6 +114,8 @@ class Bot:
         # progress tracking
         self.screens = ScreenMemory(self.run_dir / "screens.json")  # turn-screen fingerprints, for "seen before" and stuck progress
         self.affordances = Affordances(self.run_dir / "affordances.json")  # what each turn's presses led to, per screen
+        self.motion = MotionTracker()  # the view's scroll, read from every frame, for the movement line (run setting movement_summary)
+        self.odometer = Odometer()  # per-turn moves of this process; starts empty after a restart
         self._aff_prev: int | None = None  # fingerprint of the last turn's screen; None until the first turn of this process
         self._aff_labels: list[str] = []  # labels of the presses that ran since that turn started (all sources)
         self._fresh = False
@@ -258,6 +261,7 @@ class Bot:
             self._last_frame_no = obs.frame_no
             self.progress.observe(obs.frame_no, obs.memory)
             self._track_progress(obs)
+            self.motion.feed(obs.frame)
             self._sink(obs.frame)
         self._apply_commands()
         if self._paused:
@@ -523,6 +527,7 @@ class Bot:
             if self._turns:
                 self._turns[-1] = dataclasses.replace(self._turns[-1], repeats=self._turns[-1].repeats + tuple(self._repeat_notes))
             self._repeat_notes = []
+        self.odometer.add(self.motion.take(), self.notebook.goal)  # the move since the last turn screen, under the goal in effect now
         inp = TurnInput(
             obs=obs,
             previous_memory=self._prev_turn_memory,
@@ -544,6 +549,7 @@ class Bot:
             affordance_pressed=self.affordances.pressed(fp),
             goal_age=self.stuck.goal_age,
             goal_trips=self.stuck.goal_trips,
+            motion=self.odometer.summary(),
         )
         self._last_turn_sig, self._prev_turn_memory = self._last_sig, memory
         self._recent.append(memory)

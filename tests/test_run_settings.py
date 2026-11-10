@@ -6,7 +6,8 @@ from pimlo import run_settings
 from pimlo.run_settings import DEFAULTS, load, save
 
 DEFAULT = {"memory_diffs": True, "affordances": True, "rules_reminder": False, "goal_staleness": True,
-           "repeat_presses": True, "contradiction_marks": False, "affordance_untried_first": False}
+           "repeat_presses": True, "contradiction_marks": False, "affordance_untried_first": False,
+           "movement_summary": False}
 
 
 def test_no_file_gives_defaults(tmp_path):
@@ -97,3 +98,11 @@ def test_repeat_presses_defaults_on_and_round_trips(tmp_path):
     assert load(tmp_path) == {**DEFAULT, "repeat_presses": False}
     assert json.loads((tmp_path / "settings.json").read_text()) == {**DEFAULT, "repeat_presses": False}
     assert save(tmp_path, "repeat_presses", True) == DEFAULT
+
+
+def test_movement_summary_defaults_off_and_round_trips(tmp_path):
+    assert load(None)["movement_summary"] is False
+    assert save(tmp_path, "movement_summary", True) == {**DEFAULT, "movement_summary": True}
+    assert load(tmp_path) == {**DEFAULT, "movement_summary": True}
+    assert json.loads((tmp_path / "settings.json").read_text()) == {**DEFAULT, "movement_summary": True}
+    assert save(tmp_path, "movement_summary", False) == DEFAULT

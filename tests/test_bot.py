@@ -20,6 +20,7 @@ from pimlo import run_settings
 from pimlo.buttons import Press, repeat_note
 from pimlo.fast_brain import FastQuestion
 from pimlo.fast_loop import FastOutcome
+from pimlo.motion import MotionSummary, MotionTracker, Odometer
 from pimlo.runtime import GameLoopError
 from pimlo.screens import fingerprint
 from pimlo.slow_brain import PRESS_HISTORY_TURNS, SlowDecision
@@ -118,6 +119,18 @@ def test_turn_presses_reach_emulator(tmp_path):
     bot.stop()
     t.join(5)
     assert any(e["kind"] == "turn" for e in events(tmp_path))
+
+
+def test_bot_hands_the_slow_brain_a_motion_summary(tmp_path):
+    brain = RecordingBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: getattr(brain, "inputs", []))
+    bot.stop()
+    t.join(5)
+    summary = brain.inputs[0].motion
+    assert isinstance(summary, MotionSummary) and summary.turns >= 1
+    assert isinstance(bot.motion, MotionTracker) and isinstance(bot.odometer, Odometer)
 
 
 def test_fast_presses_between_turns(tmp_path):

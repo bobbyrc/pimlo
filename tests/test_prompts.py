@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from pimlo import prompts
-from pimlo.brief import without_contradiction_marks
+from pimlo.brief import without_contradiction_marks, without_movement_summary
 from pimlo.config import Settings
 from pimlo.notebook import BUTTONS, Notebook
 from pimlo.planner_client import PlanResult
@@ -18,7 +18,8 @@ GOLDEN = Path(__file__).parent / "data" / "prompt_golden.json"
 IDS = [
     "player_brief", "turn_operator_latest", "turn_operator_new", "turn_operator_history", "turn_notebook",
     "turn_recent", "turn_line", "turn_presses", "turn_actions", "turn_screen_changed", "turn_screen_seen",
-    "turn_screen_new", "turn_rules_reminder", "turn_affordances", "turn_affordances_untried_first",
+    "turn_screen_new", "turn_motion", "turn_motion_cut", "turn_motion_goal", "turn_motion_since_cut",
+    "turn_rules_reminder", "turn_affordances", "turn_affordances_untried_first",
     "turn_contradiction_mark", "turn_stuck", "turn_goal_stale", "turn_memory",
     "turn_reads", "turn_problems", "turn_closing", "fast_failed_lesson",
 ]
@@ -69,7 +70,7 @@ class Recorder:
 
 def test_prompts_match_golden():
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
-    assert without_contradiction_marks(SYSTEM) == golden["system"]  # the default turn sends this
+    assert without_movement_summary(without_contradiction_marks(SYSTEM)) == golden["system"]  # the default turn sends this
     for name, inp in _rich_inputs().items():
         assert build_prompt(inp)[0] == golden["user"][name], name
 
@@ -162,8 +163,8 @@ def test_broken_overrides_fall_back_and_are_reported(tmp_path):
     (d / "player_brief.txt").write_text("B {buttons} only", encoding="utf-8")
     rec = Recorder()
     decision = SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_inp(stuck=True), False)
-    assert rec.calls[0][1] == without_contradiction_marks(prompts.defaults()["player_brief"].replace(
-        "{buttons}", ", ".join(BUTTONS)).replace("{fps}", str(round(FPS))))  # switch off by default
+    assert rec.calls[0][1] == without_movement_summary(without_contradiction_marks(prompts.defaults()["player_brief"].replace(
+        "{buttons}", ", ".join(BUTTONS)).replace("{fps}", str(round(FPS)))))  # switch off by default
     assert "You seem stuck: what you have been doing is not working." in rec.calls[0][2]
     notes = " ".join(decision.problems)
     assert "turn_stuck" in notes and "player_brief" in notes

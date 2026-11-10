@@ -858,6 +858,7 @@
     { name: "repeat_presses", label: "Repeat presses", helper: "pimlo may repeat a press up to 16 times; repeats stop when the screen stops changing" },
     { name: "contradiction_marks", label: "Contradiction marks", helper: "Notebook entries naming a button that did nothing on this screen 5+ times get a note saying so" },
     { name: "affordance_untried_first", label: "Untried buttons first", helper: "The button-effects line leads with untried buttons and counts, without naming, the presses that did nothing" },
+    { name: "movement_summary", label: "Movement summary", helper: "The turn prompt says how far the view scrolled, in grid cells, over the last 10 turns and since the goal was set" },
   ];
   const settingId = (name) => "set-" + name.replace(/_/g, "-");  // memory_diffs -> set-memory-diffs (unchanged id)
 
