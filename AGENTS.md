@@ -152,7 +152,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   topic also count as a trip (reason `goal`); a reworded goal (char-trigram cosine >= 0.45, the
   notebook's topic test) is the same topic, so rewording no longer restarts the count (2026-11-10).
 - **Rules reminder and stale goal** (added 2026-11-10 under the owner's overnight mandate; per-run
-  switches `rules_reminder` and `goal_staleness`, both default on, pending the owner's review):
+  switches `rules_reminder` (default off) and `goal_staleness` (default on), pending review):
   on a turn whose screen is new, the turn prompt quotes the brief's RULES paragraph (taken from the
   effective brief, so an override applies; without a RULES heading it points at the section
   instead). In a fresh run the 9B met the naming menu as a new screen and took a preset name that
@@ -189,7 +189,8 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     on: the turn prompt lists the memory bytes that changed) and `affordances` (default on: the
     turn prompt shows the "On this screen before" line; when off, the brief's sentences about it
     are removed too, `brief.AFFORDANCE_TEXT`; recording continues while it is off),
-    `rules_reminder` (default on: new screens quote the brief's RULES) and `goal_staleness`
+    `rules_reminder` (default off: new screens quote the brief's RULES; a 10-vs-10 replay of the
+    naming turn showed no effect, `docs/measurements/2026-11-focus-shift.md`) and `goal_staleness`
     (default on: the stale-goal line). The admin
     page writes it (`POST /settings`) and every turn reads it, so a flip applies from the next
     turn; when off, the brief's sentences about the memory list are reworded too

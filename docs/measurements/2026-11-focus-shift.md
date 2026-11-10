@@ -120,7 +120,8 @@ cheap (the 85-turn bench case).
 
 ## What was built
 
-Per-run switches, both default on, pending the owner's review:
+Per-run switches, pending the owner's review: `rules_reminder` default off (see the replay
+above), `goal_staleness` default on.
 
 - `rules_reminder`: on a new-screen turn, adds the line "Choices on a new screen can be
   permanent, and your mistakes stand. Before you choose anything here, follow your rules:
@@ -133,15 +134,16 @@ Per-run switches, both default on, pending the owner's review:
   goal trip uses the same topic test. Counters live in memory, so a restart resets them.
 
 Rulings (coordinator, 2026-11-10): quoted RULES wording with fallback; K=3 total trips per topic,
-with the goal trip switched to the topic test; both switches default on.
+with the goal trip switched to the topic test; both switches default on at first, then
+`rules_reminder` turned off by default after the null replay.
 
 ## Proposals for the owner (not built)
 
 - Escalate to the 27B on new-screen turns (3 to 5% of turns). The replay shows the 9B does not
   apply a quoted rule at a naming menu, and an escalation model may. This needs the owner's
   decision (owner rule 7).
-- Given the null replay result, the owner may prefer `rules_reminder` off by default until a
-  bench arm shows a gain. It costs one line of about 80 tokens on 3 to 5% of turns.
+- `rules_reminder` is off by default because of the null replay; the owner can turn it on per
+  run to try it (one line of about 80 tokens on 3 to 5% of turns).
 
 ## Rerun
 

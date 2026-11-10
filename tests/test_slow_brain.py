@@ -646,10 +646,10 @@ def test_take_turn_honours_rules_reminder_and_goal_staleness_switches(tmp_path):
 
     rec = UserRecorder()
     turn = inp(screen_visit=_new_screen(), notebook=_goal_notebook(), goal_trips=3, goal_age=40, run_dir=tmp_path)
-    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
-    assert "Choices on a new screen" in rec.users[-1] and "has not changed in 40" in rec.users[-1]
-    run_settings.save(tmp_path, "rules_reminder", False)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)  # defaults: reminder off, stale goal on
+    assert "Choices on a new screen" not in rec.users[-1] and "has not changed in 40" in rec.users[-1]
+    run_settings.save(tmp_path, "rules_reminder", True)
     run_settings.save(tmp_path, "goal_staleness", False)
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
-    assert "Choices on a new screen" not in rec.users[-1]
+    assert "Choices on a new screen" in rec.users[-1]
     assert "has not changed in" not in rec.users[-1]
