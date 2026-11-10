@@ -32,6 +32,7 @@ disagree, the spec wins and this file should be fixed.
    until a replay shows a benefit), repeat presses (a press may carry `"repeat": N`, run until a
    repetition leaves the screen unchanged; approved 2026-11-10 under the overnight mandate, behind
    the run setting `repeat_presses`), and the movement summary (how far the view scrolled, in grid cells, over the last 10 turns and since the goal was set, measured from frames by phase correlation; approved 2026-11-10 under the owner's overnight mandate, run setting `movement_summary`, default off, for owner review). Anything else that helps the bot needs the owner's approval.
+   **Owner review required (built default off, 2026-11-10):** the forced exploration tap (run setting `forced_explore`; see Gotchas, Forced exploration, and its RISK) and the button-labels brief sentence (`button_labels_note`).
 7. **Models:** Bonsai 2 9B is the default slow brain. The 27B is the escalation model, used when the
    bot is stuck twice in a row and on every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
    The admin page hot-swaps models per role without a restart.
@@ -82,6 +83,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     - lifecycle: `start, resume, snapshot, fatal`;
     - turns: `turn_start, turn, turn_failed, turn_discarded, escalate` (escalate has `reason` when it is `operator`);
     - fast layer: `fast, handback`;
+    - harness: `explore` (`button`, `turns`; the forced exploration tap, run setting `forced_explore`, owner review required);
     - stuck flag and notebook: `stuck, notebook_drop`;
     - repeat presses: `repeat` (`buttons`, `of`, `ran`, `stopped`: unchanged|limit; one per repeat press, logged when it ends; logged only, the overlay ignores it).
     - admin commands: `command, command_failed, paused, resumed_play, run_switch, prompt_edit,
@@ -196,6 +198,35 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   turns still changed pixels (`docs/measurements/2026-11-affordances.md`). Per press is not
   possible: only turn-start screens are settled. While the fast loop runs, turns don't wait for a
   settle, so a few fast presses can be credited to the next turn.
+- **Affordance untried list counts presses alone** (always on; a correctness fix): a button counts
+  as tried on a screen only when some recorded press set held that button alone. Before, any press
+  set counted all its buttons as tried. In night-bench ARM3's stuck menu the affordance line showed
+  "UP then SELECT → same screen, something changed 28×" (UP moved the cursor) next to "SELECT →
+  nothing changed 70×", so SELECT read as tried and useful. The file format and key scheme are
+  unchanged.
+- **Forced exploration** (owner review required; built default off, run setting `forced_explore`):
+  after every 4th consecutive turn on one screen (a "stay", matched by screen fingerprint within 4
+  bits), the harness appends one tap (held 8 frames) after the bot's own presses. The tap is a
+  button not pressed alone during this stay, the least-pressed one first, ties in button order. It
+  repeats every 4 turns until every button has been pressed alone there. No tap while the fast loop
+  is active or on discarded or failed turns. Logged as `explore`; constants `EXPLORE_EVERY` and
+  `EXPLORE_HOLD` in `bot.py`.
+  - **RISK:** a forced tap can make an irreversible choice the model never intended: an A on a
+    yes/no prompt or a name list picks an answer, and a B on a text-entry screen deletes typed
+    characters. Mistakes stand (rule 5), so this ships off for the owner to decide. On the
+    2026-11-10 night-bench data (the 663 simulated taps), 227 landed on turns whose thought matched
+    a broad keyword proxy (menu, option, confirm, question, "?"), mostly ordinary menus and
+    dialogue. A strict proxy (question, ask, choice, choose, name, naming, yes/no) flagged 15; read
+    one by one, 2 of those were A taps on a name-choice list (treatment turn 140, ARM3 turn 1022)
+    that would have picked a name the model had not chosen. The model never chose those names; they
+    would have stood.
+  - **Evidence:** at K=4 the bot itself pressed an untried button on 2-18% of its trip turns (turns
+    at dwell 4, 8, ...). At dwell 4 or more, a first-ever press of an untried button left the screen
+    43-68% of the time, versus 2-13% for turns that only repeated tried buttons. Offline, the rule
+    would have tapped the button that really ended the stay earlier in 58 of 126 clean exits, saving
+    about 1,400 of 5,778 turns (an optimistic proxy), with 663 taps. Emulator: one A or B tap
+    advanced ARM3's intro dialogue (the bot spent 74 turns there), while on treatment's stairs A, B
+    and SELECT did nothing. See `docs/measurements/2026-11-forced-exploration.md`.
 - **Stream audio:** the game loop writes samples to `runs/<id>/audio.bin`; the streamer is the
   clock and writes exactly rate/fps samples per video frame through a writer thread (one thread
   writing both ffmpeg pipes can deadlock).
@@ -275,3 +306,4 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | What each press did on a screen | `src/pimlo/affordances.py`, `runs/<id>/affordances.json`, `docs/measurements/2026-11-affordances.md` |
 | Notebook belief vs screen evidence | `docs/measurements/2026-11-evidence-over-belief.md`, `docs/measurements/evidence_replay.py` |
 | Image scale, repeat presses | `docs/measurements/2026-11-move-and-see.md` |
+| Why the harness may tap a button, its risk | `docs/measurements/2026-11-forced-exploration.md`, `forced_exploration.py` |

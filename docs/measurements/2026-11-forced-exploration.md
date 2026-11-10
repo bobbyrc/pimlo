@@ -176,6 +176,12 @@ DOWN 5. ARM3 is the high case: 70% of its taps were flagged, mostly on menu text
 the word "option" or a choice (in the examples read). So a blind tap in a menu may land in a question. The keyword list
 cannot separate that from a real dialogue question.
 
+A strict proxy was run on the same simulated taps (`risk_taps` in `forced_exploration.py`), using
+the regex `yes/no|\byes\b|\bno\b\s*(option|choice)|question|asks?\b|choice|choose|\bname\b|naming`
+(case-insensitive). It flagged 15 of the 663 taps. Reading the 15 flagged thoughts one by one found
+2 A taps on a name-choice list: treatment turn 140 and ARM3 turn 1022. Each would have picked a name
+the model had not chosen, and the name would have stood.
+
 ## 4. Decision
 
 From the owner's coordinator, 2026-11-10, with the measured numbers filled in:
@@ -188,6 +194,10 @@ From the owner's coordinator, 2026-11-10, with the measured numbers filled in:
 - Count only presses alone in the affordance untried list (always on; a correctness fix).
 - Not built: a prompt requirement to press an untried button. The bot itself pressed one on 2% to
   18% of K=4 trip turns (11% over the four runs), so a prompt rule would rarely be followed.
+
+The untried-list fix (presses counted alone) is always on, and the RISK in section 3(f) is restated
+in AGENTS.md (Gotchas, Forced exploration) and in the PR, so the owner decides on the forced tap
+with the risk in view.
 
 ## 5. Limits
 
