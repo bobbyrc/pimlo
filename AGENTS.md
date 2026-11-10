@@ -37,8 +37,9 @@ disagree, the spec wins and this file should be fixed.
    `movement_summary`, default off, for owner review). Anything else that helps the bot needs the
    owner's approval.
    **Owner review required (built default off, 2026-11-10):** the forced exploration tap (run setting `forced_explore`; see Gotchas, Forced exploration, and its RISK) and the button-labels brief sentence (`button_labels_note`).
-7. **Models:** Bonsai 2 9B is the default slow brain. The 27B is the escalation model, used when the
-   bot is stuck twice in a row and on every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
+7. **Models:** Bonsai 2 9B is the default slow brain. The escalation model is Gemma 4 26B
+   (`google/gemma-4-26b-a4b-qat`, set by the owner), used when the bot is stuck twice in a row and on
+   every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
    The admin page hot-swaps models per role without a restart.
 8. **Operator steering is the owner's channel.** Guidance typed in the admin chat is the only
    sanctioned way game-specific help reaches the model, and it is shown on stream. Product code still
@@ -129,6 +130,14 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   notebook ops are an anyOf of one schema per op (`slow_brain._NOTEBOOK_OP`), each listing only its
   own fields in writing order. One flat op object put "name" before "text" for every op, so an
   edit that had written "id" could not write "text"; 85 of 98 edits were refused in ARM3.
+- **Reply token cap** (`slow_brain.MAX_REPLY_TOKENS`, 1024): Gemma 4 26B sometimes keeps generating
+  after a normal reply until the call is cut off: 9 of 609 turns in night-bench ARM4, each losing the
+  whole 180 s `planner_timeout_s`. The old 16384-token default takes about 260 s at gemma's ~63
+  tokens/s, so it never stopped one. The longest valid reply in 6,558 bench replies was 720 tokens.
+  A capped runaway ends after about 17 s with finish_reason "length", which `PlannerClient` reports as
+  "reply hit the 1024-token limit"; presses already streamed still run. A cut-off turn's archived
+  answer keeps the last 1,000 streamed characters as `cut_off_tail`, so the next runaway shows what it
+  repeats (`docs/measurements/2026-11-gemma-timeouts.md`).
 - **Local Network privacy (macOS):** a detached or launchd-started Homebrew Python on apple gets
   `[Errno 65] No route to host` to LAN addresses. Apple's `/usr/bin/curl` is exempt, so testing
   with curl lies. Use aspen's Tailscale address, or a root LaunchDaemon (exempt).

@@ -14,7 +14,7 @@ class Settings:
     rom_path: Path = DEFAULT_DATA_DIR / "roms/pokemon_red.gb"
     planner_url: str = "http://aspen.local.example.com:1234"
     slow_model: str = "ternary-bonsai-2-9b"
-    escalation_model: str = "ternary-bonsai-2-27b"
+    escalation_model: str = "google/gemma-4-26b-a4b-qat"  # set by the owner (AGENTS.md rule 7)
     planner_timeout_s: float = 180.0
     laya_bundle: str = "aac6fef/laya-multilingual-coreml-ane"
     admin_hosts: tuple[str, ...] = ()

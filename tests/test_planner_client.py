@@ -393,3 +393,42 @@ def test_null_error_field_in_stream_chunk_is_not_an_error(fake_server):
     )
     assert r.data == {"goal": "x"}
 
+
+def test_stream_stopped_at_max_tokens_raises_limit_error(fake_server):
+    fake_server.reply_raw(
+        [
+            SSE_HEAD,
+            sse_line(delta('{"thought": "a')),
+            sse_line({"choices": [{"delta": {}, "finish_reason": "length"}]}),
+            b"data: [DONE]\n\n",
+        ]
+    )
+    seen = []
+    with pytest.raises(PlannerError, match="reply hit the 1024-token limit"):
+        PlannerClient(fake_server.url, "m", None, 5).complete_json(
+            "s", "u", None, {}, max_tokens=1024, on_partial=seen.append
+        )
+    assert seen == ['{"thought": "a']
+    assert fake_server.last.json["max_tokens"] == 1024
+
+
+def test_stream_finish_reason_stop_is_normal(fake_server):
+    fake_server.reply_raw(
+        [
+            SSE_HEAD,
+            sse_line(delta('{"goal": "x"}')),
+            sse_line({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
+            b"data: [DONE]\n\n",
+        ]
+    )
+    r = PlannerClient(fake_server.url, "m", None, 5).complete_json(
+        "s", "u", None, {}, on_partial=lambda _: None
+    )
+    assert r.data == {"goal": "x"}
+
+
+def test_non_streaming_length_finish_raises_limit_error(fake_server):
+    fake_server.reply({"choices": [{"message": {"content": '{"goal": "x"}'}, "finish_reason": "length"}]})
+    with pytest.raises(PlannerError, match="reply hit the 50-token limit"):
+        PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {}, max_tokens=50)
+

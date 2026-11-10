@@ -101,7 +101,7 @@ class Recorder:
     def __init__(self):
         self.systems = []
 
-    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None, max_tokens=None):
         user = "\n\n".join(user) if isinstance(user, list) else user
         self.systems.append(system)
         return PlanResult({"thought": "x", "presses": []}, None, 1.5, 7, None, None)
