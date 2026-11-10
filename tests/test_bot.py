@@ -1420,3 +1420,49 @@ def test_decision_without_prompt_archives_nothing(tmp_path):
     bot.stop()
     t.join(5)
     assert not (tmp_path / "history").exists()
+
+
+def test_history_root_from_settings_is_used(tmp_path):
+    for root in (tmp_path / "hist", str(tmp_path / "hist")):
+        run_dir = tmp_path / ("run-" + type(root).__name__)
+        brain = ArchivingBrain([A])
+        brain.settings = SimpleNamespace(history_dir=root, slow_model="m", escalation_model="m2")
+        bot = Bot(FakeEmu(), brain, None, run_dir, realtime=False)
+        t = run_bg(bot)
+        wait_until(lambda: (run_dir / "events.jsonl").exists() and "turn" in kinds(run_dir))
+        stop_join(bot, t)
+        assert not (run_dir / "history").exists()  # nothing under the run's own folder
+        segment = next((tmp_path / "hist" / run_dir.name).glob("turns-*.jsonl"))
+        assert json.loads(segment.read_text().splitlines()[0])["user"] == "USER TEXT"
+
+
+def test_turn_discarded_at_pause_is_archived_with_reason(tmp_path):
+    gate = threading.Event()
+
+    class GatedArchivingBrain(FakeBrain):
+        # only the first turn is held open and carries presses; later turns are empty
+        def take_turn(self, inp, escalate):
+            self.calls.append(escalate)
+            if len(self.calls) == 1:
+                gate.wait(5)
+                presses = [Press(frozenset({"UP"}), 3, 0)]
+            else:
+                presses = []
+            d = SlowDecision("t", presses, [], [], [], "m", 0.0, None, None)
+            d.prompt = {"t": time.time(), "system": "SYS", "user": "USER TEXT"}
+            d.answer = {"thought": "hi"}
+            return d
+
+    brain = GatedArchivingBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False, turn_every_s=1e9)
+    t = run_bg(bot)
+    wait_until(lambda: len(brain.calls) == 1)
+    bot.command("pause")
+    wait_until(lambda: bot.status()["paused"])
+    gate.set()
+    bot.command("resume")
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn_discarded" in kinds(tmp_path))
+    stop_join(bot, t)
+    discarded = [r for r in archived(tmp_path) if r["error"] == "discarded: paused"]
+    assert len(discarded) == 1
+    assert discarded[0]["user"] == "USER TEXT" and discarded[0]["answer"] == {"thought": "hi"}
