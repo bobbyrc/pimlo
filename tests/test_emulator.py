@@ -1,7 +1,13 @@
+import hashlib
+from pathlib import Path
+
 import numpy as np
 import pytest
+import stable_retro
 
-from pimlo.emulator import RetroEmulator, RomError
+from pimlo.emulator import MEMORY_MAPS, RetroEmulator, RomError, core_system, rom_sha1
+from pimlo.memory import REGIONS
+from pimlo.platform import Platform
 
 SHA = "ea9bcae617fdf159b045185467ae58b2e4a48b9a"
 
@@ -23,6 +29,17 @@ def test_wrong_rom_hash_names_expected_sha(tmp_path, stub_integration):
     assert str(bad) in str(e.value)
 
 
+def test_unhashable_rom_is_a_rom_error(tmp_path, stub_integration, monkeypatch):
+    def too_big(*args, **kwargs):
+        raise ValueError("ROM is too big")
+
+    monkeypatch.setattr("pimlo.emulator.stable_retro.data.groom_rom", too_big)
+    big = tmp_path / "big.gb"
+    big.write_bytes(b"x" * 16)
+    with pytest.raises(RomError, match="unreadable"):
+        RetroEmulator("PokemonRed-GameBoy", stub_integration, big, tmp_path / "w")
+
+
 def test_missing_rom(tmp_path, stub_integration):
     with pytest.raises(RomError, match="missing"):
         RetroEmulator("PokemonRed-GameBoy", stub_integration, tmp_path / "nope.gb", tmp_path / "w")
@@ -31,6 +48,10 @@ def test_missing_rom(tmp_path, stub_integration):
 @pytest.mark.rom
 def test_boots_and_steps(emu):
     assert emu.frame().shape == (144, 160, 3)
+    p = emu.platform
+    assert p.regions == ((0xC000, 0x2000), (0xFF80, 0x7F))
+    assert (p.width, p.height) == (160, 144)
+    assert p.grid_px == 16 and p.address_digits == 4 and p.settle_frames == 30
     assert {"A", "B", "START", "SELECT", "UP", "DOWN", "LEFT", "RIGHT"} <= set(emu.buttons)
     before = emu.ram("vblank_frame_counter")
     for _ in range(30):
@@ -115,6 +136,7 @@ class _FakeEm:
 def _emu_with_screens(*screens):
     emu = object.__new__(RetroEmulator)  # skip the ROM and core setup
     emu._env = type("FakeEnv", (), {"em": _FakeEm(screens)})()
+    emu.platform = Platform(("A",), 60.0, 160, 144)
     return emu
 
 
@@ -130,3 +152,60 @@ def test_empty_screen_before_any_frame_is_black_frame():
     out = emu.frame()
     assert out.shape == (144, 160, 3)
     assert not out.any()
+
+
+def test_empty_screen_uses_platform_size():
+    emu = _emu_with_screens(np.zeros((0, 0, 3), np.uint8))
+    emu.platform = Platform(("A",), 60.0, 320, 224)
+    assert emu.frame().shape == (224, 320, 3)
+
+
+def test_memory_map_table_matches_compat_regions():
+    assert list(MEMORY_MAPS["GameBoy"]) == REGIONS["GameBoy"]
+
+
+def test_core_system():
+    assert core_system("PokemonRed-GameBoy") == "GameBoy"
+    assert core_system("Airstriker-Genesis-v0") == "Genesis"
+    assert core_system("Alpha-SNES") is None
+    assert core_system("NoDash") is None
+
+
+def test_rom_sha1_skips_nes_header(tmp_path):
+    body = b"body" * 10
+    nes = tmp_path / "x.nes"
+    nes.write_bytes(b"NES\x1a" + bytes(12) + body)
+    assert rom_sha1(nes) == hashlib.sha1(body).hexdigest()
+    gb = tmp_path / "x.gb"
+    gb.write_bytes(body)
+    assert rom_sha1(gb) == hashlib.sha1(body).hexdigest()
+
+
+def test_unknown_system_is_a_rom_error(tmp_path):
+    integ = tmp_path / "integration"
+    integ.mkdir()
+    rom = tmp_path / "x.bin"
+    rom.write_bytes(b"rom bytes")
+    (integ / "rom.sha").write_text(hashlib.sha1(b"rom bytes").hexdigest() + "\n")
+    with pytest.raises(RomError, match="no emulator core"):
+        RetroEmulator("Foo-Commodore64", integ, rom, tmp_path / "w")
+
+
+def test_genesis_core_boots(tmp_path):
+    integ = Path(stable_retro.__file__).parent / "data/stable/Airstriker-Genesis-v0"
+    rom = integ / "rom.md"
+    emu = RetroEmulator("Airstriker-Genesis-v0", integ, rom, tmp_path / "work")
+    try:
+        assert set(emu.buttons) == {"B", "A", "MODE", "START", "UP", "DOWN", "LEFT", "RIGHT", "C", "Y", "X", "Z"}
+        assert 59 < emu.fps < 61
+        assert emu.frame().shape == (224, 320, 3)
+        p = emu.platform
+        assert p.width == 320 and p.height == 224
+        assert p.regions == ((0xFF0000, 0x10000),)
+        assert p.address_digits == 6 and p.grid_px == 32 and p.settle_frames == 30
+        assert p.buttons == emu.buttons
+        assert (tmp_path / "work" / "Airstriker-Genesis-v0" / "rom.md").is_symlink()
+        assert len(emu.read_memory(0xFF0000, 16)) == 16
+        emu.step(frozenset({"START"}))
+    finally:
+        emu.close()  # stable-retro allows one emulator per process

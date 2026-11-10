@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 
 from pimlo.buttons import Press
-from pimlo.runtime import GameLoop, GameLoopError
+from pimlo.platform import Platform
+from pimlo.runtime import FPS, GameLoop, GameLoopError
 
 
 class FakeEmu:
@@ -266,8 +267,21 @@ class ScreenEmu(FakeEmu):
     def frame(self):
         self._touch()
         f = np.zeros((2, 2, 3), dtype=np.uint8)
-        f[0, 0, 0] = min(len(self.steps), self.change_until)
+        f[0, 0, 0] = min(len(self.steps), self.change_until) % 256
         return f
+
+
+class PlatformEmu(FakeEmu):
+    """A different console: 50 fps, memory at 0x7E0000."""
+    platform = Platform(("A", "B", "UP"), 50.0, 2, 2, ((0x7E0000, 4),))
+
+    def read_memory(self, address, length):
+        self._touch()
+        return bytes(range(length))
+
+
+class PlatformScreenEmu(ScreenEmu):
+    platform = PlatformEmu.platform
 
 
 LEFT = frozenset({"UP"})  # any valid button; the fake emu accepts all of them
@@ -335,3 +349,38 @@ def test_repeat_pads_short_wait_to_settle_but_normal_press_does_not():
     wait_until(lambda: n.latest().frame_no >= 6)
     n.stop()
     assert n.emu.steps[:5] == [LEFT, LEFT, EMPTY, EMPTY, EMPTY]
+
+
+def test_platform_limits_validate_presses():
+    g = GameLoop(PlatformEmu(), realtime=False)
+    g.submit([Press(frozenset({"A"}), 50, 100)], "slow")  # the platform's own limits: 50 frames, 100 wait
+    with pytest.raises(ValueError):
+        g.submit([Press(frozenset({"A"}), 51, 0)], "slow")
+    with pytest.raises(ValueError):
+        g.submit([Press(frozenset({"A"}), 8, 101)], "slow")
+
+
+def test_platform_repeat_settle():
+    per_rep = [LEFT] * 2 + [EMPTY] * 13
+    assert PlatformEmu.platform.repeat_settle == 13
+    g = GameLoop(PlatformScreenEmu(change_until=10**6), realtime=False)
+    g.submit([Press(LEFT, 2, 0, 3)], "slow")
+    g.start()
+    wait_until(lambda: g.repeat_log())
+    g.stop()
+    assert g.emu.steps[:3 * len(per_rep)] == per_rep * 3
+
+
+def test_platform_memory_and_fps():
+    g = GameLoop(PlatformEmu(), realtime=False)
+    g.start()
+    wait_until(lambda: g.latest().frame_no >= 2)
+    g.stop()
+    assert dict(g.latest().memory) == {0x7E0000: 0, 0x7E0001: 1, 0x7E0002: 2, 0x7E0003: 3}
+    assert g._fps == 50.0
+
+
+def test_fake_without_platform_keeps_old_values():
+    g = GameLoop(FakeEmu(), realtime=False)
+    assert g._fps == FPS
+    assert g._repeat_settle == 16

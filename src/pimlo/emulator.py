@@ -1,15 +1,43 @@
 """Thin adapter over stable-retro. Game memory is read-only: never add write calls here."""
 
-import hashlib
+import re
 import shutil
 from pathlib import Path
 
 import numpy as np
 import stable_retro
 
+from pimlo.platform import Platform
+
 
 class RomError(Exception):
     pass
+
+
+def core_system(game: str) -> str | None:
+    """The stable-retro system a game id names ("Name-System" or "Name-System-vN"), or None when
+    this build has no emulator core for it."""
+    system = re.sub(r"-v\d+$", "", game).rsplit("-", 1)[-1]
+    try:
+        stable_retro.get_system_info(system)
+    except KeyError:
+        return None
+    return system
+
+
+def rom_sha1(path: Path) -> str:
+    """SHA-1 of a ROM the way stable-retro's rom.sha files record it (an iNES header is skipped)."""
+    with path.open("rb") as f:
+        return stable_retro.data.groom_rom(str(path), f)[1]
+
+
+# Readable memory per stable-retro system where the core's own map is wider than the game's RAM.
+# Game Boy: work RAM and high RAM; the core also maps video RAM, sprite RAM and cartridge RAM, which
+# change every frame or hold the save. Systems not listed use every block the core maps.
+MEMORY_MAPS: dict[str, tuple[tuple[int, int], ...]] = {
+    "GameBoy": ((0xC000, 0x2000), (0xFF80, 0x7F)),
+    "GbColor": ((0xC000, 0x2000), (0xFF80, 0x7F)),
+}
 
 
 class RetroEmulator:
@@ -17,15 +45,21 @@ class RetroEmulator:
         expected = (integration_dir / "rom.sha").read_text().split()[0].lower()
         if not rom_path.is_file():
             raise RomError(f"ROM missing: expected SHA-1 {expected}, actual missing, path {rom_path}")
-        actual = hashlib.sha1(rom_path.read_bytes()).hexdigest()
+        try:
+            actual = rom_sha1(rom_path)
+        except ValueError as e:  # stable-retro refuses ROMs over 32 MiB
+            raise RomError(f"ROM unreadable: {e}, path {rom_path}") from e
         if actual != expected:
             raise RomError(f"ROM SHA-1 mismatch: expected {expected}, actual {actual}, path {rom_path}")
+        system = core_system(game)
+        if system is None:
+            raise RomError(f"no emulator core for game {game!r} in this stable-retro build")
 
         game_dir = work_dir / game
         game_dir.mkdir(parents=True, exist_ok=True)
         for f in [*integration_dir.glob("*.json"), integration_dir / "rom.sha", *integration_dir.glob("*.state")]:
             shutil.copy(f, game_dir / f.name)
-        rom_link = game_dir / "rom.gb"
+        rom_link = game_dir / f"rom.{stable_retro.get_system_info(system)['ext'][0]}"  # the extension picks the core
         rom_link.unlink(missing_ok=True)
         rom_link.symlink_to(rom_path.resolve())
 
@@ -43,6 +77,12 @@ class RetroEmulator:
         self.buttons = tuple(b for b in self._core_buttons if b is not None)
         self.fps = float(self._env.em.get_screen_rate())
         self.audio_rate = float(self._env.em.get_audio_rate())
+        height, width = self._env.observation_space.shape[:2]
+        blocks = self._env.data.memory.blocks  # {start address: bytes}, the core's own memory map
+        self.platform = Platform(
+            self.buttons, self.fps, int(width), int(height),
+            MEMORY_MAPS.get(system) or tuple(sorted((a, len(b)) for a, b in blocks.items())),
+        )
 
     def step(self, pressed: frozenset[str] = frozenset()) -> None:
         unknown = set(pressed) - set(self.buttons)
@@ -51,6 +91,7 @@ class RetroEmulator:
         mask = np.array([b in pressed for b in self._core_buttons], dtype=np.int8)
         self._env.step(mask)
 
+    platform: Platform | None = None  # set in __init__; a bare test instance may set its own
     _last_frame: np.ndarray | None = None  # class default so a bare instance still works in tests
 
     def frame(self) -> np.ndarray:
@@ -58,8 +99,7 @@ class RetroEmulator:
         if 0 in screen.shape:  # the core can hand back an empty screen; never pass it on
             if self._last_frame is not None:
                 return self._last_frame
-            space = getattr(self._env, "observation_space", None)
-            return np.zeros(getattr(space, "shape", None) or (144, 160, 3), np.uint8)
+            return np.zeros((self.platform.height, self.platform.width, 3), np.uint8)
         self._last_frame = np.array(screen)  # copy: the core may reuse its buffer
         return screen
 

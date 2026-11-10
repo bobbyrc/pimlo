@@ -4,22 +4,50 @@ Knows nothing about any game. Console memory regions are console facts only.
 """
 
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 
 # Console memory regions as (start, length). Game Boy: work RAM and high RAM.
 REGIONS: dict[str, list[tuple[int, int]]] = {"GameBoy": [(0xC000, 0x2000), (0xFF80, 0x7F)]}
 
 
+class Snapshot(Mapping[int, int]):
+    """Read-only address -> byte value over copied memory blocks; building one only copies bytes."""
+
+    __slots__ = ("_blocks",)
+
+    def __init__(self, blocks: list[tuple[int, bytes]]) -> None:
+        self._blocks = tuple((start, bytes(data)) for start, data in blocks)
+
+    def _find(self, address: object) -> tuple[int, bytes] | None:
+        if isinstance(address, int):
+            for start, data in self._blocks:
+                if start <= address < start + len(data):
+                    return start, data
+        return None
+
+    def __getitem__(self, address: int) -> int:
+        block = self._find(address)
+        if block is None:
+            raise KeyError(address)
+        return block[1][address - block[0]]
+
+    def __contains__(self, address: object) -> bool:
+        return self._find(address) is not None
+
+    def __iter__(self) -> Iterator[int]:
+        for start, data in self._blocks:
+            yield from range(start, start + len(data))
+
+    def __len__(self) -> int:
+        return sum(len(data) for _, data in self._blocks)
+
+
 def snapshot_memory(
-    read: Callable[[int, int], bytes], regions: list[tuple[int, int]]
-) -> dict[int, int]:
-    """Read every region and return address -> byte value."""
-    snap: dict[int, int] = {}
-    for start, length in regions:
-        for offset, value in enumerate(read(start, length)):
-            snap[start + offset] = value
-    return snap
+    read: Callable[[int, int], bytes], regions: list[tuple[int, int]] | tuple[tuple[int, int], ...]
+) -> "Snapshot":
+    """Read every region and return a read-only address -> byte value mapping."""
+    return Snapshot([(start, read(start, length)) for start, length in regions])
 
 
 @dataclass(frozen=True)
