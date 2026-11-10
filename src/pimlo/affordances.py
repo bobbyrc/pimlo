@@ -1,0 +1,220 @@
+"""Action memory: for each screen the bot has seen (by 64-bit fingerprint, as in screens.py), what
+each set of presses made on it led to, counted over the run. Nothing here knows about any game."""
+
+import json
+import os
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from pimlo import prompts
+from pimlo.screens import FUZZY_BITS
+
+VERSION = 1
+MAX_SCREENS = 5000  # past this, the least recently used screens are forgotten
+MAX_ACTIONS = 16  # per screen; past this, its least recently used press set is forgotten
+MAX_KEY_PRESSES = 4  # a press set longer than this is cut to its first 4 presses
+SHOW_ACTIONS = 8  # press sets shown in the prompt line, most recent first
+OUTCOMES = ("new", "other", "changed", "nothing")
+OUTCOME_WORDS = {
+    "new": "a new screen",
+    "other": "another screen seen before",
+    "changed": "same screen, something changed",
+    "nothing": "nothing changed",
+}
+_HEX16 = re.compile(r"[0-9a-f]{16}")
+
+
+def action_key(labels: Sequence[str]) -> str | None:
+    """The record key for one turn's presses. `labels` are buttons.label() strings in press order
+    ("A", "A+B", "wait 30"). Empty -> None (nothing to record). Every label starting with "wait"
+    becomes "wait". Joined with " then ". More than MAX_KEY_PRESSES labels -> the first
+    MAX_KEY_PRESSES joined, plus " then …" (the single character U+2026)."""
+    if not labels:
+        return None
+    parts = ["wait" if label.startswith("wait") else label for label in labels]
+    if len(parts) > MAX_KEY_PRESSES:
+        return " then ".join(parts[:MAX_KEY_PRESSES]) + " then …"
+    return " then ".join(parts)
+
+
+def outcome(before_fp: int, after_fp: int, after_new: bool, exact_changed: bool) -> str:
+    """What one turn's presses led to: "new" if after_new (the next screen was never seen before);
+    else "other" if (before_fp ^ after_fp).bit_count() > FUZZY_BITS; else "changed" if
+    exact_changed (the pixels differ at all); else "nothing"."""
+    if after_new:
+        return "new"
+    if (before_fp ^ after_fp).bit_count() > FUZZY_BITS:
+        return "other"
+    return "changed" if exact_changed else "nothing"
+
+
+@dataclass
+class ActionStats:
+    key: str
+    counts: dict[str, int]  # always has all four OUTCOMES keys
+    last_turn: int
+
+
+@dataclass
+class _Screen:
+    key: int
+    last_turn: int
+    actions: dict[str, ActionStats]
+
+
+class Affordances:
+    def __init__(self, path: Path | None = None, max_screens: int = MAX_SCREENS,
+                 max_actions: int = MAX_ACTIONS) -> None:
+        """Loads `path` if it exists. Missing file: start empty, load_error None. Unreadable or
+        malformed file: start empty (turn 0, no screens) and set self.load_error to a short reason
+        like screens.py does; never raise. path=None keeps everything in memory only."""
+        self.path = path
+        self.max_screens = max_screens
+        self.max_actions = max_actions
+        self.turn = 0
+        self.load_error: str | None = None
+        self._screens: dict[int, _Screen] = {}
+        if path is None:
+            return
+        try:
+            self._load(json.loads(path.read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            pass  # first run: start empty
+        except (OSError, ValueError, TypeError, KeyError) as e:
+            self.turn = 0
+            self._screens = {}
+            self.load_error = f"could not load {path.name}: {e}" if str(e) else f"could not load {path.name}"
+
+    def _load(self, data: object) -> None:
+        if not isinstance(data, dict) or data.get("version") != VERSION:
+            raise ValueError("not a version 1 affordance file")
+        turn = data.get("turn")
+        if not _is_count(turn):
+            raise ValueError("bad turn count")
+        rows = data.get("screens")
+        if not isinstance(rows, list):
+            raise ValueError("bad screens list")
+        screens: dict[int, _Screen] = {}
+        for row in rows:
+            if not isinstance(row, list) or len(row) != 3:
+                raise ValueError("bad screen row")
+            key, last_turn, action_rows = row
+            if not isinstance(key, str) or not _HEX16.fullmatch(key):
+                raise ValueError("bad fingerprint key")
+            if not _is_count(last_turn) or not isinstance(action_rows, list):
+                raise ValueError("bad screen row")
+            actions: dict[str, ActionStats] = {}
+            for arow in action_rows:
+                if not isinstance(arow, list) or len(arow) != 6:
+                    raise ValueError("bad action row")
+                akey, *nums = arow
+                if not isinstance(akey, str) or not akey or not all(_is_count(x) for x in nums):
+                    raise ValueError("bad action row")
+                actions[akey] = ActionStats(akey, dict(zip(OUTCOMES, nums[:4])), nums[4])
+            screens[int(key, 16)] = _Screen(int(key, 16), last_turn, actions)
+        self.turn = turn
+        self._screens = screens
+
+    def _nearest(self, fp: int) -> int | None:
+        best = None
+        best_d = FUZZY_BITS + 1
+        for key in self._screens:
+            d = (key ^ fp).bit_count()
+            if d < best_d:
+                best, best_d = key, d
+        return best
+
+    def record(self, before_fp: int, key: str, result: str) -> None:
+        """Count that press set `key` made on screen `before_fp` led to `result`.
+        Raises ValueError if result not in OUTCOMES (programmer error, not model output).
+        Steps: self.turn += 1. Find the stored screen whose fingerprint has the smallest Hamming
+        distance to before_fp, if that distance <= FUZZY_BITS (ties: the first stored). If none,
+        store a new screen under before_fp. Set that screen's last_turn = self.turn. Get or create
+        its ActionStats for key (new: all four counts 0); counts[result] += 1; last_turn = self.turn.
+        If the screen now has more than max_actions keys, drop the ones with the smallest last_turn
+        (never `key`) until max_actions remain. If more than max_screens screens are stored, drop
+        the ones with the smallest last_turn (never this one) until max_screens remain."""
+        if result not in OUTCOMES:
+            raise ValueError(f"unknown outcome {result!r}")
+        self.turn += 1
+        screen_key = self._nearest(before_fp)
+        if screen_key is None:
+            screen_key = before_fp
+            self._screens[screen_key] = _Screen(screen_key, 0, {})
+        screen = self._screens[screen_key]
+        screen.last_turn = self.turn
+        stats = screen.actions.get(key) or ActionStats(key, dict.fromkeys(OUTCOMES, 0), 0)
+        stats.counts[result] += 1
+        stats.last_turn = self.turn
+        screen.actions[key] = stats
+        excess = len(screen.actions) - self.max_actions
+        if excess > 0:
+            victims = sorted((a for a in screen.actions.values() if a.key != key), key=lambda a: a.last_turn)
+            for a in victims[:excess]:
+                del screen.actions[a.key]
+        excess = len(self._screens) - self.max_screens
+        if excess > 0:
+            victims = sorted((s for s in self._screens.values() if s.key != screen_key), key=lambda s: s.last_turn)
+            for s in victims[:excess]:
+                del self._screens[s.key]
+
+    def lookup(self, fp: int) -> list[ActionStats]:
+        """The press sets recorded on the stored screen nearest fp (same matching as record), most
+        recent first (last_turn descending). [] when no stored screen is within FUZZY_BITS.
+        Returns copies: mutating them must not change the store. Does not change self.turn."""
+        screen_key = self._nearest(fp)
+        if screen_key is None:
+            return []
+        acts = sorted(self._screens[screen_key].actions.values(), key=lambda a: a.last_turn, reverse=True)
+        return [ActionStats(a.key, dict(a.counts), a.last_turn) for a in acts]
+
+    def save(self) -> None:
+        """Atomic: write <path>.tmp then os.replace. No-op when path is None. OSError propagates."""
+        if self.path is None:
+            return
+        data = {
+            "version": VERSION,
+            "turn": self.turn,
+            "screens": [
+                [f"{s.key:016x}", s.last_turn,
+                 [[a.key, *(a.counts[o] for o in OUTCOMES), a.last_turn] for a in s.actions.values()]]
+                for s in self._screens.values()
+            ],
+        }
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    def __len__(self) -> int:
+        """Number of stored screens."""
+        return len(self._screens)
+
+
+def _is_count(x: object) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool) and x >= 0
+
+
+def prompt_line(stats: Sequence[ActionStats], buttons: Sequence[str], template: str) -> str | None:
+    """The one prompt line for this turn's screen, or None when stats is empty.
+    actions = "; ".join over the first SHOW_ACTIONS stats (in the given order) of
+      f"{s.key} → " + ", ".join(f"{OUTCOME_WORDS[o]} {s.counts[o]}×" for o in OUTCOMES if s.counts[o])
+    untried = the buttons, in the given order, that appear in NO key of ALL stats (not only the
+    shown ones). A key's buttons: split it on " then ", split each part on "+", ignore the parts
+    "wait" and "…". untried text = ", ".join(those) or "none"."""
+    if not stats:
+        return None
+    actions = "; ".join(
+        f"{s.key} → " + ", ".join(f"{OUTCOME_WORDS[o]} {s.counts[o]}×" for o in OUTCOMES if s.counts[o])
+        for s in stats[:SHOW_ACTIONS]
+    )
+    tried = {
+        b
+        for s in stats
+        for part in s.key.split(" then ")
+        for b in part.split("+")
+        if b not in ("wait", "…", "")
+    }
+    untried = ", ".join(b for b in buttons if b not in tried) or "none"
+    return prompts.fill(template, {"actions": actions, "untried": untried})
