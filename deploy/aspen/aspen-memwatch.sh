@@ -1,0 +1,79 @@
+#!/bin/sh
+# Posts to ntfy when aspen's macOS memory pressure or swap use crosses an alert line, and again when it clears.
+# Runs every 60 s from the LaunchAgent com.bcraig.aspen-memwatch; state lives in ~/.local/state/aspen-memwatch.
+# Owner rule 10: aspen serves LLMs only; this small housekeeping job is the allowed exception.
+
+SWAP_ALERT_MB=${SWAP_ALERT_MB:-8192}
+SWAP_CLEAR_MB=${SWAP_CLEAR_MB:-6144}
+state_dir=${MEMWATCH_STATE:-$HOME/.local/state/aspen-memwatch}
+url=${MEMWATCH_NTFY:-https://ntfy.sh/your-topic}
+
+if [ -n "${MEMWATCH_PRESSURE:-}" ]; then
+  level=$MEMWATCH_PRESSURE
+else
+  level=$(sysctl -n kern.memorystatus_vm_pressure_level)
+fi
+if [ -n "${MEMWATCH_SWAP_MB:-}" ]; then
+  swap_mb=$MEMWATCH_SWAP_MB
+else
+  swap_mb=$(sysctl -n vm.swapusage | sed -n 's/.*used = \([0-9]*\)[.0-9]*M.*/\1/p')
+fi
+case $level in
+  2) name=warn ;;
+  4) name=critical ;;
+  *) name=$level ;;
+esac
+
+post() {
+  # $1 title, $2 priority, $3 tags, $4 message; prints a POST line in dry-run mode
+  if [ "${MEMWATCH_DRY:-0}" = 1 ]; then
+    echo "POST|$1|$2|$4"
+    rc=0
+  else
+    /usr/bin/curl -fsS -m 10 -H "Title: $1" -H "Priority: $2" -H "Tags: $3" -d "$4" "$url" >/dev/null
+    rc=$?
+  fi
+  if [ $rc -eq 0 ]; then res=ok; else res=failed; fi
+  echo "$(date '+%F %T') $1: $4 ($res)"
+  return $rc
+}
+
+if [ "${1:-}" = --test ]; then
+  post "aspen-memwatch: test" low test_tube "installed; pressure level $level, swap $swap_mb MB"
+  exit $?
+fi
+
+mkdir -p "$state_dir"
+state_file=$state_dir/state
+P=0
+S=0
+if [ -f "$state_file" ]; then
+  read -r P S < "$state_file"
+fi
+P=${P:-0}
+S=${S:-0}
+
+if [ "$level" -ge 2 ] && [ "$P" = 0 ]; then
+  if post "aspen memory pressure: $name" high warning "macOS memory pressure is $name; swap $swap_mb MB used"; then
+    P=1
+  fi
+fi
+if [ "$level" -eq 1 ] && [ "$P" = 1 ]; then
+  if post "aspen memory pressure: normal" default white_check_mark "back to normal; swap $swap_mb MB used"; then
+    P=0
+  fi
+fi
+
+if [ "$swap_mb" -ge "$SWAP_ALERT_MB" ] && [ "$S" = 0 ]; then
+  if post "aspen swap: $swap_mb MB" high warning "swap use reached $swap_mb MB (alert at $SWAP_ALERT_MB MB)"; then
+    S=1
+  fi
+fi
+if [ "$swap_mb" -lt "$SWAP_CLEAR_MB" ] && [ "$S" = 1 ]; then
+  if post "aspen swap: $swap_mb MB" default white_check_mark "swap use back under $SWAP_CLEAR_MB MB"; then
+    S=0
+  fi
+fi
+
+printf '%s %s\n' "$P" "$S" > "$state_file.tmp" && mv "$state_file.tmp" "$state_file"
+exit 0
