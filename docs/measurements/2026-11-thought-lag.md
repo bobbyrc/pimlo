@@ -198,3 +198,63 @@ Recommended order: F1 and F2, which address the main cause; then F4, a tiny bug 
 F3 is optional. F1, F3 and F4 touch files that turn-speed holds until its PR B merges. F2 can go
 first through `prompts.py` or the admin editor. To measure a fix, rerun steps 1, 3 and 6 for
 12 minutes and compare the near-copy rate and the stale dialogue claims.
+
+## After the fixes (PR #20, deployed 2026-11-09 21:30:10, service restarted 21:30:28)
+
+PR #20 shipped F1, F2, F4 and F5a; F3 was dropped by the owner.
+- F1: the recent-turn lines no longer carry the old thoughts.
+- F2: the recent-turns heading says those were earlier screens, and the closing line asks for the
+  thought to be about this screen.
+- F4: unless the notebook holds a fast question, every turn waits for the settle.
+- F5a: the header says "Thinking" only while a turn is in flight, and the thought is captioned
+  "Last thought", followed by its age while a turn is in flight.
+
+The same 12-minute read-only sample was taken from 21:30:54 to 21:42:54, giving 194 paired turns.
+The commands are the same as above, with the new cut point 1794277810 (the deploy; no events fall between it and the restart):
+
+```sh
+docs/measurements/thought_lag_sample.sh <after dir> 720
+python3 docs/measurements/thought_lag_copying.py <after dir>/events.jsonl 1794265080 1794272057 1794277810
+python3 docs/measurements/thought_lag_before_after.py <after dir>/events.jsonl 1794265080 1794272057 1794277810
+uv run python docs/measurements/thought_lag_pairs.py <after dir>
+uv run python docs/measurements/thought_lag_stale.py <after dir>
+```
+
+| | Before: 19:54–21:30 (events) | Before: 19:54–20:11 (first sample; screens 19:59–20:11) | After: 21:30–21:43 |
+|---|---|---|---|
+| Finished turns | 1,254 | 160 | 200 |
+| Near-copy of one of the previous 6 thoughts | 42% | 39% | **2%** |
+| Says "still stuck/in" | 24% | 59% | **0%** |
+| Thought claims a dialogue with no text box on screen | — | 90 of 120 (75%) | **45 of 194 (23%)** |
+| Thoughts that claim a dialogue / screens with a text box | — | 106 / 16 of 120 | 58 / 16 of 194 |
+| Median thought length | 158 chars | 156.5 chars | 147.5 chars |
+| Turns that sent no presses | 21% | 23% | 14% |
+| Median model latency | 4.0 s | 5.0 s | 3.3 s |
+
+- **Copying is gone.** Near-copies fell from about 40% to 2%. The model no longer sees its old
+  thoughts, so it cannot repeat them.
+- **The dialogue mismatch fell from 75% to 23%,** but this number depends on the game situation.
+  Both samples were taken while pimlo was stuck in the same building, and in the after-sample a
+  menu was often open. Some of the remaining mismatches are vision misreads, not lag. For example,
+  at 21:37:31 (#104) the thought describes "a gray wall with four windows" while a menu covers half
+  the screen. The copy rate is the cleaner measure.
+- **No-press turns did not rise** (21–23% before, 14% after). Whether the thought names a press in
+  those turns was not measured.
+- **The stream shows the new labels.** A stream frame at 21:37:35 shows "THINKING" over
+  "LAST THOUGHT 1 s ago".
+
+**Checking F4 (settle).** turn-speed PR B (#18) starts a turn's presses while the reply is still
+streaming, so a `turn` event no longer marks when its presses were queued. A short gap between a
+`turn` event and the next `turn_start` no longer means the settle was skipped, and the "stuck, no
+settle" label of `thought_lag_triggers.py` is only meaningful for runs before PR B. After the
+deploy, 38 turn starts came within 0.1 s of a `turn` event that had presses, and 6 more within
+0.4 s.
+
+The code rules out a skipped settle. When the notebook holds no fast question, `Bot._want_turn`
+returns `_settled(obs)` after the failure backoff check, and nothing else. apple's notebook held no
+fast question, and the sample has no `fast` or `handback` events.
+
+The screens agree:
+- 31 of those 38 starts had "screen changed: yes" (82%). Among the other 134 turn starts that
+  followed a turn with presses, 104 did (78%).
+- Before F4, 5 of the 6 stuck-flag starts on 17:58–19:54 had "screen changed: no".
