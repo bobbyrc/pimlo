@@ -566,7 +566,8 @@ class Bot:
         self._handed_back = False
         buttons = [label(p) for p in d.presses]
         notebook_ops = [describe_op(o) for o in d.ops]
-        self._turns.append(Turn(d.thought, buttons, d.expect, None, notebook_ops, self.notebook.goal or ""))
+        applied = [s for s, ok in zip(notebook_ops, self.notebook.last_applied) if ok]  # refused ops shown back got copied forward
+        self._turns.append(Turn(d.thought, buttons, d.expect, None, applied, self.notebook.goal or ""))
         self.stuck.on_turn(self.notebook.goal or "")
         if inflight:  # delivered: after a restart, operator lines up to this time are no longer pending
             self._append_chat_line({"t": time.time(), "from": "delivered", "upto": max(e["t"] for e in inflight)})

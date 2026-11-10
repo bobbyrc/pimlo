@@ -30,6 +30,11 @@ _NAME = re.compile(r"[a-z_][a-z0-9_]*")
 _HEX = re.compile(r"[0-9a-fA-F]{1,4}")
 MAX_ADDS = 2  # new entries per apply() call; duplicate adds do not count
 PROTECTED = 5  # the newest entries enforce_cap keeps while any older one remains
+TOMBSTONES = 32  # removed entries remembered, so a vote or edit on a gone id gets a useful answer
+HALVE_EVERY = 100  # halve_votes() acts at most once per this many apply() calls (turns)
+REPEAT_TURNS = 100  # an add on the same topic as an entry voted out this recently gets a reminder
+_ID_IN_TEXT = re.compile(r"\b[blp]\d+\b")  # an entry id cited inside text or evidence; used for feedback only, never to refuse
+_ID = re.compile(r"([blp])(\d+)")
 
 
 def _tokens(text: str) -> set[str]:
@@ -65,6 +70,10 @@ def _topic_similarity(a: str, b: str) -> float:
 def _short(v, n: int = 60) -> str:
     s = " ".join(str(v).split())
     return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def _ago(n: int) -> str:
+    return "this turn" if n == 0 else "1 turn ago" if n == 1 else f"{n} turns ago"
 
 
 def describe_op(op) -> str:
@@ -111,6 +120,16 @@ class Entry:
     votes: int
     created: float
     confirmed: float
+
+
+@dataclass
+class Tombstone:
+    id: str
+    kind: str
+    text: str        # the entry's full final text
+    how: str         # "voted out" | "forgotten" | "merged" | "dropped"
+    into: str | None # the id it was merged into (only for "merged")
+    turn: int        # Notebook.turns when it was removed
 
 
 def parse_address(value) -> int:
@@ -176,26 +195,78 @@ class Notebook:
         self.fast: FastQuestion | None = None
         self._next = {p: 1 for p in KINDS.values()}
         self._new = 0  # new entries added by the current apply() call
+        self.turns = 0  # apply() calls so far
+        self._last_halve: int | None = None  # self.turns at the last halving that acted
+        self.tombstones: dict[str, Tombstone] = {}  # removed entries, oldest first, at most TOMBSTONES
+        self.last_applied: list[bool] = []  # per op of the latest apply(): True iff it changed the notebook
 
     def apply(self, ops: list[dict], now: float) -> list[str]:
         errors = []
         self._new = 0
+        self.turns += 1
+        self.last_applied = []
         for op in ops:
             try:
                 note = self._apply_one(op, now)
             except (ValueError, TemplateError, TypeError, KeyError, AttributeError) as e:
+                self.last_applied.append(False)
                 name = op.get("op") if isinstance(op, dict) else None
                 errors.append(f"{name or 'op'}: {e}")
             else:
+                self.last_applied.append(True)
                 if note:
                     errors.append(f"{op['op']}: {note}")
         return errors
 
+    def _bury(self, e: Entry, how: str, into: str | None = None) -> None:
+        self.tombstones[e.id] = Tombstone(e.id, e.kind, e.text, how, into, self.turns)
+        while len(self.tombstones) > TOMBSTONES:
+            del self.tombstones[next(iter(self.tombstones))]
+
     def _entry(self, eid: str) -> Entry:
-        if eid not in self.entries:
-            ids = ", ".join(list(self.entries)[:40]) or "none"
-            raise ValueError(f"no entry '{eid}' (merged or dropped?); current ids: {ids}")
-        return self.entries[eid]
+        if eid in self.entries:
+            return self.entries[eid]
+        ids = ", ".join(list(self.entries)[:40]) or "none"
+        tail = f"; current ids: {ids}"
+        t = self.tombstones.get(eid)
+        if t is not None:
+            if t.how == "merged" and t.into in self.entries:
+                msg = f"{eid} was merged into {t.into}; use {t.into}"
+            elif t.how == "merged":
+                msg = f"{eid} was merged into {t.into}, which is gone too"
+            elif t.how == "dropped":
+                msg = (f"{eid} was dropped {_ago(self.turns - t.turn)} to keep the notebook short "
+                       f"(it said: '{_short(t.text, 80)}'); re-add it only if this screen shows it holds")
+            else:
+                msg = (f"{eid} was {t.how} {_ago(self.turns - t.turn)} "
+                       f"(it said: '{_short(t.text, 80)}'); re-add it only if this screen shows it holds")
+        elif (m := _ID.fullmatch(eid)) and int(m.group(2)) >= self._next.get(m.group(1), 1):
+            msg = (f"no entry '{eid}': that id was never given out; "
+                   "an entry's id appears in your notebook after its add succeeds")
+        else:
+            msg = f"no entry '{eid}' (merged or dropped?)"
+        raise ValueError(msg + tail)
+
+    def _stale_ids_note(self, text: str, evidence: str) -> str | None:
+        """Feedback for ids cited in text or evidence that are no longer live. Never refuses the op."""
+        parts = []
+        for i in dict.fromkeys(_ID_IN_TEXT.findall(text + " " + evidence)):
+            if i in self.entries:
+                continue
+            t = self.tombstones.get(i)
+            if t is not None and t.how == "merged":
+                parts.append(f"{i} was merged into {t.into}")
+            elif t is not None and t.how == "dropped":
+                parts.append(f"{i} was dropped to keep the notebook short (it said: '{_short(t.text, 60)}')")
+            elif t is not None:
+                parts.append(f"{i} was {t.how} (it said: '{_short(t.text, 60)}')")
+            elif (m := _ID.fullmatch(i)) and int(m.group(2)) >= self._next.get(m.group(1), 1):
+                parts.append(f"{i} was never given out")
+            else:
+                parts.append(f"{i} is gone")
+        if not parts:
+            return None
+        return "you cited gone ids: " + "; ".join(parts) + ". Describe the thing itself instead of its id"
 
     def _apply_one(self, op, now: float) -> str | None:
         if not isinstance(op, dict):
@@ -211,11 +282,11 @@ class Notebook:
             dups = [e for e in self.entries.values() if e.kind == k and _is_duplicate(text, e.text)]
             best = max(dups, key=lambda e: _similar(text, e.text), default=None)
             if best is not None:  # re-adding is not a vote: the model must vote explicitly
-                return f"already known as {best.id}; not added again. Vote it +1 only if it held this turn"
+                raise ValueError(f"already known as {best.id}; not added again. Vote it +1 only if it held this turn")
             same = [e for e in self.entries.values() if e.kind == k and _topic_similarity(text, e.text) >= TOPIC]
             closest = max(same, key=lambda e: _topic_similarity(text, e.text), default=None)
             if closest is not None:  # a reworded copy of an entry: the model must edit that entry
-                return f"same topic as {closest.id}; not added. Edit {closest.id} to hold what you learned (one entry per topic), or vote it"
+                raise ValueError(f"same topic as {closest.id}; not added. Edit {closest.id} to hold what you learned (one entry per topic), or vote it")
             if self._new >= MAX_ADDS:
                 raise ValueError("at most 2 new entries per turn; vote, edit or merge existing ones instead")
             self._new += 1
@@ -223,6 +294,17 @@ class Notebook:
             eid = f"{prefix}{self._next[prefix]}"
             self._next[prefix] += 1
             self.entries[eid] = Entry(eid, k, text, evidence, 2, now, now)
+            notes = []
+            repeats = [t for t in self.tombstones.values() if t.how == "voted out" and t.kind == k
+                       and self.turns - t.turn <= REPEAT_TURNS and _topic_similarity(text, t.text) >= TOPIC]
+            if repeats:  # a reminder only: the add stands
+                t = max(repeats, key=lambda t: _topic_similarity(text, t.text))
+                notes.append(f"added as {eid}; it repeats {t.id}, which you voted out {_ago(self.turns - t.turn)} "
+                             f"(it said: '{_short(t.text, 80)}'). Keep it only if this screen shows it holds")
+            stale = self._stale_ids_note(text, evidence)
+            if stale:
+                notes.append(stale)
+            return "; ".join(notes) or None
         elif kind == "vote":
             e = self._entry(_str(op, "id"))
             delta = op.get("delta")
@@ -233,11 +315,13 @@ class Notebook:
             if step == 1:
                 e.confirmed = now
             if e.votes <= 0:
+                self._bury(e, "voted out")
                 del self.entries[e.id]
         elif kind == "edit":
             e = self._entry(_str(op, "id"))
             text, evidence = _str(op, "text"), _evidence(op)
             e.text, e.evidence, e.confirmed = text, evidence, now
+            return self._stale_ids_note(text, evidence)
         elif kind == "merge":
             ids = op.get("ids")
             if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
@@ -250,11 +334,15 @@ class Notebook:
             text, evidence = _str(op, "text"), _evidence(op)
             keep, *rest = entries
             for e in rest:
+                self._bury(e, "merged", keep.id)
                 del self.entries[e.id]
             keep.text, keep.evidence, keep.confirmed = text, evidence, now
             keep.votes = min(sum(e.votes for e in entries), VOTE_CAP)
+            return self._stale_ids_note(text, evidence)
         elif kind == "forget":
-            del self.entries[self._entry(_str(op, "id")).id]
+            e = self._entry(_str(op, "id"))
+            self._bury(e, "forgotten")
+            del self.entries[e.id]
         elif kind == "goal":
             self.goal = _str(op, "text")[:GOAL_MAX]
         elif kind == "routine":
@@ -324,16 +412,23 @@ class Notebook:
             by_age = sorted(self.entries.values(), key=lambda e: e.created)
             evictable = by_age[:-PROTECTED]  # the newest PROTECTED entries survive while older ones remain
             worst = min(evictable, key=lambda e: (e.votes, e.confirmed)) if evictable else by_age[0]
+            self._bury(worst, "dropped")
             del self.entries[worst.id]
             dropped.append(worst.id)
         return dropped
 
-    def halve_votes(self) -> None:
+    def halve_votes(self) -> bool:
         """A stuck escalation wears down the entries that led there: every entry except the PROTECTED
-        newest keeps half its votes, rounded down, and at least 1. Entries that still work are voted back up."""
+        newest keeps half its votes, rounded down, and at least 1. Entries that still work are voted back up.
+        It acts at most once per HALVE_EVERY turns, because stuck escalations come every few minutes and
+        halving on each one kept every entry at 1 vote."""
+        if self._last_halve is not None and self.turns - self._last_halve < HALVE_EVERY:
+            return False
         by_age = sorted(self.entries.values(), key=lambda e: e.created)
         for e in by_age[:-PROTECTED]:
             e.votes = max(1, e.votes // 2)
+        self._last_halve = self.turns
+        return True
 
     def save(self, path: Path) -> None:
         data = {
@@ -342,6 +437,8 @@ class Notebook:
             "routines": {n: [{"buttons": sorted(p.buttons), "hold": p.hold, "wait": p.wait} for p in ps]
                          for n, ps in self.routines.items()},
             "named": self.named, "fast": asdict(self.fast) if self.fast else None,
+            "turns": self.turns, "last_halve": self._last_halve,
+            "tombstones": [asdict(t) for t in self.tombstones.values()],
         }
         tmp = path.with_name(path.name + ".tmp")
         tmp.write_text(json.dumps(data))
@@ -359,4 +456,6 @@ class Notebook:
         n.routines = {k: [Press(frozenset(p["buttons"]), p["hold"], p["wait"]) for p in ps]
                       for k, ps in d["routines"].items()}
         n.fast = FastQuestion(**d["fast"]) if d["fast"] else None
+        n.turns, n._last_halve = d.get("turns", 0), d.get("last_halve")
+        n.tombstones = {t["id"]: Tombstone(**t) for t in d.get("tombstones", [])}
         return n
