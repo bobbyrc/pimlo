@@ -11,8 +11,8 @@ from pimlo.motion import MotionSummary
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
 from pimlo.planner_client import PlannerError, PlanResult
 from pimlo.buttons import Press
-from pimlo.slow_brain import (SCHEMA, SYSTEM, SlowDecision, TurnInput, SlowBrain, Turn, _PressWatcher, _is_no_reply,
-                             _press_counts, _top_level_fields, build_prompt, build_sections, normalise_keys, parse, serve_reads)
+from pimlo.slow_brain import (CUT_OFF_TAIL_CHARS, MAX_REPLY_TOKENS, SCHEMA, SYSTEM, SlowDecision, TurnInput, SlowBrain,
+                             Turn, _PressWatcher, _is_no_reply, _press_counts, _top_level_fields, build_prompt, build_sections, normalise_keys, parse, serve_reads)
 
 GAME_WORDS = re.compile(r"\b(pok[eé]mon|gym|trainer|route|badge|oak|pallet|red|blue|town|battle)\b", re.I)
 
@@ -88,12 +88,13 @@ class Fake:
     model = "?"
 
     def __init__(self, exc=None):
-        self.exc, self.calls, self.schemas = exc, [], []
+        self.exc, self.calls, self.schemas, self.max_tokens_seen = exc, [], [], []
 
-    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None, max_tokens=None):
         user = "\n\n".join(user) if isinstance(user, list) else user
         self.calls.append((self.model, reasoning))
         self.schemas.append(schema)
+        self.max_tokens_seen.append(max_tokens)
         if self.exc:
             raise self.exc
         return PlanResult({"thought": "x", "presses": []}, None, 1.5, 7, 9, None)
@@ -103,6 +104,12 @@ def test_failed_call_returns_empty_decision(tmp_path):
     d = SlowBrain(Fake(PlannerError("boom")), Settings(data_dir=tmp_path)).take_turn(inp(), False)
     assert d.presses == [] and any("boom" in p for p in d.problems)
     assert d.completion_tokens is None
+
+
+def test_turn_caps_reply_tokens(tmp_path):
+    fake = Fake()
+    SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(), False)
+    assert fake.max_tokens_seen == [MAX_REPLY_TOKENS] and MAX_REPLY_TOKENS == 1024
 
 
 def test_completion_tokens_filled(tmp_path):
@@ -281,7 +288,7 @@ class ReplyFake(Fake):
         super().__init__()
         self.reply = reply
 
-    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None, max_tokens=None):
         user = "\n\n".join(user) if isinstance(user, list) else user
         self.schemas.append(schema)
         return PlanResult({"thought": "x", "presses": [], "reply": self.reply}, None, 1.5, 7, 9, None)
@@ -366,7 +373,7 @@ def test_take_turn_passes_sections_as_a_list(tmp_path):
             super().__init__()
             self.users = []  # a shared list: take_turn calls a copy of the client
 
-        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None, max_tokens=None):
             self.users.append(user)
             return PlanResult({"thought": "x", "presses": []}, None, 1.5, 7, 9, None)
 
@@ -402,7 +409,7 @@ class StreamFake:
         self.reply, self.exc, self.cut = reply, exc, cut  # cut: prefix length to stop at before raising
         self.fed = 0
 
-    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None, max_tokens=None):
         end = self.cut if self.cut is not None else len(self.reply)
         for i in range(1, end + 1):
             self.fed = i
@@ -481,6 +488,35 @@ def test_cut_off_after_presses_keeps_them_and_reports_it(tmp_path):
     assert not any(p.startswith("planner call failed") for p in d.problems)
 
 
+def test_cut_off_reply_keeps_streamed_tail_in_answer(tmp_path):
+    cut = PRESS_REPLY.index('"expect"') + len('"expect": "mo')
+    fake = StreamFake(PRESS_REPLY, exc=PlannerError("boom"), cut=cut)
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(on_presses=lambda p: None), False)
+    assert d.answer["cut_off_tail"] == PRESS_REPLY[:cut]
+    assert d.answer["thought"] == "go" and "presses" in d.answer
+    assert not any(p.startswith("unknown field") for p in d.problems)  # parse() must get the plain partial, not cut_off_tail
+
+
+def test_runaway_tail_is_capped(tmp_path):
+    reply = '{"thought": "go", "presses": [{"buttons": ["UP"], "hold": 4}], "expect": "' + "x" * 5000
+    fake = StreamFake(reply, exc=PlannerError("reply hit the 1024-token limit"))
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(on_presses=lambda p: None), False)
+    assert len(d.answer["cut_off_tail"]) == CUT_OFF_TAIL_CHARS
+    assert d.answer["cut_off_tail"] == reply[-CUT_OFF_TAIL_CHARS:]
+    assert any("reply hit the 1024-token limit" in p for p in d.problems)
+
+
+def test_failed_call_keeps_streamed_tail(tmp_path):
+    text = '{"thought": "go", "presses": [{"butt'
+    d = SlowBrain(StreamFake(text, exc=PlannerError("boom")), Settings(data_dir=tmp_path)).take_turn(inp(), False)
+    assert d.answer == {"cut_off_tail": text}
+
+
+def test_failed_call_with_nothing_streamed_has_no_answer(tmp_path):
+    d = SlowBrain(StreamFake("", exc=PlannerError("boom")), Settings(data_dir=tmp_path)).take_turn(inp(), False)
+    assert d.answer is None
+
+
 def test_cut_off_before_presses_is_a_failed_call(tmp_path):
     fake = StreamFake('{"thought": "go", "presses": [{"butt', exc=PlannerError("boom"))
     handed = []
@@ -510,7 +546,7 @@ class RecordFake(Fake):
         super().__init__()
         self.data, self.users, self.systems = data, [], []
 
-    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None, max_tokens=None):
         self.users.append("\n\n".join(user) if isinstance(user, list) else user)
         self.systems.append(system)
         return PlanResult(self.data, None, 1.5, 7, 9, None)
@@ -661,7 +697,7 @@ def test_take_turn_movement_switch_default_off_then_on(tmp_path):
             super().__init__()
             self.users, self.systems = [], []
 
-        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None, max_tokens=None):
             self.users.append("\n\n".join(user) if isinstance(user, list) else user)
             self.systems.append(system)
             return super().complete_json(system, user, img, schema, reasoning, on_partial)
@@ -685,7 +721,7 @@ def test_take_turn_honours_rules_reminder_and_goal_staleness_switches(tmp_path):
             super().__init__()
             self.users = []  # shared with the copy take_turn makes of the client
 
-        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None, max_tokens=None):
             self.users.append("\n\n".join(user) if isinstance(user, list) else user)
             return super().complete_json(system, user, img, schema, reasoning, on_partial)
 
@@ -804,7 +840,7 @@ def test_take_turn_forced_explore_and_labels_switches_default_off_then_on(tmp_pa
             super().__init__()
             self.systems = []
 
-        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None, max_tokens=None):
             self.systems.append(system)
             return super().complete_json(system, user, img, schema, reasoning, on_partial)
 
@@ -839,7 +875,7 @@ def test_take_turn_repeat_presses_switch_strips_the_sentence(tmp_path):
             super().__init__()
             self.systems = []
 
-        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None, max_tokens=None):
             self.systems.append(system)
             return super().complete_json(system, user, img, schema, reasoning, on_partial)
 

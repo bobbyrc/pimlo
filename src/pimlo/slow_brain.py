@@ -28,6 +28,8 @@ from pimlo.runtime import FPS
 from pimlo.screen import grid_png
 
 MAX_READ_BYTES = 2048
+MAX_REPLY_TOKENS = 1024  # longest valid reply in 6,558 bench replies: 720 tokens; a runaway now stops at ~17 s, not the 180 s timeout
+CUT_OFF_TAIL_CHARS = 1000  # end of a cut-off reply's streamed text kept in the archived answer, to show what a runaway repeats
 MAX_RECENT_TURNS = 6
 PRESS_HISTORY_TURNS = 50  # recent turns kept for the press counts line
 GOAL_STALE_TRIPS = 3  # stuck trips under one goal topic before the turn prompt asks for a new goal (docs: fires at turn 35-126 in every live fixation stretch, later in productive goals)
@@ -154,7 +156,7 @@ class SlowDecision:
     expect: str = ""
     reply: str = ""  # answer to the operator, shown on stream and in the chat
     prompt: dict | None = None  # {"t": time the prompt was built, "system": str, "user": str}
-    answer: object = None  # the model's raw JSON answer (res.data); partial on a cut-off reply; None on failure
+    answer: object = None  # the model's raw JSON answer (res.data); on a cut-off reply the partial plus "cut_off_tail" (end of the streamed text); on failure {"cut_off_tail": ...} if anything streamed, else None
 
 
 def _turn_line(t: Turn, texts: dict[str, str]) -> str:
@@ -386,8 +388,10 @@ class _PressWatcher:
         self.items: list | None = None  # the complete "presses" array, once seen
         self.presses: list[Press] = []
         self.thought = ""
+        self.text = ""  # everything streamed so far
 
     def feed(self, text: str) -> None:
+        self.text = text
         if self.items is not None:
             return
         fields = normalise_keys(_top_level_fields(text), [])  # parse() reports the problems
@@ -510,7 +514,8 @@ class SlowBrain:
             schema = {**SCHEMA, "required": [*SCHEMA["required"], "reply"]}
         watcher = _PressWatcher(inp.notebook, inp.on_presses)
         try:
-            res = client.complete_json(system, sections, png, schema, reasoning="off", on_partial=watcher.feed)
+            res = client.complete_json(system, sections, png, schema, reasoning="off", on_partial=watcher.feed,
+                                       max_tokens=MAX_REPLY_TOKENS)
         except PlannerError as e:
             if watcher.presses:  # already handed to the bot: report the cut-off as feedback, keep the presses
                 partial = {"thought": watcher.thought, "presses": watcher.items}
@@ -518,10 +523,11 @@ class SlowBrain:
                 d.model = model
                 d.problems = [*prompt_problems, *d.problems,
                               f"your reply was cut off after its presses ({e}); the rest of it was lost"]
-                d.prompt, d.answer = prompt, partial
+                d.prompt, d.answer = prompt, {**partial, "cut_off_tail": watcher.text[-CUT_OFF_TAIL_CHARS:]}
                 return d
             return SlowDecision("", [], [], [], [*prompt_problems, f"planner call failed: {e}"], model, 0.0, None, None,
-                                prompt=prompt)
+                                prompt=prompt,
+                                answer={"cut_off_tail": watcher.text[-CUT_OFF_TAIL_CHARS:]} if watcher.text else None)
         d = parse(res.data, inp.notebook, BUTTONS)
         d.prompt, d.answer = prompt, res.data
         # a reply only answers a new operator message; junk replies crowded out the operator's directions

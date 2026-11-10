@@ -166,8 +166,11 @@ class PlannerClient:
                 msg = json.loads(raw)
                 message = msg["choices"][0]["message"]
                 content = message["content"]
+                finish_reason = msg["choices"][0].get("finish_reason")
             except (ValueError, KeyError, IndexError, TypeError) as e:
                 raise PlannerError(f"malformed planner response: {e!r}") from e
+            if finish_reason == "length":
+                raise PlannerError(f"reply hit the {max_tokens}-token limit")
             usage = msg.get("usage") or {}
             timings = msg.get("timings") or {}  # llama-server extension
             return _plan_result(content, message.get("reasoning_content"), latency_s, usage, timings)
@@ -177,6 +180,7 @@ class PlannerClient:
         reasoning_pieces: list[str] = []
         usage: dict = {}
         timings: dict = {}
+        finish: list[str] = []
 
         def on_line(line: bytes) -> None:
             line = line.strip()
@@ -203,6 +207,8 @@ class PlannerClient:
             for item in choices:
                 if not isinstance(item, dict):
                     raise PlannerError("malformed stream chunk")
+                if isinstance(item.get("finish_reason"), str):
+                    finish.append(item["finish_reason"])
                 delta = item.get("delta") or {}
                 if not isinstance(delta, dict):
                     raise PlannerError("malformed stream chunk")
@@ -215,6 +221,8 @@ class PlannerClient:
         start = time.monotonic()
         self._post(json.dumps(body).encode(), headers, start + self.timeout_s, on_line)
         latency_s = time.monotonic() - start
+        if "length" in finish:  # the server stopped at max_tokens: the JSON is incomplete
+            raise PlannerError(f"reply hit the {max_tokens}-token limit")
         return _plan_result(
             "".join(pieces), "".join(reasoning_pieces) or None, latency_s, usage, timings
         )
