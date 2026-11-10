@@ -14,10 +14,19 @@ from dataclasses import dataclass
 import numpy as np
 from types import MappingProxyType
 
-from pimlo.buttons import Press
+from pimlo.buttons import REPEAT_SETTLE, Press
 from pimlo.memory import REGIONS, snapshot_memory
 
 FPS = 59.7275
+
+
+class _Repeat:
+    """One repeated press in the queue: its reference screen and where it started."""
+
+    def __init__(self, press: Press):
+        self.press = press
+        self.ref: np.ndarray | None = None  # screen before the current repetition
+        self.start = -1  # frame_no of the press's first frame
 
 
 class GameLoopError(RuntimeError):
@@ -41,9 +50,11 @@ class GameLoop:
         self.audio_sink = audio_sink
         self.thread_ident: int | None = None
         self._lock = threading.Lock()
-        # (buttons, (source, press) on a press's first frame else None)
-        self._queue: deque[tuple[frozenset[str], tuple[str, Press] | None]] = deque()
+        # (buttons, (source, press) on a press's first frame else None, _Repeat or None,
+        #  repetition number on a repeat's last frame else 0)
+        self._queue: deque[tuple[frozenset[str], tuple[str, Press] | None, _Repeat | None, int]] = deque()
         self._log: deque[tuple[int, str, Press]] = deque(maxlen=200)
+        self._repeat_log: deque[tuple[int, Press, int, str]] = deque(maxlen=200)
         self._requests: deque[tuple[Future, object]] = deque()
         self._stop = threading.Event()
         self._ready = threading.Event()
@@ -74,8 +85,17 @@ class GameLoop:
             p.validate(self.emu.buttons)
         items = []
         for p in presses:
-            frames = [p.buttons] * p.hold + [frozenset()] * p.wait
-            items += [(b, (source, p) if i == 0 else None) for i, b in enumerate(frames)]  # marker on the press's first frame
+            if p.repeat == 1:
+                frames = [p.buttons] * p.hold + [frozenset()] * p.wait
+                items += [(b, (source, p) if i == 0 else None, None, 0) for i, b in enumerate(frames)]  # marker on the press's first frame
+                continue
+            group = _Repeat(p)
+            rep = [p.buttons] * p.hold + [frozenset()] * max(p.wait, REPEAT_SETTLE)
+            for k in range(1, p.repeat + 1):
+                for i, b in enumerate(rep):
+                    first = (source, p) if k == 1 and i == 0 else None
+                    check = k if i == len(rep) - 1 else 0
+                    items.append((b, first, group, check))
         with self._lock:
             self._queue.extend(items)
 
@@ -95,6 +115,11 @@ class GameLoop:
     def pressed_log(self) -> list[tuple[int, str, Press]]:
         with self._lock:
             return list(self._log)
+
+    def repeat_log(self) -> list[tuple[int, Press, int, str]]:
+        """Finished repeats: (first frame_no, press, repetitions run, "unchanged" or "limit")."""
+        with self._lock:
+            return list(self._repeat_log)
 
     def request_snapshot(self) -> Future:
         return self._request(self.emu.snapshot)
@@ -146,6 +171,19 @@ class GameLoop:
                 fut.set_exception(self.error or RuntimeError("game loop not running"))
             self._ready.set()
 
+    def _check_repeat(self, group: _Repeat, k: int) -> None:
+        """After repetition k: stop if the screen did not change over it, or if it was the last one."""
+        cur = self.emu.frame()
+        same = np.array_equal(cur, group.ref)
+        if not same and k < group.press.repeat:
+            group.ref = np.array(cur)
+            return
+        with self._lock:
+            self._repeat_log.append((group.start, group.press, k, "unchanged" if same else "limit"))
+            if same:  # drop the repetitions that would only press again
+                while self._queue and self._queue[0][2] is group:
+                    self._queue.popleft()
+
     def _loop(self) -> None:
         self.thread_ident = threading.get_ident()
         frame_no = 0
@@ -156,9 +194,12 @@ class GameLoop:
         while not self._stop.is_set():
             self._serve_requests()
             with self._lock:
-                buttons, first = self._queue.popleft() if self._queue else (frozenset(), None)
+                buttons, first, group, check = self._queue.popleft() if self._queue else (frozenset(), None, None, 0)
                 if first:
                     self._log.append((frame_no, *first))
+            if group is not None and group.ref is None:
+                group.ref = np.array(self.emu.frame())  # copy, before this repetition moves the screen
+                group.start = frame_no
             self.emu.step(buttons)
             if self.audio_sink is not None:
                 try:
@@ -167,6 +208,8 @@ class GameLoop:
                     self.audio_sink = None  # stream audio must never stop the game
                     logging.getLogger(__name__).exception("audio_sink_failed")
             frame_no += 1
+            if check:
+                self._check_repeat(group, check)
             self._publish(frame_no)
             if self.realtime:
                 deadline += step

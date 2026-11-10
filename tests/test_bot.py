@@ -16,7 +16,8 @@ import pytest
 
 from pimlo.affordances import Affordances
 from pimlo.bot import SETTLE_FRAMES, Bot, _fmt
-from pimlo.buttons import Press
+from pimlo import run_settings
+from pimlo.buttons import Press, repeat_note
 from pimlo.fast_brain import FastQuestion
 from pimlo.fast_loop import FastOutcome
 from pimlo.runtime import GameLoopError
@@ -1621,3 +1622,40 @@ def test_rotation_while_history_is_stalled_does_not_block_the_bot(tmp_path, monk
 def test_actions_history_shows_wait_only_press_as_wait():
     assert _fmt(Press(frozenset(), 0, 30), "slow") == "wait 30 (slow)"
     assert _fmt(Press(frozenset({"B", "UP"}), 8, 4), "fast") == "B+UP hold 8 wait 4 (fast)"
+
+
+REPEAT = Press(frozenset({"UP"}), 2, 0, 4)  # FakeEmu's buttons are A, B, UP
+
+
+def test_repeat_press_is_shown_as_xn_and_its_outcome_reaches_the_next_turns(tmp_path):
+    bot = Bot(FakeEmu(), OncePressBrain([REPEAT]), None, tmp_path, realtime=False)
+    brain = bot.slow_brain
+    t = run_bg(bot)
+    wait_until(lambda: [e["kind"] for e in _events_so_far(tmp_path)].count("turn_start") >= 3
+               and "repeat" in [e["kind"] for e in _events_so_far(tmp_path)])
+    stop_join(bot, t)
+    evs = events(tmp_path)
+    turn = next(e for e in evs if e["kind"] == "turn")
+    assert turn["buttons"] == ["UP x4"]
+    rep = next(e for e in evs if e["kind"] == "repeat")
+    assert rep["buttons"] == "UP" and rep["of"] == 4
+    # FakeEmu's screen never changes, so the repeat stops after its first repetition
+    assert (rep["ran"], rep["stopped"]) == (1, "unchanged")
+    note = repeat_note(REPEAT, 1, "unchanged")
+    assert brain.inputs[1].recent_turns[-1].repeats == (note,)
+    assert brain.inputs[2].recent_turns[-2].repeats == (note,)  # attached once, not repeated on later turns
+    assert brain.inputs[2].recent_turns[-1].repeats == ()
+
+
+def test_repeat_setting_off_runs_each_press_once(tmp_path):
+    run_settings.save(tmp_path, "repeat_presses", False)
+    emu = FakeEmu()
+    bot = Bot(emu, OncePressBrain([REPEAT]), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: emu.steps.count(frozenset({"UP"})) >= 2 and "turn" in kinds(tmp_path))
+    stop_join(bot, t)
+    turn = next(e for e in events(tmp_path) if e["kind"] == "turn")
+    assert turn["buttons"] == ["UP"]
+    assert "repeat" not in kinds(tmp_path)
+    assert emu.steps.count(frozenset({"UP"})) == 2  # hold 2, once
+    assert [press.repeat for _, _, press in bot.loop.pressed_log()] == [1]

@@ -29,7 +29,8 @@ from pimlo.screen import grid_png
 from pimlo.runtime import FPS, GameLoop, GameLoopError
 from pimlo.history import HistoryArchive
 from pimlo.screens import ScreenMemory, fingerprint
-from pimlo.buttons import describe, label
+from pimlo import run_settings
+from pimlo.buttons import Press, describe, label, repeat_note, shown
 from pimlo.notebook import Notebook, describe_op
 from pimlo.progress import ProgressCollector, load_probe
 from pimlo.slow_brain import PRESS_HISTORY_TURNS, TurnInput, Turn, serve_reads
@@ -101,6 +102,8 @@ class Bot:
         self._last_turn_sig: str | None = None
         self._recent: deque = deque(maxlen=20)
         self._turns: deque[Turn] = deque(maxlen=PRESS_HISTORY_TURNS)
+        self._last_repeat_frame = -1  # start frame_no of the newest repeat result already handled
+        self._repeat_notes: list[str] = []  # repeat outcomes not yet attached to a turn
         self._feedback: list[str] = []
         self._reads: list[tuple[int, int]] = []
         self._stuck_pending = False
@@ -407,6 +410,19 @@ class Bot:
             self._fresh = False
         if self._fresh and not new:
             self.stuck.on_progress()
+        self._poll_repeats()
+
+    def _poll_repeats(self) -> None:
+        for start, press, ran, stopped in self.loop.repeat_log():
+            if start > self._last_repeat_frame:
+                self._last_repeat_frame = start
+                self._repeat_notes.append(repeat_note(press, ran, stopped))
+                self._event("repeat", buttons=label(press), of=press.repeat, ran=ran, stopped=stopped)
+
+    def _repeat_allowed(self, presses: list[Press]) -> list[Press]:
+        if run_settings.load(self.run_dir)["repeat_presses"]:
+            return presses
+        return [dataclasses.replace(p, repeat=1) if p.repeat != 1 else p for p in presses]
 
     def _settled(self, obs) -> bool:
         """True once the press queue has been empty for SETTLE_FRAMES frames. Counting from the
@@ -437,7 +453,7 @@ class Bot:
             if self._early_started or self._discard_turn or self._paused or not presses:
                 continue
             self.loop.clear_queue()  # the answer replaces whatever was queued from an older screen
-            self.loop.submit(presses, "slow")
+            self.loop.submit(self._repeat_allowed(presses), "slow")
             self._idle_from = None
             self._early_started = True
 
@@ -502,6 +518,11 @@ class Bot:
         latest = "" if new else next((e["text"] for e in reversed(self._chat) if e["from"] == "operator"), "")
         if self._turns and self._turns[-1].screen_changed is None:  # the screen since that turn is now known
             self._turns[-1] = dataclasses.replace(self._turns[-1], screen_changed=screen_changed)
+        self._poll_repeats()  # outcomes that arrived since the last turn belong to the previous turn's presses
+        if self._repeat_notes:
+            if self._turns:
+                self._turns[-1] = dataclasses.replace(self._turns[-1], repeats=self._turns[-1].repeats + tuple(self._repeat_notes))
+            self._repeat_notes = []
         inp = TurnInput(
             obs=obs,
             previous_memory=self._prev_turn_memory,
@@ -580,12 +601,13 @@ class Bot:
                 self._event_quiet("notebook_save_failed", error=repr(e))
         self._feedback = d.problems + errors
         self._reads = d.reads
+        d.presses = self._repeat_allowed(d.presses)  # before the submit and the labels, so both match what runs
         if d.presses and not early_started:
             self.loop.clear_queue()  # the answer replaces whatever was queued from an older screen
             self.loop.submit(d.presses, "slow")
             self._idle_from = None
         self._handed_back = False
-        buttons = [label(p) for p in d.presses]
+        buttons = [shown(p) for p in d.presses]
         notebook_ops = [describe_op(o) for o in d.ops]
         applied = [s for s, ok in zip(notebook_ops, self.notebook.last_applied) if ok]  # refused ops shown back got copied forward
         self._turns.append(Turn(d.thought, buttons, d.expect, None, applied, self.notebook.goal or ""))

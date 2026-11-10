@@ -1,0 +1,101 @@
+# Move and see: image scale and repeat presses (2026-11-10)
+
+## Summary
+
+- Tonight's control benchmark (a fresh run, 2 h): 0 milestones, 1,863 turns, 215 steps. The bot
+  never left the starting room.
+- Two causes were suspected. Perception: the 9B model invents objects and misplaces its own
+  character on the grid. Movement: each press moves the character about one tile, so a long walk
+  takes many turns.
+- Two generic levers were tested. Image scale: keep the current 3x. It is a real gain over 1x, but
+  going to 5x does not measurably help. Repeat presses: a press can repeat until the screen stops
+  changing. Every move was exactly one tile, and the exact frame check gave no false stops, but
+  it only caught walls once the game's step animation had settled. Built, not yet measured in play.
+
+## 1. Image scale
+
+- Premise correction: the model already receives the frame upscaled 3x with nearest-neighbour
+  scaling (every pixel becomes a 3x3 block, no smoothing). `src/pimlo/screen.py` `grid_png`
+  (scale=3) makes an image of 480x432 with a grid line every 16 game pixels. It is not the raw
+  160x144 frame.
+- Method: 12 frames. Nine were rendered from saved states found in session scratchpads: the title
+  screen, the player's room (three states), the town (two), a lab with and without a dialogue box,
+  and a save menu. Three were turn frames from the control run's archive (turns 259, 336 and 900).
+  Four conditions: `1x_grid`, `3x_grid` (production), `5x_grid` and `3x_nogrid`.
+- Each frame and condition was one call to the slow model, `ternary-bonsai-2-9b` on aspen, with
+  thinking off. Each call asked the same three questions: is a text box or menu on screen? What
+  is the `[column,row]` cell of the character the player controls? What up to 8 objects are
+  visible? That is 48 calls, plus one dry run, run from 02:42 to 03:06 on 2026-11-10 with at least
+  30 s between calls. Aspen was also serving the night-bench treatment arm, so latencies are under
+  load.
+- Truth: the text box was marked by eye (true for 4 frames). The player cell is known from the
+  game: the player sprite is always drawn at the same screen position, column 4, row 4 (0-based,
+  pixels 64-79 by 60-75). That covers every frame that shows the player (10 of 12). "Lenient"
+  accepts row 3 or 4, because the sprite straddles the row line. This is analysis only. None of
+  it reaches a prompt.
+- Results:
+
+  | condition | text box correct | player cell exact | lenient | column correct | answers inventing an object | mean latency | prompt tokens |
+  |---|---|---|---|---|---|---|---|
+  | 1x_grid | 9/12 (75%) | 0/10 | 0/10 | 1/10 | 7/12 | 2.32 s | 173 |
+  | 3x_grid (prod) | 11/12 (92%) | 0/10 | 2/10 | 6/10 | 8/12 | 2.43 s | 363 |
+  | 5x_grid | 12/12 (100%) | 1/10 | 3/10 | 6/10 | 7/12 | 3.00 s | 703 |
+  | 3x_nogrid | 11/12 (92%) | 0/10 | 1/10 | 5/10 | 8/12 | 2.39 s | 363 |
+
+- "Inventing an object" was graded by hand: at least one listed object is not on screen. Examples
+  at 3x: "vending machine, piano, white cat" for a room with bookshelves and a table; "train car,
+  vending machines, white robot"; "spider"; "Pikachu". Without the grid: "toilet paper dispenser".
+  At 5x: "microwave", "floppy disk drive, security camera", "carton truck", "printer".
+- Findings:
+  - (a) 1x to 3x is a real gain. The text box goes from 75% to 92%, the column from 1/10 to 6/10,
+    and there are fewer wild scenes (a bedroom described as "white truck, traffic light"). The
+    production setting already has it.
+  - (b) 5x differs from 3x by one frame on each measure. At n=12 that is noise. It costs +0.6 s
+    (+24%) latency and +340 prompt tokens per call.
+  - (c) Object invention and self-placement do not improve with resolution. The column is right
+    about 60% of the time at 3x and 5x, and rows are mostly off by one. 7 to 8 of 12 answers
+    invent objects at every scale of 3x or more. That points at the model's capability, not at
+    the pixels.
+  - (d) The grid neither helps nor hurts measurably.
+- Decision (coordinator, 2026-11-10): keep 3x. No `image_scale` setting.
+- Rerun (the frames folder is a scratchpad path, so pass `--frames` to point at your own 12 PNGs
+  with the same ids):
+
+  ```
+  uv run python docs/measurements/move_and_see_scale.py --out results.jsonl
+  uv run python docs/measurements/move_and_see_scale.py --score results.jsonl
+  ```
+
+## 2. Repeat presses
+
+- Question: can "repeat a press until the screen stops changing" detect walls? It would use the
+  same exact frame comparison the harness already uses for "screen changed".
+- Method: an offline emulator run with no model. There were 4 saved states (2 in the player's
+  house, 2 in town), 4 directions and 5 press shapes (hold frames / wait frames: 8/0, 8/8, 16/0,
+  16/8, 8/16), each repeated 10 times. That is 800 repeats. The player's position was read from
+  RAM, for analysis only. Each repeat's last frame was compared exactly with the previous
+  repeat's frame.
+- Results:
+  - Every move was exactly 1 tile.
+  - False stops (the player moved but the frame was identical): 0 of 222.
+  - Checked right after the press, most blocked repeats were missed. Hold 8, wait 0 caught 3 of
+    122, because the step animation was still running.
+  - With 16 idle frames before the check, indoors caught 310 of 310 blocked repeats. Outdoors it
+    caught 165 of 260, because animated tiles keep changing pixels. A missed stop only costs time
+    (up to N bumps).
+  - The 64-bit fingerprint (the screen memory hash) was not usable as the test. Blocked repeats
+    differed by 0 to 25 bits, and moves by 1 to 40 bits, so the two ranges overlap.
+- Design (approved): a press may carry `"repeat": N` (1 to 16). Each repetition holds the buttons,
+  then waits at least 16 idle frames (or its own wait, if longer). After each repetition, the game
+  thread compares the full frame with the frame before that repetition, and stops early when they
+  are identical. The next turn's history says how many repetitions ran and why they stopped. An
+  event `repeat` records each one. The whole feature sits behind the per-run switch
+  `repeat_presses` (default on). The stuck flag counts a repeat press once. The affordance key
+  ignores the repeat count.
+- Rerun (needs the saved states named in the script, which are scratchpad paths):
+
+  ```
+  uv run python docs/measurements/move_and_see_repeat.py --out repeat.jsonl
+  ```
+
+- Not yet measured: the effect on play. Night-bench ARM3 is planned for that.

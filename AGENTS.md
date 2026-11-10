@@ -27,7 +27,9 @@ disagree, the spec wins and this file should be fixed.
    action memory (for each screen fingerprint, what each turn's set of presses led to there: a new
    screen, another seen screen, a change on the same screen, or nothing; the prompt line also lists
    the buttons not pressed there yet; approved 2026-11-09 under the owner's overnight mandate,
-   toggleable). Anything else that helps the bot needs the owner's approval.
+   toggleable), repeat presses (a press may carry `"repeat": N`, run until a repetition leaves the
+   screen unchanged; approved 2026-11-10 under the overnight mandate, behind the run setting
+   `repeat_presses`). Anything else that helps the bot needs the owner's approval.
 7. **Models:** Bonsai 2 9B is the default slow brain. The 27B is the escalation model, used when the
    bot is stuck twice in a row and on every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
    The admin page hot-swaps models per role without a restart.
@@ -79,6 +81,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     - turns: `turn_start, turn, turn_failed, turn_discarded, escalate` (escalate has `reason` when it is `operator`);
     - fast layer: `fast, handback`;
     - stuck flag and notebook: `stuck, notebook_drop`;
+    - repeat presses: `repeat` (`buttons`, `of`, `ran`, `stopped`: unchanged|limit; one per repeat press, logged when it ends).
     - admin commands: `command, command_failed, paused, resumed_play, run_switch, prompt_edit,
       setting` (`prompt_edit` has `id` and `action` set|reset; `setting` has `name` and `value`,
       one per flip of a per-run switch; both logged only, never shown on stream);
@@ -144,6 +147,12 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   only while the notebook holds a fast question do those triggers skip it. Games take 5-25 frames to
   show a press, so a screenshot taken at once showed the pre-press screen and the bot saw each menu
   toggle a turn late.
+- **Repeat presses** (`buttons.REPEAT_SETTLE`, 16): each repetition waits at least 16 idle frames
+  before the exact frame check, whatever its own wait. Checked at once, a step still animating hid
+  119 of 122 walls; with the settle, indoors caught every wall and outdoors 165 of 260 (animated
+  tiles; a miss only costs time). The press is logged once (stuck flag counts it as one press; the
+  affordance key is the plain label). Exact equality never gave a false stop in 222 moves
+  (`docs/measurements/2026-11-move-and-see.md`).
 - **Stuck flag progress and goal age** (owner-approved 2026-11-09): progress is a turn screen not
   seen before by fingerprint (`screens.py`: difference hash, same screen within 4 bits, kept in
   `runs/<id>/screens.json`), or a change in a named byte. An exact hash of every frame counted
@@ -185,13 +194,14 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - If the current run's game isn't playable (missing ROM) or the pointer is broken, startup falls
     back to the newest playable run. Never let it crash-loop.
   - The run that is playing can't be archived.
-  - Per-run switches live in `runs/<id>/settings.json`. There are four: `memory_diffs` (default
+  - Per-run switches live in `runs/<id>/settings.json`. There are five: `memory_diffs` (default
     on: the turn prompt lists the memory bytes that changed) and `affordances` (default on: the
     turn prompt shows the "On this screen before" line; when off, the brief's sentences about it
     are removed too, `brief.AFFORDANCE_TEXT`; recording continues while it is off),
     `rules_reminder` (default off: new screens quote the brief's RULES; a 10-vs-10 replay of the
     naming turn showed no effect, `docs/measurements/2026-11-focus-shift.md`) and `goal_staleness`
-    (default on: the stale-goal line). The admin
+    (default on: the stale-goal line) and `repeat_presses` (default on: a press may carry
+    `repeat`; see the repeat-presses gotcha). The admin
     page writes it (`POST /settings`) and every turn reads it, so a flip applies from the next
     turn; when off, the brief's sentences about the memory list are reworded too
     (`brief.MEMORY_DIFF_TEXT`).
@@ -235,3 +245,4 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | Whether a change helped play | `docs/measurements/2026-11-memory-tools.md`, `2026-11-operator-chat.md` (method: 16-min windows, screenshots every 2 min) |
 | Repetition, stuck trips by cause, 27B use | `docs/measurements/memory_tools.py thoughts`, `2026-11-memory-tools-2.md` |
 | What each press did on a screen | `src/pimlo/affordances.py`, `runs/<id>/affordances.json`, `docs/measurements/2026-11-affordances.md` |
+| Image scale, repeat presses | `docs/measurements/2026-11-move-and-see.md` |

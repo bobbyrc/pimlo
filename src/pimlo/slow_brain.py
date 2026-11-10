@@ -15,7 +15,7 @@ from pathlib import Path
 from pimlo import prompts, run_settings
 from pimlo.screens import Visit, prompt_line
 from pimlo.affordances import ActionStats, prompt_line as affordance_line
-from pimlo.brief import RULES_FALLBACK, player_brief, rules_section, without_affordances, without_memory_diffs
+from pimlo.brief import RULES_FALLBACK, player_brief, rules_section, without_affordances, without_memory_diffs, without_repeat
 from pimlo.buttons import Press
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook, _press, parse_address
@@ -45,6 +45,7 @@ SCHEMA = {
                     "buttons": {"type": "array", "items": {"type": "string", "enum": ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START", "SELECT"]}},
                     "hold": {"type": "integer"},
                     "wait": {"type": "integer"},
+                    "repeat": {"type": "integer"},
                 }, "required": ["buttons"]},
                 {"type": "object", "properties": {"wait": {"type": "integer"}}, "required": ["wait"]},
                 {"type": "object", "properties": {"routine": {"type": "string"}}, "required": ["routine"]},
@@ -74,6 +75,7 @@ class Turn:
     screen_changed: bool | None  # did the screen change before the next turn? None = not known yet
     notebook: list[str]  # describe_op strings of the ops sent that turn
     goal: str = ""  # the notebook goal after this turn's ops
+    repeats: tuple[str, ...] = ()  # repeat outcomes of this turn's presses (buttons.repeat_note), filled in at the next turn
 
 
 @dataclass
@@ -122,9 +124,12 @@ def _turn_line(t: Turn, texts: dict[str, str]) -> str:
         return " ".join(s.split())[:n]  # one line per turn, whatever the model wrote
 
     changed = {True: "yes", False: "no", None: "not yet"}[t.screen_changed]
+    pressed = ", ".join(t.buttons) or "-"
+    if t.repeats:
+        pressed += " (" + "; ".join(t.repeats) + ")"
     # old thought left out: the model copied it instead of reading the screen (docs/measurements/2026-11-thought-lag.md)
     return prompts.fill(texts["turn_line"], {
-        "pressed": ", ".join(t.buttons) or "-",
+        "pressed": pressed,
         "expected": clip(t.expect, 120) or "-",
         "changed": changed,
         "notebook": "; ".join(t.notebook) or "-",
@@ -387,6 +392,8 @@ class SlowBrain:
             system = without_memory_diffs(system)
         if not affordances:
             system = without_affordances(system)
+        if not settings["repeat_presses"]:
+            system = without_repeat(system)
         sections = build_sections(inp, texts, memory_diffs, affordances, rules_reminder, goal_staleness)
         text = "\n\n".join(sections)
         prompt = {"t": time.time(), "system": system, "user": text}

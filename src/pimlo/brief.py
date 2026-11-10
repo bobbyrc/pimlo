@@ -16,6 +16,15 @@ _AFFORDANCE_SENTENCE = (
     "for example when it came too early."
 )
 
+# The sentence the repeat switch (run setting repeat_presses) adds under CONTROLS and removes again.
+_REPEAT_SENTENCE = (
+    'A press can also repeat: {"buttons": ["RIGHT"], "repeat": 8} runs that press up to 8 times in a row (repeat is 1-16). '
+    "After each time the game gets at least 16 frames to settle, and the repeats stop early as soon as one leaves the "
+    "screen exactly as it was, for example when something blocks the way or a list ends. Your next turn says how many "
+    "ran and why they stopped. Something on screen that moves or animates by itself keeps the screen changing, so then "
+    "the repeats run to the end."
+)
+
 PLAYER = """You are pimlo, an AI playing a video game on an emulator, live on stream. Your goal is to beat the game: make as much progress as you can, and keep going. Nobody will tell you anything about this game: not its name, its rules or its controls. You learn it by playing, watching what happens, and keeping your own notebook.
 
 Each turn you get the current screen (with a faint grid every 16 pixels so you can point at places), your notebook, your last actions, whether the screen changed since your last turn, whether you have seen this screen before and how often, what your presses did on this screen before, the memory bytes that changed, the results of any memory reads you asked for, and any problems with your last answer. The game keeps running while you think.
@@ -26,6 +35,7 @@ Find out what you control: press one direction and watch what moves, or what the
 A press is {"buttons": ["A"], "hold": 8, "wait": 4}. Buttons listed together are pressed at the same time. A game may act on only one of several buttons pressed together: before you rely on a combination, compare it with each of its buttons pressed alone. The game runs at {fps} frames per second: hold is how many frames the buttons stay down (1-60; about 8 is a tap, longer keeps something going), and wait is how many frames to pause before the next press (0-120). Both are optional: hold defaults to 8 and wait to 0. To do nothing this turn, send a press with only "wait", like {"wait": 30}.
 Send up to 12 presses per turn in "presses"; they run in order. {"routine": "name"} in place of a press runs a routine you saved. Your next screen is taken about half a second after your last press ends.
 Thinking is slow and pressing is fast: each turn costs you several seconds, while a tap takes a fraction of a second. Once you know what a press does, you can send in one turn all the presses you are sure of, for example several steps in a direction you have already tested, or several presses to go through text. Keep to one press per turn while you are still testing what a press does.
+""" + _REPEAT_SENTENCE + """
 The game may ignore presses while it is busy, for example while something on screen is still moving or changing. A press that seemed to do nothing may simply have come too early.
 
 EVIDENCE
@@ -77,6 +87,12 @@ AFFORDANCE_TEXT: tuple[tuple[str, str], ...] = (
     ("\n" + _AFFORDANCE_SENTENCE, ""),
 )
 
+# The brief's sentence about repeated presses, with its replacement for when the owner turns the repeat switch
+# off on the admin page (run setting repeat_presses).
+REPEAT_TEXT: tuple[tuple[str, str], ...] = (
+    ("\n" + _REPEAT_SENTENCE, ""),
+)
+
 _FAST = """You are pimlo, an AI playing a video game on an emulator. Your goal is to beat the game: make as much progress as you can. Nobody will tell you the rules; you learn by trying things and watching the screen. Each turn you see the current screen and your recent buttons, each marked with whether the screen changed after it. Pick the single next button: {buttons}, each pressed briefly, or NONE to wait. If a button did not change the screen, try a different one. Reply in JSON."""
 
 
@@ -98,6 +114,15 @@ def without_affordances(brief: str) -> str:
     # shortcut: matches the default sentences exactly, as without_memory_diffs does; upgrade to placeholders
     # if the brief is ever overridden while the line is off.
     for on, off in AFFORDANCE_TEXT:
+        brief = brief.replace(on, off)
+    return brief
+
+
+def without_repeat(brief: str) -> str:
+    """The brief with the repeat paragraph removed (REPEAT_TEXT)."""
+    # shortcut: matches the default sentence exactly, as without_affordances does; upgrade to placeholders
+    # if the brief is ever overridden while the switch is off.
+    for on, off in REPEAT_TEXT:
         brief = brief.replace(on, off)
     return brief
 

@@ -172,17 +172,25 @@ def _press(d) -> Press:
     if not isinstance(d, dict):
         raise ValueError(f"bad press {d!r}")
     buttons, hold, wait = d.get("buttons", []), d.get("hold", 8), d.get("wait", 0)
+    repeat = d.get("repeat", 1)
     if not isinstance(buttons, list) or not all(isinstance(b, str) for b in buttons) or not all(
-        isinstance(x, int) and not isinstance(x, bool) for x in (hold, wait)
+        isinstance(x, int) and not isinstance(x, bool) for x in (hold, wait, repeat)
     ):
         raise ValueError(f"bad press {d!r}")
     if not buttons:  # no buttons: the press only waits, so hold is ignored
         if wait == 0:
             raise ValueError(f"{NO_PRESS} (got {d!r})")
         hold = 0
-    p = Press(frozenset(buttons), hold, wait)
+    p = Press(frozenset(buttons), hold, wait, repeat)
     p.validate(BUTTONS)
     return p
+
+
+def _press_dict(p: Press) -> dict:
+    d = {"buttons": sorted(p.buttons), "hold": p.hold, "wait": p.wait}
+    if p.repeat > 1:  # only written when it repeats, so older readers see the same shape
+        d["repeat"] = p.repeat
+    return d
 
 
 class Notebook:
@@ -434,8 +442,7 @@ class Notebook:
         data = {
             "cap_chars": self.cap_chars, "goal": self.goal, "next": self._next,
             "entries": [asdict(e) for e in self.entries.values()],
-            "routines": {n: [{"buttons": sorted(p.buttons), "hold": p.hold, "wait": p.wait} for p in ps]
-                         for n, ps in self.routines.items()},
+            "routines": {n: [_press_dict(p) for p in ps] for n, ps in self.routines.items()},
             "named": self.named, "fast": asdict(self.fast) if self.fast else None,
             "turns": self.turns, "last_halve": self._last_halve,
             "tombstones": [asdict(t) for t in self.tombstones.values()],
@@ -453,7 +460,7 @@ class Notebook:
         for e in n.entries.values():
             e.votes = min(e.votes, VOTE_CAP)
         # saved by save(); _press would reject routines saved under older press rules
-        n.routines = {k: [Press(frozenset(p["buttons"]), p["hold"], p["wait"]) for p in ps]
+        n.routines = {k: [Press(frozenset(p["buttons"]), p["hold"], p["wait"], p.get("repeat", 1)) for p in ps]
                       for k, ps in d["routines"].items()}
         n.fast = FastQuestion(**d["fast"]) if d["fast"] else None
         n.turns, n._last_halve = d.get("turns", 0), d.get("last_halve")

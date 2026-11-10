@@ -653,3 +653,43 @@ def test_take_turn_honours_rules_reminder_and_goal_staleness_switches(tmp_path):
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
     assert "Choices on a new screen" in rec.users[-1]
     assert "has not changed in" not in rec.users[-1]
+
+
+def test_turn_line_shows_repeat_outcomes_after_the_buttons():
+    t = _turn(0, buttons=["LEFT"], repeats=("LEFT x8 ran 3 of 8: the screen did not change after repeat 3, so it stopped",))
+    text, _ = build_prompt(inp(recent_turns=[t]))
+    assert ("- pressed: LEFT (LEFT x8 ran 3 of 8: the screen did not change after repeat 3, so it stopped) | "
+            "expected: expect 0 | screen changed after: yes | notebook: -") in text
+
+
+def test_turn_line_without_repeats_is_unchanged():
+    text, _ = build_prompt(inp(recent_turns=[_turn(0, buttons=["A", "B"])]))
+    assert "- pressed: A, B | expected: expect 0 | screen changed after: yes | notebook: -" in text
+
+
+def test_schema_press_allows_repeat_and_it_is_optional():
+    press = SCHEMA["properties"]["presses"]["items"]["anyOf"][0]
+    assert press["properties"]["repeat"] == {"type": "integer"}
+    assert "repeat" not in press["required"]
+    assert SCHEMA["properties"]["presses"]["items"]["anyOf"][1]["properties"].get("repeat") is None
+
+
+def test_take_turn_repeat_presses_switch_strips_the_sentence(tmp_path):
+    from pimlo import run_settings
+    from pimlo.brief import _REPEAT_SENTENCE
+
+    class SystemRecorder(Fake):
+        def __init__(self):
+            super().__init__()
+            self.systems = []
+
+        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+            self.systems.append(system)
+            return super().complete_json(system, user, img, schema, reasoning, on_partial)
+
+    rec = SystemRecorder()
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path), False)  # default on
+    assert _REPEAT_SENTENCE in rec.systems[-1]
+    run_settings.save(tmp_path, "repeat_presses", False)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path), False)
+    assert _REPEAT_SENTENCE not in rec.systems[-1] and '"repeat"' not in rec.systems[-1]

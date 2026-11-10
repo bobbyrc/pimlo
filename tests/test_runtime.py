@@ -254,3 +254,84 @@ def test_pending_counts_wait_only_frames():
     g = GameLoop(FakeEmu(), realtime=False)
     g.submit([Press(frozenset(), 0, 7)], "slow")
     assert g.pending() == 7
+
+
+class ScreenEmu(FakeEmu):
+    """The screen changes on every step until `change_until` steps, then stays put."""
+
+    def __init__(self, change_until: int = 200):
+        super().__init__()
+        self.change_until = change_until
+
+    def frame(self):
+        self._touch()
+        f = np.zeros((2, 2, 3), dtype=np.uint8)
+        f[0, 0, 0] = min(len(self.steps), self.change_until)
+        return f
+
+
+LEFT = frozenset({"UP"})  # any valid button; the fake emu accepts all of them
+EMPTY = frozenset()
+
+
+def test_repeat_runs_all_when_screen_keeps_changing():
+    from pimlo.buttons import REPEAT_SETTLE
+    g = GameLoop(ScreenEmu(change_until=10**6), realtime=False)
+    g.submit([Press(LEFT, 2, 0, 3)], "slow")
+    g.start()
+    wait_until(lambda: g.repeat_log())
+    g.stop()
+    per_rep = [LEFT] * 2 + [EMPTY] * REPEAT_SETTLE
+    assert g.emu.steps[:3 * len(per_rep)] == per_rep * 3
+    assert [(start, p.repeat, ran, stopped) for start, p, ran, stopped in g.repeat_log()] == [
+        (0, 3, 3, "limit")]
+
+
+def test_repeat_stops_at_first_unchanged_repetition():
+    g = GameLoop(ScreenEmu(change_until=36), realtime=False)  # screen settles after 2 repeats of 18
+    g.submit([Press(LEFT, 2, 0, 8)], "slow")
+    g.start()
+    wait_until(lambda: g.repeat_log())
+    assert g.pending() == 0  # the rest of the press is dropped the moment it stops
+    g.stop()
+    (_, press, ran, stopped), = g.repeat_log()
+    assert (press.repeat, ran, stopped) == (8, 3, "unchanged")
+    assert sum(s == LEFT for s in g.emu.steps) == 3 * 2  # three repetitions held, then nothing
+
+
+def test_repeat_logs_one_press_and_start_matches_repeat_log():
+    g = GameLoop(ScreenEmu(change_until=36), realtime=False)
+    g.submit([Press(LEFT, 2, 0, 8)], "slow")
+    g.start()
+    wait_until(lambda: g.repeat_log())
+    g.stop()
+    (start, press, _, _), = g.repeat_log()
+    assert [(f, s, p.repeat) for f, s, p in g.pressed_log()] == [(start, "slow", 8)]
+
+
+def test_normal_press_unaffected_and_not_in_repeat_log():
+    g = GameLoop(ScreenEmu(), realtime=False)
+    g.submit([Press(LEFT, 2, 1)], "slow")
+    g.start()
+    wait_until(lambda: g.latest().frame_no >= 6)
+    g.stop()
+    assert g.emu.steps[:3] == [LEFT, LEFT, EMPTY]
+    assert g.repeat_log() == []
+
+
+def test_repeat_pads_short_wait_to_settle_but_normal_press_does_not():
+    from pimlo.buttons import REPEAT_SETTLE
+    g = GameLoop(ScreenEmu(change_until=10**6), realtime=False)
+    g.submit([Press(LEFT, 2, 3, 2)], "slow")
+    g.start()
+    wait_until(lambda: g.repeat_log())
+    g.stop()
+    per_rep = [LEFT] * 2 + [EMPTY] * REPEAT_SETTLE
+    assert g.emu.steps[:2 * len(per_rep)] == per_rep * 2
+
+    n = GameLoop(ScreenEmu(), realtime=False)
+    n.submit([Press(LEFT, 2, 3)], "slow")
+    n.start()
+    wait_until(lambda: n.latest().frame_no >= 6)
+    n.stop()
+    assert n.emu.steps[:5] == [LEFT, LEFT, EMPTY, EMPTY, EMPTY]
