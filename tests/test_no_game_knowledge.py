@@ -32,6 +32,7 @@ GAME_WORDS = [
     "pokemon", "pokémon", "pokedex", "pokédex", "nintendo", "game boy", "gameboy", "pallet", "oak",
     "gym", "badge", "badges", "trainer", "trainers", "map", "maps", "town", "towns", "rival",
     "starter", "overworld", "pokecenter", "pokéball", "pokeball",
+    "avatar", "wall", "walls", "dialogue", "dialog",
 ]
 # Table names that are also ordinary English words used in generic text. Empty: no table name
 # hit generic text in the current sources (checked by running the test with this set empty).

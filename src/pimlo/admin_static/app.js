@@ -853,7 +853,7 @@
   const RUN_SETTINGS = [
     { name: "memory_diffs", label: "Memory changes", helper: "Memory changes shown to pimlo each turn" },
     { name: "affordances", label: "Button effects", helper: "What each button did on this screen before, shown to pimlo" },
-    { name: "goal_staleness", label: "Stale goal nudge", helper: "After 3 stuck spells under one goal, pimlo is asked to pick a different goal" },
+    { name: "goal_staleness", label: "Stale goal line", helper: "After pimlo is stuck several times under one goal, the turn prompt states how long the goal has held and how often it was stuck" },
     { name: "repeat_presses", label: "Repeat presses", helper: "pimlo may repeat a press up to 16 times; repeats stop when the screen stops changing" },
     { name: "movement_summary", label: "Movement summary", helper: "The turn prompt says how far the view scrolled, in grid cells, over the last 10 turns and since the goal was set" },
     { name: "button_labels_note", label: "Button names are labels", helper: "The brief says button names are only labels, so each button should be tested" },
