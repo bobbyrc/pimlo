@@ -664,16 +664,15 @@ def _goal_notebook(goal="find the exit"):
 
 def test_goal_stale_line_after_repeated_trips():
     text = "\n\n".join(build_sections(inp(notebook=_goal_notebook(), goal_trips=3, goal_age=40)))
-    assert ('Your goal "find the exit" has not changed in 40 turns, and you have been stuck 3 times under it.'
+    assert ('Your goal "find the exit" has been the same for 40 turns, and you have been stuck 3 times under it.'
             in text)
-    assert '{"op": "goal", "text": "..."}' in text
 
 
 def test_goal_stale_line_absent_below_threshold_without_goal_or_switched_off():
-    assert "has not changed in" not in "\n\n".join(build_sections(inp(notebook=_goal_notebook(), goal_trips=2)))
-    assert "has not changed in" not in "\n\n".join(build_sections(inp(goal_trips=5)))
+    assert "has been the same for" not in "\n\n".join(build_sections(inp(notebook=_goal_notebook(), goal_trips=2)))
+    assert "has been the same for" not in "\n\n".join(build_sections(inp(goal_trips=5)))
     text = "\n\n".join(build_sections(inp(notebook=_goal_notebook(), goal_trips=3), None, True, True, False))
-    assert "has not changed in" not in text
+    assert "has been the same for" not in text
 
 
 def _motion():
@@ -729,10 +728,10 @@ def test_take_turn_honours_goal_staleness_switch(tmp_path):
     rec = UserRecorder()
     turn = inp(screen_visit=_new_screen(), notebook=_goal_notebook(), goal_trips=3, goal_age=40, run_dir=tmp_path)
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)  # default: stale goal on
-    assert "has not changed in 40" in rec.users[-1]
+    assert "has been the same for 40" in rec.users[-1]
     run_settings.save(tmp_path, "goal_staleness", False)
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
-    assert "has not changed in" not in rec.users[-1]
+    assert "has been the same for" not in rec.users[-1]
 
 
 def test_affordance_line_default_wording():
@@ -810,6 +809,9 @@ OP = [{"op": "goal", "text": "g"}]
 @pytest.mark.parametrize("key, canon, value", [
     ("notebook-op", "notebook", OP), ("notebook_op", "notebook", OP), ("expectates", "expect", "e"),
     ("expect-screen-changed", "expect", "e"), ("Thought", "thought", "t"), (" presses ", "presses", []),
+    ("notebook_ops", "notebook", OP), ("notes", "notebook", OP), ("expect_screen_changed", "expect", "e"),
+    ("expected", "expect", "e"), ("expectation", "expect", "e"), ("press", "presses", []),
+    ("thoughts", "thought", "t"), ("reads", "read", []), ("replies", "reply", "r"),
 ])
 def test_parse_accepts_misspelled_key_names(key, canon, value):
     data = {"thought": "t", "presses": []}
@@ -817,7 +819,8 @@ def test_parse_accepts_misspelled_key_names(key, canon, value):
     data[key] = value
     d = parse(data, Notebook(), BUTTONS)
     assert not any("unknown field" in p for p in d.problems)
-    assert {"notebook": d.ops, "expect": d.expect, "thought": d.thought, "presses": d.presses}[canon] == value
+    assert {"notebook": d.ops, "expect": d.expect, "thought": d.thought, "presses": d.presses, "read": d.reads,
+            "reply": d.reply}[canon] == value
 
 
 def test_parse_misspelled_notebook_and_expect_are_read():
@@ -825,6 +828,23 @@ def test_parse_misspelled_notebook_and_expect_are_read():
               Notebook(), BUTTONS)
     assert d.ops == [{"op": "goal", "text": "g"}] and d.expect == "e"
     assert not any("unknown field" in p for p in d.problems)
+
+
+def test_repaired_key_is_reported_as_read_as():
+    d = parse({"thought": "t", "presses": [], "expected": "e"}, Notebook(), BUTTONS)
+    assert d.expect == "e" and d.problems == ["field 'expected' read as 'expect'"]
+
+
+def test_repair_reads_near_misses_and_refuses_unrelated_keys():
+    from pimlo.slow_brain import _repair
+    assert _repair("raed") == "read"
+    assert _repair("mood") is None
+    assert _repair("xyz") is None
+
+
+def test_parse_reports_unrelated_key_as_unknown():
+    d = parse({"thought": "t", "presses": [], "xyz": 1}, Notebook(), BUTTONS)
+    assert d.problems == ["unknown field 'xyz' ignored; use: thought, presses, expect, notebook, read, reply"]
 
 
 def test_parse_reports_unknown_key_once():

@@ -198,7 +198,7 @@ def _clean_entry(text: str, evidence: str) -> tuple[str, str | None]:
             raise ValueError("text is only an id and votes; write the fact itself")
     if len(text.split()) == 1:
         raise ValueError(f"text '{_short(text, 60)}' is a single word or bare name; write the fact as a plain sentence about what "
-                         "you saw, like 'DOWN moves the cursor down one line'")
+                         "you saw, like 'pressing DOWN changed the picture'")
     for field, value in (("text", text), ("evidence", evidence)):
         stripped = _QUOTED.sub("", value)
         for rx, word in _THINKING:

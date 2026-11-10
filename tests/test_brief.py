@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from pimlo import prompts, slow_brain
-from pimlo.brief import (fast_brief, fast_user, player_brief, without_button_labels_note, without_movement_summary,
+from pimlo.brief import (fast_brief, fast_user, player_brief, without_button_labels_note, without_game_facts, without_movement_summary,
                          without_show_removed)
 from pimlo.buttons import Press
 from pimlo.config import Settings
@@ -93,7 +93,6 @@ def test_brief_teaches_evidence():
     text = "\n".join(lines)
     for s in ('"Screen changed: yes" only means some pixels differ',
               "a long list of changed bytes is normal",
-              "try the same buttons slowly, one press per turn",
               "Doing the same thing again is not a reason to vote."):
         assert s in text, s
 
@@ -126,7 +125,7 @@ def test_slow_brain_system_prompt(tmp_path):
     assert slow_brain.SYSTEM == player_brief(BUTTONS, FPS)
     rec = Recorder()
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_turn_input(), False)
-    assert rec.systems == [without_show_removed(without_button_labels_note(without_movement_summary(slow_brain.SYSTEM)))]  # switch off by default
+    assert rec.systems == [without_show_removed(without_game_facts(without_button_labels_note(without_movement_summary(slow_brain.SYSTEM))))]  # switch off by default
     rec = Recorder()
     SlowBrain(rec, Settings(data_dir=tmp_path), system="X").take_turn(_turn_input(), False)
     assert rec.systems == ["X"]
@@ -166,8 +165,15 @@ REPLY_LINE = ('Reply in JSON on one line, without indentation, with "thought" (o
               '"expect" (one short sentence: what you expect the screen to show after your presses), and optionally '
               '"notebook", "read" and "reply" (your answer when your '
               'operator has messaged you). Your recent turns show what you '
-              'expected and whether the screen changed; when something did not work, try something different and '
-              'fix or vote down the notebook entry that misled you.')
+              'expected and whether the screen changed. A notebook entry that misled you can be fixed with edit or '
+              'voted down.')
+
+
+def test_player_brief_grid_spacing_comes_from_grid_px():
+    from pimlo.brief import GRID_PX
+    text = player_brief(BUTTONS, FPS)
+    assert f"every {GRID_PX} pixels" in text and "every 16 pixels" in text
+    assert "{grid_px}" not in text
 
 
 def test_brief_has_edit_and_merge_after_forget():
@@ -207,7 +213,7 @@ def test_brief_final_line_mentions_expect():
 
 def test_player_brief_teaches_control_and_combinations():
     text = player_brief(BUTTONS, FPS)
-    assert "Find out what you control: press one direction and watch what moves, or what the scene moves around." in text
+    assert "Find out what each button does: press it on its own and watch what changes on the screen." in text
     assert "compare it with each of its buttons pressed alone" in text
     assert re.search(r"\blook\b", text) is None
 
@@ -337,7 +343,7 @@ def test_brief_without_button_labels_note_removes_only_its_sentence():
     off = without_button_labels_note(base)
     assert off == base.replace("\n" + _LABELS_SENTENCE, "")
     assert len(base) - len(off) == len("\n" + _LABELS_SENTENCE)
-    assert "Find out what you control" in off
+    assert "Find out what each button does" in off
     assert "Button names are only labels" not in off
 
 

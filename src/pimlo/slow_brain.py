@@ -1,4 +1,4 @@
-"""Slow brain: one observation plus the bot's own notebook -> one Bonsai call -> a parsed decision.
+"""Slow brain: one observation plus the bot's own notebook -> one planner call -> a parsed decision.
 
 Generic method text only; knows nothing about any game. A bad answer item is dropped and reported
 back in `problems` (fed into the next prompt); a failed call yields an empty decision, never raises.
@@ -17,7 +17,7 @@ from pimlo import game_facts, prompts, run_settings
 from pimlo.screens import Visit, prompt_line
 from pimlo.motion import MotionSummary, prompt_line as motion_line
 from pimlo.affordances import ActionStats, prompt_line as affordance_line
-from pimlo.brief import (player_brief, without_affordances, without_button_labels_note, without_game_facts,
+from pimlo.brief import (GRID_PX, player_brief, without_affordances, without_button_labels_note, without_game_facts,
                          without_memory_diffs, without_movement_summary, without_repeat, without_show_removed)
 from pimlo.buttons import Press
 from pimlo.game_facts import DwellSummary
@@ -37,10 +37,6 @@ MAX_OPERATOR_HISTORY = 8
 MAX_HISTORY_CHARS = 300
 SYSTEM = player_brief(BUTTONS, FPS)
 KEYS = ("thought", "presses", "expect", "notebook", "read", "reply")
-# misspellings the model actually sent (benchmark: 49 of 55 escalation replies); each maps to a KEYS name
-_KEY_ALIASES = {"notebook_op": "notebook", "notebook_ops": "notebook", "notes": "notebook", "expectates": "expect",
-                "expect_screen_changed": "expect", "expected": "expect", "expectation": "expect", "press": "presses",
-                "thoughts": "thought", "reads": "read", "replies": "reply"}
 _PRESS_ITEM = {"anyOf": [
     {"type": "object", "properties": {
         "buttons": {"type": "array", "items": {"type": "string", "enum": ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START", "SELECT"]}},
@@ -277,7 +273,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
         parts.append(prompts.fill(texts["turn_reads"], {"reads": inp.read_results}))
     if inp.feedback:
         parts.append(prompts.fill(texts["turn_problems"], {"problems": "\n".join(inp.feedback)}))
-    parts.append(prompts.fill(texts["turn_closing"], {}))
+    parts.append(prompts.fill(texts["turn_closing"], {"grid_px": str(GRID_PX)}))
     groups = [parts[:op_end], parts[op_end:nb_end], parts[nb_end:]]
     return ["\n\n".join(g) for g in groups if g]
 
@@ -386,22 +382,49 @@ class _PressWatcher:
             self.on_presses(list(self.presses))
 
 
+def _prefix_len(a: str, b: str) -> int:
+    n = 0
+    for x, y in zip(a, b):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
+def _edit_distance(a: str, b: str) -> int:
+    """Levenshtein distance."""
+    prev = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        cur = [i]
+        for j, y in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x != y)))
+        prev = cur
+    return prev[-1]
+
+
+def _repair(n: str) -> str | None:
+    """The one reply key that n is a near miss of (sharing its first 4 letters, or within 2 edits), else None."""
+    hits = {k for k in KEYS if _prefix_len(n, k) >= 4 or _edit_distance(n, k) <= 2}
+    return hits.pop() if len(hits) == 1 else None
+
+
 def _key_name(k) -> str | None:
     if not isinstance(k, str):
         return None
     n = re.sub(r"[\s\-]+", "_", k.strip().lower())
-    return _KEY_ALIASES.get(n, n)
+    return n if n in KEYS else _repair(n)
 
 
 def normalise_keys(data: dict, problems: list[str]) -> dict:
-    """Maps misspelled top-level keys ("notebook-op", "Expect ") to KEYS; an exact key always wins, and unknown keys are reported."""
+    """Maps near-miss top-level keys ("notebook-op", "Expect ", "expected") to KEYS and reports each repair; an exact key always wins, and unknown keys are reported."""
     out = {k: v for k, v in data.items() if k in KEYS}
     for k, v in data.items():
         if k in KEYS:
             continue
         n = _key_name(k)
-        if n in KEYS and n not in out:
+        if n is not None and n not in out:
             out[n] = v
+            problems.append(f"field {k!r} read as {n!r}")
         else:
             problems.append(f"unknown field {k!r} ignored; use: {', '.join(KEYS)}")
     return out
@@ -457,7 +480,8 @@ class SlowBrain:
         client.model = model
         texts, prompt_problems = prompts.effective_texts(getattr(self.settings, "data_dir", None))
         system = self.system if self.system is not None else prompts.fill(
-            texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS)), "memory": READABLE})
+            texts["player_brief"], {"buttons": ", ".join(BUTTONS), "fps": str(round(FPS)), "memory": READABLE,
+                                    "grid_px": str(GRID_PX)})
         settings = run_settings.load(inp.run_dir)  # read every turn: the admin switches apply next turn
         memory_diffs, affordances = settings["memory_diffs"], settings["affordances"]
         goal_staleness = settings["goal_staleness"]

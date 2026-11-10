@@ -380,7 +380,7 @@ def test_list_prompts_shape_and_defaults(tmp_path):
     rows = _prompt_svc(tmp_path).list_prompts()
     assert len(rows) == len(prompts.REGISTRY)
     assert set(rows[0]) == {"id", "title", "description", "placeholders", "default", "text", "overridden", "error"}
-    assert rows[0]["id"] == "player_brief" and rows[0]["placeholders"] == ["buttons", "fps", "memory"]
+    assert rows[0]["id"] == "player_brief" and rows[0]["placeholders"] == ["buttons", "fps", "memory", "grid_px"]
     assert all(r["overridden"] is False and r["text"] == r["default"] for r in rows)
 
 
@@ -394,7 +394,7 @@ def test_list_prompts_reports_broken_override_error(tmp_path):
 
 def test_set_prompt_writes_override_and_logs_without_text(tmp_path):
     svc = _prompt_svc(tmp_path)
-    text = "Rules for {buttons} at {fps} fps, {memory} edited."
+    text = "Rules for {buttons} at {fps} fps, {memory} edited, grid {grid_px}."
     svc.set_prompt("player_brief", text)
     assert prompts.get_text(tmp_path, "player_brief") == text
     row = next(r for r in svc.list_prompts() if r["id"] == "player_brief")
@@ -412,7 +412,7 @@ def test_set_prompt_missing_placeholder_raises_and_logs_nothing(tmp_path):
 
 def test_reset_prompt_removes_override_and_logs_reset(tmp_path):
     svc = _prompt_svc(tmp_path)
-    svc.set_prompt("player_brief", "Edited {buttons} {fps} {memory}")
+    svc.set_prompt("player_brief", "Edited {buttons} {fps} {memory} {grid_px}")
     svc.reset_prompt("player_brief")
     row = next(r for r in svc.list_prompts() if r["id"] == "player_brief")
     assert row["overridden"] is False and row["text"] == row["default"]

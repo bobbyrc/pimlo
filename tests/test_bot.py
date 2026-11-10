@@ -216,9 +216,11 @@ def test_fast_step_waits_for_queue_to_play(tmp_path):
 
 
 class BadQuestionFast:
-    """Fast loop stand-in whose question always fails the way FastLoop._bad_question reports it."""
+    """Fast loop stand-in whose question always fails the way FastLoop._bad_question reports it:
+    it clears the question (notebook.fast = None) and returns the failure message."""
 
     def step(self, notebook, memory):
+        notebook.fast = None
         return FastOutcome(None, {}, "bad question: named value 'x' unavailable", 0.0)
 
 
@@ -228,9 +230,10 @@ def test_fast_question_failure_reaches_the_next_turn_not_the_notebook(tmp_path):
     bot.notebook.fast = FastQuestion("q", {"B": "b"})
     t = run_bg(bot)
     msg = "your fast question was cleared: named value 'x' unavailable"
-    wait_until(lambda: any(msg in i.feedback for i in getattr(brain, "inputs", [])))
+    wait_until(lambda: any(msg in i.feedback for i in getattr(brain, "inputs", [])), timeout=10)
     bot.stop()
     t.join(5)
+    assert sum(i.feedback.count(msg) for i in brain.inputs) == 1
     assert bot.notebook.entries == {}
 
 

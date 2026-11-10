@@ -41,7 +41,7 @@ class Prompt:
 
 REGISTRY: tuple[_Spec, ...] = (
     _Spec("player_brief", "Player brief", "System prompt of every slow turn: the rules and controls.",
-          ("buttons", "fps", "memory"), PLAYER),
+          ("buttons", "fps", "memory", "grid_px"), PLAYER),
     _Spec("turn_operator_latest", "Operator's latest instruction",
           "Shown first on turns with no new operator message.",
           ("message",),
@@ -135,14 +135,12 @@ REGISTRY: tuple[_Spec, ...] = (
     _Spec("turn_stuck", "Stuck line", "Shown when the stuck flag is set.",
           (), "You seem stuck: what you have been doing is not working. Check the one or two notebook entries you relied on in "
           "your recent turns: if one of them led you here, vote it -1 or edit it, and leave every other entry as it is. "
-          "An entry at [1] is deleted by a single -1. If your goal led you here, set a new one. Then try something you have "
-          "not tried, for example the buttons you have used least, several presses in a row."),
+          "An entry at [1] is deleted by a single -1. If your goal led you here, set a new one."),
     _Spec("turn_goal_stale", "Stale goal",
-          "Shown on every turn once the bot has been stuck several times under one goal (rewordings count as the same goal).",
+          "Shown on every turn once the bot has been stuck several times under one goal (rewordings count as the same goal): "
+          "how long the goal has held and how often the bot was stuck under it.",
           ("goal", "turns", "trips"),
-          'Your goal "{goal}" has not changed in {turns} turns, and you have been stuck {trips} times under it. '
-          'It is not working: set a new goal with {"op": "goal", "text": "..."} that aims at something different, '
-          "not the same thing in other words."),
+          'Your goal "{goal}" has been the same for {turns} turns, and you have been stuck {trips} times under it.'),
     _Spec("turn_memory", "Memory changes section",
           "Memory bytes that changed since the last turn (noise already hidden).",
           ("changes",),
@@ -153,8 +151,8 @@ REGISTRY: tuple[_Spec, ...] = (
     _Spec("turn_problems", "Problems section", "Problems found in the bot's last answer.",
           ("problems",), "Problems with your last answer:\n{problems}"),
     _Spec("turn_closing", "Closing request", "The last line of every slow turn: what to answer.",
-          (),
-          "Choose up to 12 button presses (or run a saved routine), update your notebook, and optionally ask to read memory next time. Vote on an entry only when this screen shows whether what you expected happened. The image is the current screen with a faint grid every 16 pixels. Base your \"thought\" on this screen: what it shows now, not what your recent turns saw."),
+          ("grid_px",),
+          "Choose up to 12 button presses (or run a saved routine), update your notebook, and optionally ask to read memory next time. Vote on an entry only when this screen shows whether what you expected happened. The image is the current screen with a faint grid every {grid_px} pixels. Base your \"thought\" on this screen: what it shows now, not what your recent turns saw."),
 )
 _BY_ID = {s.id: s for s in REGISTRY}
 
@@ -167,7 +165,7 @@ def fill(text: str, values: dict[str, str]) -> str:
     """Replace only the named placeholders, in one pass, so inserted values are never re-scanned."""
     if not values:
         return text
-    pattern = re.compile(r"\{(" + "|".join(map(re.escape, values)) + r")\}")
+    pattern = re.compile(r"\{(" + "|".join(re.escape(v) for v in values) + r")\}")
     return pattern.sub(lambda m: values[m.group(1)], text)
 
 
