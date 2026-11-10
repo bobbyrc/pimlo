@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pimlo.bot import SETTLE_FRAMES, Bot
+from pimlo.bot import SETTLE_FRAMES, Bot, _fmt
 from pimlo.buttons import Press
 from pimlo.fast_brain import FastQuestion
 from pimlo.fast_loop import FastOutcome
@@ -1475,3 +1475,8 @@ def test_turn_discarded_at_pause_is_archived_with_reason(tmp_path):
     discarded = [r for r in archived(tmp_path) if r["error"] == "discarded: paused"]
     assert len(discarded) == 1
     assert discarded[0]["user"] == "USER TEXT" and discarded[0]["answer"] == {"thought": "hi"}
+
+
+def test_actions_history_shows_wait_only_press_as_wait():
+    assert _fmt(Press(frozenset(), 0, 30), "slow") == "wait 30 (slow)"
+    assert _fmt(Press(frozenset({"B", "UP"}), 8, 4), "fast") == "B+UP hold 8 wait 4 (fast)"
