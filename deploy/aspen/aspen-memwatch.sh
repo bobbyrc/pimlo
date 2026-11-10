@@ -41,7 +41,8 @@ post() {
     echo "POST|$1|$2|$4|$auth"
     rc=0
   elif [ -n "$token" ]; then
-    /usr/bin/curl -fsS -m 10 -H "Authorization: Bearer $token" -H "Title: $1" -H "Priority: $2" -H "Tags: $3" -d "$4" "$url" >/dev/null
+    # Token goes on stdin (-H @-) so it never appears in argv / ps.
+    printf 'Authorization: Bearer %s\n' "$token" | /usr/bin/curl -fsS -m 10 -H @- -H "Title: $1" -H "Priority: $2" -H "Tags: $3" -d "$4" "$url" >/dev/null
     rc=$?
   else
     /usr/bin/curl -fsS -m 10 -H "Title: $1" -H "Priority: $2" -H "Tags: $3" -d "$4" "$url" >/dev/null
