@@ -83,15 +83,35 @@ def test_prompt_block_lists_switched_on_facts_then_dwell():
     dwell = DwellSummary(seconds=60, turns=3, window=3, positions=2, x=3, y=6, count=2)
     assert prompt_block(facts, dwell, frozenset({"location", "money", "dwell"}), texts) == (
         "Game facts (read from the game's memory):\n- Location: L1\n- Money: 5\n"
-        "- Time here: 1 min (3 turns) in this area; last 3 turns: 2 positions, mostly x 3, y 6 (2×)")
+        "- Time on this map: 1 min (3 turns); in the last 3 turns you stood on 2 different map positions, "
+        "most often map x 3, map y 6 (2 turns)")
 
 
 def test_dwell_only_shows_without_game_facts():
     texts = prompts.defaults()
     dwell = DwellSummary(seconds=120, turns=5, window=5, positions=2, x=1, y=2, count=4)
     assert prompt_block([], dwell, frozenset({"dwell"}), texts) == (
-        "Game facts (read from the game's memory):\n- Time here: 2 min (5 turns) in this area; last 5 turns: "
-        "2 positions, mostly x 1, y 2 (4×)")
+        "Game facts (read from the game's memory):\n- Time on this map: 2 min (5 turns); in the last 5 turns "
+        "you stood on 2 different map positions, most often map x 1, map y 2 (4 turns)")
+
+
+def test_each_fact_switch_removes_only_its_line():
+    texts = prompts.defaults()
+    keys = ["location", "party", "player_marker", "money", "badges", "battle"]
+    facts = [{"key": k, "label": f"L{i + 1}", "value": f"v{i + 1}"} for i, k in enumerate(keys)]
+    dwell = DwellSummary(seconds=60, turns=3, window=3, positions=2, x=3, y=6, count=2)
+    all_keys = frozenset({"location", "party", "player_marker", "money", "badges", "battle", "dwell"})
+    full = prompt_block(facts, dwell, all_keys, texts).split("\n")
+    for key in sorted(all_keys):
+        text = prompt_block(facts, dwell, all_keys - {key}, texts)
+        lines = text.split("\n")
+        if key == "dwell":
+            assert not any(line.startswith("- Time on this map:") for line in lines)
+            assert sum(line.startswith("- Time on this map:") for line in full) == 1
+        else:
+            label = f"- L{keys.index(key) + 1}: v{keys.index(key) + 1}"
+            assert label not in lines
+            assert [line for line in full if line != label] == lines
 
 
 def test_prompt_block_is_none_when_nothing_to_show():

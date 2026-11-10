@@ -300,7 +300,7 @@ def test_location_fact_and_xy():
     mem[SYMBOLS["wYCoord"]] = 4
     result = probe(mem)
     assert _facts(result)["location"] == (
-        "Pallet Town, x 18, y 4 (x counts right, y counts down)"
+        "Pallet Town, map x 18, map y 4 (one step right adds 1 to map x, one step down adds 1 to map y)"
     )
     assert result["xy"] == [18, 4]
 
@@ -327,15 +327,31 @@ def test_player_marker_grid_cell_and_facing():
     mem = _mem()
     mem[SYMBOLS["wSpritePlayerStateData1XPixels"]] = 64
     mem[SYMBOLS["wSpritePlayerStateData1YPixels"]] = 60
+    tail = ("; the view follows you, so this cell stays the same as you walk and your steps show "
+            "in map x and y")
     assert _facts(probe(mem))["player_marker"] == (
-        "the figure at grid cell (4, 4), facing down"
+        "the figure in grid column 4, row 4, facing down" + tail
     )
     mem[SYMBOLS["wSpritePlayerStateData1FacingDirection"]] = 0x8
     assert _facts(probe(mem))["player_marker"] == (
-        "the figure at grid cell (4, 4), facing left"
+        "the figure in grid column 4, row 4, facing left" + tail
     )
     mem[SYMBOLS["wSpritePlayerStateData1FacingDirection"]] = 0x5
-    assert _facts(probe(mem))["player_marker"] == "the figure at grid cell (4, 4)"
+    assert _facts(probe(mem))["player_marker"] == "the figure in grid column 4, row 4" + tail
+
+
+def test_fact_labels_and_lengths():
+    mem = _mem()
+    mem[SYMBOLS["wSpritePlayerStateData1XPixels"]] = 64
+    mem[SYMBOLS["wSpritePlayerStateData1YPixels"]] = 60
+    mem[SYMBOLS["wSpritePlayerStateData1FacingDirection"]] = 0xC  # right
+    facts = {f["key"]: f for f in probe(mem)["facts"]}
+    assert facts["location"]["label"] == "Position on the map"
+    assert facts["player_marker"]["label"] == "You in the picture"
+    assert facts["party"]["label"] == "Party"
+    for fact in facts.values():
+        assert len(fact["value"]) <= 160  # game_facts.MAX_VALUE: clean() never clips these
+    assert "(" not in facts["player_marker"]["value"]  # must not read like a coordinate pair
 
 
 def test_player_marker_absent_when_sprite_not_drawn():
@@ -493,8 +509,11 @@ def _drawn_cell(mem) -> tuple[int, int]:
 def test_rom_facts_start_state(tmp_path):
     mem = _memory_at(_gz(INTEGRATION_DIR / "start.state"), tmp_path)
     facts = _facts(probe(mem))
-    assert facts["location"].startswith("Reds House 2F, x ")
-    assert facts["player_marker"] == "the figure at grid cell (4, 4), facing up"
+    assert facts["location"].startswith("Reds House 2F, map x ")
+    assert facts["player_marker"] == (
+        "the figure in grid column 4, row 4, facing up; the view follows you, so this cell stays the same "
+        "as you walk and your steps show in map x and y"
+    )
     assert facts["party"] == "none"
     assert _drawn_cell(mem) == (4, 4)
 
@@ -505,10 +524,13 @@ def test_rom_facts_pallet_town(tmp_path):
     result = probe(mem)
     facts = _facts(result)
     assert facts["location"] == (
-        "Pallet Town, x 18, y 4 (x counts right, y counts down)"
+        "Pallet Town, map x 18, map y 4 (one step right adds 1 to map x, one step down adds 1 to map y)"
     )
     assert result["xy"] == [18, 4]
-    assert facts["player_marker"] == "the figure at grid cell (4, 4), facing down"
+    assert facts["player_marker"] == (
+        "the figure in grid column 4, row 4, facing down; the view follows you, so this cell stays the same "
+        "as you walk and your steps show in map x and y"
+    )
     assert facts["party"].startswith("1 in party; lead Charmander level 6, HP ")
     assert _drawn_cell(mem) == (4, 4)
 
@@ -518,7 +540,7 @@ def test_rom_facts_oaks_lab_hides_marker(tmp_path):
     mem = _memory_at(_gz(DATA / "oaks-lab-starter.state.gz"), tmp_path)
     facts = _facts(probe(mem))
     assert "player_marker" not in facts
-    assert facts["location"].startswith("Oaks Lab, x 4, y 1")
+    assert facts["location"].startswith("Oaks Lab, map x 4, map y 1")
     assert mem[SYMBOLS["wShadowOAM"]] - 16 >= 144  # sprite 0 drawn below the screen
 
 

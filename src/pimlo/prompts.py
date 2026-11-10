@@ -88,14 +88,14 @@ REGISTRY: tuple[_Spec, ...] = (
           "This screen is new: you have not seen it before. New screens in your last {turns} turns: {new}."),
     _Spec("turn_game_facts", "Game facts",
           "Facts read from the game's memory, each shown while its run setting facts_<key> is on; the lines are "
-          "supplied by the game, except the time-here line.",
+          "supplied by the game, except the time-on-this-map line.",
           ("facts",), "Game facts (read from the game's memory):\n{facts}"),
-    _Spec("turn_fact_dwell", "Time in this area",
-          "The game-facts line for how long the bot has been in the current area and where it stood "
-          "(run setting facts_dwell).",
+    _Spec("turn_fact_dwell", "Time on this map",
+          "The game-facts line for how long the bot has been on the current map (since the game's area "
+          "last changed) and how many different map positions it stood on (run setting facts_dwell).",
           ("time", "turns", "window", "positions", "x", "y", "count"),
-          "- Time here: {time} ({turns} turns) in this area; last {window} turns: {positions} positions, "
-          "mostly x {x}, y {y} ({count}×)"),
+          "- Time on this map: {time} ({turns} turns); in the last {window} turns you stood on {positions} "
+          "different map positions, most often map x {x}, map y {y} ({count} turns)"),
     _Spec("turn_motion", "View movement",
           "How far the view scrolled over the recent turns, measured from the screen in grid cells (movement_summary switch).",
           ("turns", "net", "walked"),

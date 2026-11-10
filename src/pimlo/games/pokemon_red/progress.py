@@ -217,15 +217,16 @@ def _facts(memory: Mapping[int, int], map_name: str, x: int, y: int, party: list
            badge_count: int, phase: str) -> list[dict]:
     """Plain facts about the current state for the turn prompt (owner ruling 2026-11-10), each shown only
     while its run setting facts_<key> is on. Facts only: never advice, milestones or what to do next."""
-    facts = [{"key": "location", "label": "Location",
-              "value": f"{map_name}, x {x}, y {y} (x counts right, y counts down)"}]
+    facts = [{"key": "location", "label": "Position on the map",
+              "value": f"{map_name}, map x {x}, map y {y} (one step right adds 1 to map x, one step down adds 1 to map y)"}]
     col = (memory[_SPRITE_X] + _GRID_PX // 2) // _GRID_PX  # the cell holding the sprite's centre
     row = (memory[_SPRITE_Y] + _GRID_PX // 2) // _GRID_PX
     if (memory[_SPRITE_IMAGE] != 0xFF and phase == "overworld"
             and 0 <= col < _GRID_COLS and 0 <= row < _GRID_ROWS):
         facing = _FACING.get(memory[_SPRITE_FACING])
-        value = f"the figure at grid cell ({col}, {row})" + (f", facing {facing}" if facing else "")
-        facts.append({"key": "player_marker", "label": "You", "value": value})
+        value = (f"the figure in grid column {col}, row {row}" + (f", facing {facing}" if facing else "")
+                 + "; the view follows you, so this cell stays the same as you walk and your steps show in map x and y")
+        facts.append({"key": "player_marker", "label": "You in the picture", "value": value})
     if party:
         lead = party[0]
         party_text = (f"{len(party)} in party; lead {lead['species']} level {lead['level']}, "
