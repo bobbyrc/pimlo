@@ -102,6 +102,8 @@ guards the imports.
 | `streamer.py` | overlay + ffmpeg (VideoToolbox) → RTMP; restarts ffmpeg; exits if its parent dies |
 | `admin.py` | LAN admin HTTP server: page in admin_static/, JSON endpoints, live /feed (video + audio) |
 | `runs.py` | run store (`runs/<id>/`, current pointer, archive) and the game catalog found on disk |
+| `history.py` | history archive: gzipped old event segments, hourly per-turn records (prompt, answer, lossless frame), 90-day retention; never raises |
+| `replay.py` | CLI to look back at a turn: `python -m pimlo.replay <run_dir> --turn N \| --at TIME \| --list` |
 | `service.py` | wires it all together; starts the current run; run switching (exit 4); streamer supervision; bot-liveness exit |
 | `games/pokemon_red/` | integration files and observation-only labels (never shown to the model) |
 | `experiments/` | the go/no-go experiments (see Results) |
@@ -171,10 +173,14 @@ launchctl bootout gui/$(id -u)/com.bcraig.pimlo.agent                           
   - `frame.bin` (latest frame, fixed 0.9 MB), `stream.jpg`, `turn.png` (overwritten),
   - `snapshot-*.state` (newest 3 kept, every 5 game-minutes, on shutdown and on a run switch),
   - `notebook.json` (saved after every turn that changes it), `models.json` (admin model overrides),
-  - `events.jsonl` (rotates at 50 MB, one old copy kept).
+  - `events.jsonl` (rotates at 50 MB; the copy a rotation would delete is gzipped into the history archive first).
 - Self-healing: the watchdog loop restarts the service; the service respawns a dead or stalled
   streamer (stall = no `stream.jpg` for 30 s); the service exits if the bot stops producing frames
   for 30 s (then the watchdog restarts it and it resumes from the newest snapshot).
+- History archive: `$PIMLO_HISTORY_DIR/<run id>/` (`/Volumes/Data/pimlo/history` on apple, the
+  external SSD): old event segments (forever) and one record per turn with the full prompt, raw
+  answer and a lossless frame (hourly files, 90 days, ~19 MB/day). Archiving pauses while the drive
+  is not mounted. Browse it with `uv run python -m pimlo.replay <run_dir> --turn N`.
 - Optional (sudo, owner): `sudo pmset -a autorestart 1` so apple powers back on after a power cut.
 
 ### aspen (models)

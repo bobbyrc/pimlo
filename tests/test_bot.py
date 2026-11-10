@@ -1,3 +1,4 @@
+import gzip
 import json
 import os
 import queue
@@ -1311,3 +1312,111 @@ def test_early_presses_are_settled_before_the_next_turn(tmp_path):
         assert later[0].obs.frame_no - last_held >= SETTLE_FRAMES - 1
         checked += 1
     assert checked >= 2
+
+
+class ArchivingBrain(FakeBrain):
+    """Every decision carries the prompt and raw answer that the history archive stores."""
+
+    def take_turn(self, inp, escalate):
+        d = super().take_turn(inp, escalate)
+        d.prompt = {"t": time.time(), "system": "SYS", "user": "USER TEXT"}
+        d.answer = {"thought": "hi"}
+        return d
+
+
+class PlannerDownBrain(FakeBrain):
+    def take_turn(self, inp, escalate):
+        d = super().take_turn(inp, escalate)
+        d.problems = ["planner call failed: connection refused"]
+        d.prompt = {"t": time.time(), "system": "SYS", "user": "USER TEXT"}
+        return d
+
+
+def archived(run_dir):
+    out = []
+    for p in sorted((run_dir / "history").glob("turns-*.jsonl")):
+        out += [json.loads(line) for line in p.read_text().splitlines()]
+    return out
+
+
+def test_events_rotation_archives_the_old_copy_first(tmp_path, monkeypatch):
+    monkeypatch.setattr("pimlo.bot.EVENTS_MAX_BYTES", 100)
+    (tmp_path / "events.jsonl.1").write_text('{"t": 1000.5, "kind": "old"}\n')
+    old = (tmp_path / "events.jsonl.1").read_bytes()
+    (tmp_path / "events.jsonl").write_text(json.dumps({"t": 2000.0, "kind": "y", "pad": "z" * 120}) + "\n")
+    current = (tmp_path / "events.jsonl").read_bytes()
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    bot._event("x")
+    assert gzip.decompress((tmp_path / "history" / "events-1000.jsonl.gz").read_bytes()) == old
+    assert (tmp_path / "events.jsonl.1").read_bytes() == current
+    assert kinds(tmp_path) == ["x"]
+
+
+def test_history_failure_does_not_stop_rotation_and_is_logged_once(tmp_path, monkeypatch):
+    monkeypatch.setattr("pimlo.bot.EVENTS_MAX_BYTES", 100)
+    (tmp_path / "history").write_text("not a folder")  # the archive cannot create its folder
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    logged, rotations = [], []
+    real_event, real_archive = bot._event, bot.history.archive_events
+
+    def record(kind, **fields):
+        logged.append((kind, fields))
+        real_event(kind, **fields)
+
+    def count_rotation():
+        rotations.append(1)
+        return real_archive()
+
+    monkeypatch.setattr(bot, "_event", record)
+    monkeypatch.setattr(bot.history, "archive_events", count_rotation)
+    for _ in range(5):
+        bot._event("x", pad="y" * 150)
+    assert len(rotations) == 4
+    assert (tmp_path / "events.jsonl.1").exists()
+    failed = [f for kind, f in logged if kind == "history_failed"]
+    assert len(failed) == 1 and failed[0]["error"]
+
+
+def test_successful_turn_is_archived_with_prompt_answer_and_frame(tmp_path):
+    bot = Bot(FakeEmu(), ArchivingBrain([A]), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn" in kinds(tmp_path))
+    bot.stop()
+    t.join(5)
+    rec = archived(tmp_path)[0]
+    assert rec["user"] == "USER TEXT"
+    assert rec["answer"] == {"thought": "hi"}
+    assert rec["error"] is None
+    assert (rec["frame"]["w"], rec["frame"]["h"]) == (2, 2)  # FakeEmu.frame() is 2x2
+
+
+def test_planner_failure_is_archived_with_its_error(tmp_path):
+    bot = Bot(FakeEmu(), PlannerDownBrain(), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn_failed" in kinds(tmp_path))
+    bot.stop()
+    t.join(5)
+    rec = archived(tmp_path)[0]
+    assert "planner call failed" in rec["error"]
+    assert rec["answer"] is None
+
+
+def test_append_failure_never_raises_and_is_logged_once(tmp_path):
+    (tmp_path / "history").write_text("not a folder")
+    bot = Bot(FakeEmu(), ArchivingBrain([A]), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and kinds(tmp_path).count("turn") >= 2)
+    bot.stop()
+    t.join(5)
+    failed = [e for e in events(tmp_path) if e["kind"] == "history_failed"]
+    assert len(failed) == 1 and failed[0]["error"]
+    assert "fatal" not in kinds(tmp_path)
+
+
+def test_decision_without_prompt_archives_nothing(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain([A]), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn" in kinds(tmp_path))
+    bot.stop()
+    t.join(5)
+    assert not (tmp_path / "history").exists()

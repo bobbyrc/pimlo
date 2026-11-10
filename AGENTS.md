@@ -78,6 +78,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     - stuck flag and notebook: `stuck, notebook_drop`;
     - admin commands: `command, command_failed, paused, resumed_play, run_switch, prompt_edit` (`prompt_edit` has `id` and `action` set|reset; logged only, never shown on stream);
     - operator chat: `operator, reply, operator_dropped, operator_undeliverable`.
+    - history archive: `history_failed` (`error`; logged once per outage, e.g. the archive drive is not mounted).
   - Runs written before the look → turn rename (2026-11-09) use `look_start, look, look_failed,
     look_discarded`; product readers map them with `progress.event_kind` (the standalone scripts in
     `docs/measurements/` keep their own copy of the map), and old files are never rewritten.
@@ -167,6 +168,13 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - A small model can invert an instruction: operator turns use the escalation model and must
     `reply`.
 - `apple.local` doesn't resolve from hyperion; use `apple.local.example.com`.
+- **History archive:** `PIMLO_HISTORY_DIR` (apple: `/Volumes/Data/pimlo/history`, the external SSD) holds
+  `<run id>/` with gzipped old event segments (kept forever) and hourly per-turn records (prompt, raw
+  answer, lossless frame; kept 90 days); unset, it is `runs/<id>/history/`. A path under
+  `/Volumes/<name>/` is used only while that volume is mounted (an unmounted drive leaves a missing
+  or stale plain folder that would put the archive on the internal disk); otherwise archiving is
+  skipped with one `history_failed` and resumes by itself. Records link to turns by time; no event
+  field carries them.
 
 ## Where to look
 
@@ -178,6 +186,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | What's left | `tasks/todo.md` |
 | Live behaviour | apple `~/.local/share/pimlo/runs/<id>/events.jsonl` (`runs/current` names the run), admin `/events` |
 | Operator conversation | `runs/<id>/operator.jsonl`, admin `/chat` |
+| What pimlo saw, thought and did at turn N | `uv run python -m pimlo.replay <run_dir> --turn N` (or `--at TIME`, `--list`, `--png out.png`); `docs/measurements/2026-11-run-log.md` |
 | Model performance | `docs/measurements/2026-11-fast-vision.md`, `2026-11-bonsai-*.md` |
 | Whether a change helped play | `docs/measurements/2026-11-memory-tools.md`, `2026-11-operator-chat.md` (method: 16-min windows, screenshots every 2 min) |
 | Repetition, stuck trips by cause, 27B use | `docs/measurements/memory_tools.py thoughts`, `2026-11-memory-tools-2.md` |
