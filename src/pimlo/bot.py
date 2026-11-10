@@ -26,6 +26,7 @@ import numpy as np
 
 from pimlo.screen import grid_png
 from pimlo.runtime import FPS, GameLoop, GameLoopError
+from pimlo.history import HistoryArchive
 from pimlo.screens import ScreenMemory, fingerprint
 from pimlo.notebook import Notebook, describe_op
 from pimlo.progress import ProgressCollector, load_probe
@@ -69,6 +70,9 @@ class Bot:
                  progress_probe=None):
         self.slow_brain, self.fast_loop = slow_brain, fast_loop
         self.run_dir = Path(run_dir)
+        root = getattr(getattr(slow_brain, "settings", None), "history_dir", None)
+        self.history = HistoryArchive(self.run_dir, Path(root) if isinstance(root, (str, os.PathLike)) else None)
+        self._turn_frame = None  # the frame a running turn's prompt was built from, for the archive
         self.progress = ProgressCollector(
             self.run_dir, progress_probe,
             on_error=lambda msg: self._event_quiet("progress_failed", error=msg))
@@ -179,7 +183,10 @@ class Bot:
     def _event(self, kind: str, **fields) -> None:
         path = self.run_dir / "events.jsonl"
         if path.exists() and path.stat().st_size > EVENTS_MAX_BYTES:
+            err = self.history.archive_events()  # keep the old .1 that the replace below deletes
             os.replace(path, path.with_name("events.jsonl.1"))
+            if err:  # after the replace, so this event lands in the new, small file
+                self._event("history_failed", error=err)
         with open(path, "a") as f:
             f.write(json.dumps({"t": time.time(), "kind": kind, **fields}, default=str) + "\n")
         self.progress.on_event(kind, fields)
@@ -496,7 +503,21 @@ class Bot:
         self._last_turn_sig, self._prev_turn_memory = self._last_sig, memory
         self._recent.append(memory)
         self._reads, self._feedback = [], []
+        self._turn_frame = obs.frame
         self._turn_future = _submit_daemon(self.slow_brain.take_turn, inp, escalate)
+
+    def _archive_turn(self, d, error: str | None = None) -> None:
+        """Record the finished turn's prompt, answer and frame in the history archive."""
+        p = getattr(d, "prompt", None)
+        if not isinstance(p, dict):
+            return
+        err = self.history.append_turn(
+            t=p["t"], model=d.model or None, escalated=self._turn_escalated, system=p["system"],
+            user=p["user"], frame=self._turn_frame, answer=getattr(d, "answer", None),
+            latency_s=d.latency_s, prompt_tokens=d.prompt_tokens,
+            completion_tokens=d.completion_tokens, error=error)
+        if err:
+            self._event_quiet("history_failed", error=err)
 
     def _finish_turn(self, obs) -> None:
         fut, self._turn_future = self._turn_future, None
@@ -506,6 +527,9 @@ class Bot:
             self._discard_turn = False
             self._requeue(inflight, failed=False)
             self._event("turn_discarded", reason="paused")
+            d = fut.result() if fut.exception() is None else None
+            if d is not None:
+                self._archive_turn(d, error="discarded: paused")
             return
         try:
             d = fut.result()
@@ -515,10 +539,12 @@ class Bot:
             return
         if any(p.startswith("planner call failed") for p in d.problems):
             self._requeue(inflight, failed=True)
+            self._archive_turn(d, error="; ".join(d.problems))
             self._fail("; ".join(d.problems))
             return
         self._fails = 0
         self._retry_at = 0.0
+        self._archive_turn(d)
         errors = self.notebook.apply(d.ops, time.time())
         dropped = self.notebook.enforce_cap()
         if dropped:

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pimlo.config import load_settings
 
 
@@ -64,6 +66,27 @@ def test_admin_hosts_normalised_and_split(tmp_path):
         secrets_path=tmp_path / "x",
     )
     assert s.admin_hosts == ("apple.local.example.com", "other.lan")
+
+
+def test_history_dir_unset_is_none(tmp_path):
+    assert load_settings(env={}, secrets_path=tmp_path / "x").history_dir is None
+
+
+def test_history_dir_absolute(tmp_path):
+    s = load_settings(
+        env={"PIMLO_HISTORY_DIR": "/Volumes/Data/pimlo/history"}, secrets_path=tmp_path / "x"
+    )
+    assert s.history_dir == Path("/Volumes/Data/pimlo/history")
+
+
+def test_history_dir_tilde_expanded(tmp_path):
+    s = load_settings(env={"PIMLO_HISTORY_DIR": "~/hist"}, secrets_path=tmp_path / "x")
+    assert s.history_dir == Path("~/hist").expanduser()
+
+
+def test_history_dir_blank_is_none(tmp_path):
+    s = load_settings(env={"PIMLO_HISTORY_DIR": "  "}, secrets_path=tmp_path / "x")
+    assert s.history_dir is None
 
 
 def test_repr_hides_secrets(tmp_path):

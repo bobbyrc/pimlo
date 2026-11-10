@@ -9,7 +9,7 @@ from pimlo.config import Settings
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
 from pimlo.planner_client import PlannerError, PlanResult
 from pimlo.buttons import Press
-from pimlo.slow_brain import (SCHEMA, SYSTEM, TurnInput, SlowBrain, Turn, _PressWatcher, _is_no_reply,
+from pimlo.slow_brain import (SCHEMA, SYSTEM, SlowDecision, TurnInput, SlowBrain, Turn, _PressWatcher, _is_no_reply,
                              _press_counts, _top_level_fields, build_prompt, build_sections, parse, serve_reads)
 
 GAME_WORDS = re.compile(r"\b(pok[eé]mon|gym|trainer|route|badge|oak|pallet|red|blue|town|battle)\b", re.I)
@@ -464,3 +464,46 @@ def test_missing_comma_in_streamed_reply_hands_over_no_presses(tmp_path):
         inp(on_presses=lambda p: handed.append(p)), False)
     assert handed == [] and d.presses == []
     assert any(p.startswith("planner call failed") for p in d.problems)
+
+
+class RecordFake(Fake):
+    def __init__(self, data):
+        super().__init__()
+        self.data, self.users, self.systems = data, [], []
+
+    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+        self.users.append("\n\n".join(user) if isinstance(user, list) else user)
+        self.systems.append(system)
+        return PlanResult(self.data, None, 1.5, 7, 9, None)
+
+
+def test_success_decision_carries_prompt_and_answer(tmp_path):
+    data = {"thought": "look", "presses": []}
+    f = RecordFake(data)
+    d = SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path), False)
+    last = json.loads((tmp_path / "last_prompt.json").read_text(encoding="utf-8"))
+    assert d.prompt["user"] == f.users[0] == last["user"]
+    assert d.prompt["system"] == f.systems[0] == last["system"]
+    assert d.prompt["t"] == last["t"]
+    assert list(last) == ["t", "model", "system", "user"]
+    assert d.answer == data
+
+
+def test_planner_failure_decision_has_prompt_and_no_answer(tmp_path):
+    d = SlowBrain(Fake(PlannerError("boom")), Settings(data_dir=tmp_path)).take_turn(inp(), False)
+    assert d.prompt is not None and d.prompt["user"] and d.prompt["system"]
+    assert d.answer is None
+
+
+def test_cut_off_after_presses_answer_holds_thought_and_presses(tmp_path):
+    cut = PRESS_REPLY.index('"expect"')
+    fake = StreamFake(PRESS_REPLY, exc=PlannerError("boom"), cut=cut + len('"expect": "mo'))
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(on_presses=lambda p: None), False)
+    assert d.answer["thought"] == "go"
+    assert d.answer["presses"] == [{"buttons": ["UP"], "hold": 4}]
+    assert d.prompt is not None
+
+
+def test_slow_decision_positional_construction_defaults_to_none():
+    d = SlowDecision("t", [], [], [], [], "m", 0.0, None, None)
+    assert d.prompt is None and d.answer is None
