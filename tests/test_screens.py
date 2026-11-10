@@ -1,5 +1,6 @@
 import json
 import re
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -131,6 +132,19 @@ def test_save_without_path_is_a_no_op():
 def test_missing_file_loads_empty_without_error(tmp_path):
     sm = ScreenMemory(tmp_path / "nope.json")
     assert sm.load_error is None and len(sm) == 0 and sm.turn == 0
+
+
+def test_unreadable_file_starts_empty_and_reports_without_raising(tmp_path, monkeypatch):
+    path = tmp_path / "screens.json"
+    path.write_text("{}", encoding="utf-8")
+
+    def denied(self, *args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "read_text", denied)
+    sm = ScreenMemory(path)
+    assert len(sm) == 0 and sm.turn == 0
+    assert isinstance(sm.load_error, str) and "Permission denied" in sm.load_error
 
 
 @pytest.mark.parametrize("content", [

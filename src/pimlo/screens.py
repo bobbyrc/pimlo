@@ -59,10 +59,12 @@ class ScreenMemory:
         self.turn = 0
         self.load_error: str | None = None
         self._screens: dict[int, _Screen] = {}
-        if path is None or not path.exists():
+        if path is None:
             return
         try:
             self._load(json.loads(path.read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            pass  # first run: start empty
         except (OSError, ValueError, TypeError, KeyError) as e:
             self.turn = 0
             self._screens = {}
