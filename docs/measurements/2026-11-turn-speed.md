@@ -176,3 +176,56 @@ done
 ssh aspen 'cd ~/.lmstudio/server-logs/2026-11 && grep -v data:image $(ls -t | head -1)' > $DIR/lms_latest.log
 python3 docs/measurements/turn_speed_probe_match.py $DIR/lms_latest.log $DIR/probe_results.jsonl
 ```
+
+## Phase 2 results (2026-11-09)
+
+### PR A live (merged as #17, deployed 19:53:59)
+
+| 9B turns | 150 before deploy | 157 after deploy |
+|---|---|---|
+| median latency | 6.60 s | 5.06 s |
+| p90 latency | 8.54 s | 8.53 s |
+| median output tokens | 212 | 110 |
+| mean presses per turn | 1.37 | 1.17 |
+| no-press turns | 10 (7%) | 35 (22%) |
+| most presses in a turn | 3 | 3 |
+
+147 of the 157 post-deploy turns ran while the A/B below added load on aspen, so the latency after
+deploy is if anything pessimistic. Output tokens halved as intended. No-press turns rose from 7% to
+22%: in those read, the thought describes pressing but "presses" is empty, and a few answers held an
+empty press object ("bad press {}"). The bot was also stuck in one dialogue for most of the window,
+so the game situation differs from before; the two causes are not yet separated.
+
+### PR B A/B (20 calls, 19:54-20:09, 40 s apart)
+
+The same 10 consecutive live prompts (captured at about 19:35 with `turn_speed_capture.sh`), the PR A
+system prompt in both arms. Arm B ran first, then arm A.
+
+| | A: one message, no streaming | B: split messages + streaming |
+|---|---|---|
+| replies ok / parse failures | 10 / 0 | 10 / 0 |
+| mean presses per reply | 1.30 | 1.60 |
+| no-press replies | 1 | 1 |
+| presses per reply (count) | 0: 1, 1: 5, 2: 4 | 0: 1, 1: 2, 2: 7 |
+| median latency (contended) | 8.7 s | 6.9 s |
+| median time until presses start | - | 6.3 s |
+| median server prefill / decode | 3.71 s / 2.14 s | 3.70 s / 2.89 s |
+| median prompt tokens reused | 1,690 | 1,706 |
+
+- **Streaming works.** Presses started a median 0.6 s before the reply finished (per call: latency
+  minus time until presses start), which covers the 0.56 s presses-plus-settle window.
+- **Caching did not show in this A/B.** Every B call landed in an empty slot and was restored from
+  LM Studio's prompt cache, apparently from the live bot's latest prompt. That prompt is one message,
+  so its only checkpoint is after the system prompt. Phase 1's back-to-back probe showed the gain
+  (3,683 against 1,649 tokens reused) when the previous split prompt was still in the same slot.
+  Whether it shows live, where the bot is the only client and sends the split layout every turn, can
+  only be checked after deploy: LM Studio's log gives reused tokens per request
+  (`turn_speed_lms_log.py`).
+- The live-latency guard (baseline 6.6 s over 481 turns in the last hour) never tripped.
+- Aspen calls in phase 2: 20 of the 20 approved, all in this A/B.
+
+```sh
+DIR=$(mktemp -d); mkdir -p $DIR/capture
+docs/measurements/turn_speed_capture.sh $DIR/capture 12   # copies 12 consecutive live prompts off apple, read-only
+uv run python docs/measurements/turn_speed_ab.py $DIR/capture $DIR/ab --per-arm 10 --gap-s 40
+```
