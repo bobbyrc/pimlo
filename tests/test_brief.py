@@ -130,11 +130,16 @@ def test_notebook_brief_states_the_bounds():
     assert "You can name up to 24 bytes; naming a 25th replaces the oldest." in text
 
 
-FAST_EXAMPLE = ('Example (made up): you find that pressing RIGHT makes the byte at C0F3 go up and LEFT makes it go down, '
-                'so you name it with {"op": "name", "name": "x", "address": "C0F3"}. Then {"op": "fast", "question": '
+FAST_EXAMPLE = ('Example (made up): you find that pressing RIGHT makes one memory byte go up and LEFT makes it go down, '
+                'so you name it with {"op": "name", "name": "x", "address": "XXXX"}, with that byte\'s address in place of XXXX. Then {"op": "fast", "question": '
                 '"Which button moves x toward 40?", "options": {"RIGHT": "x is {x}, which is below 40", "LEFT": "x is {x}, '
                 'which is above 40"}} lets the helper steer x to 40 for you. Each option says what the game state looks '
                 'like when that button is the right one.')
+
+
+def test_brief_has_no_concrete_example_address():
+    from pimlo.brief import PLAYER
+    assert "C0F3" not in PLAYER and "C000" not in PLAYER
 
 
 def test_notebook_brief_has_worked_fast_example():
@@ -210,7 +215,7 @@ def test_brief_without_memory_diffs():
         assert on not in off
     assert "changed bytes" not in off.lower()
     assert "bytes that changed" not in off.lower()
-    assert '"read": [{"start": "C000", "length": 16}]' in off
+    assert '"read": [{"start": "XXXX", "length": 16}]' in off
     assert "Memory is read-only." in off
     assert '{"op": "name"' in off
     assert "ask to read it every turn" in off

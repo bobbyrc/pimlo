@@ -461,7 +461,7 @@ def test_parse_address_accepts_hex_with_or_without_prefix(addr):
 
 @pytest.mark.parametrize("addr", ["ZZ", "", "0x", "C0F3A", "-1"])
 def test_parse_address_rejects_non_hex(addr):
-    with pytest.raises(ValueError, match="^bad address .*: use 4 hex digits like C0F3$"):
+    with pytest.raises(ValueError, match="^bad address .*: use 4 hex digits, with or without 0x$"):
         parse_address(addr)
 
 

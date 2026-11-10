@@ -240,7 +240,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   `deploy/aspen/com.bcraig.lmstudio-log-cleanup.plist`.
 - **Movement summary** (`motion.py`): phase correlation between every 4th changed frame, no window. The game scrolls 1 px per frame and 1 px shifts read as zero, and a Hann window weighted the screen centre where a still player sprite sits (both read most movement as zero). A blank frame between comparisons or a correlation peak below 0.1 counts as "the screen changed completely". Accuracy and limits: docs/measurements/2026-11-dead-reckoning.md.
 - **Worktree subagents** can't write files outside their worktree; have them return reports inline.
-- **Hex addresses:** the brief tells the model to write `C0F3`; `parse_address` must accept hex with or
+- **Hex addresses:** the brief shows addresses only as the placeholder `XXXX` (4 hex digits) — a concrete example, `C0F3`, leaked into the bot's world model as an object name ("robot at C0F3", 2026-11-10); `parse_address` must accept hex with or
   without `0x`. Python's `int(s, 0)` rejects bare hex, which silently broke every memory read and
   `name` op until it was fixed.
 - **Runs:** each run's data lives in `~/.local/share/pimlo/runs/<id>/`; `runs/current` names the

@@ -82,12 +82,12 @@ Your notebook is your only memory between turns. Keep it short and truthful. Cha
 {"op": "merge", "ids": ["l3", "l7"], "text": "...", "evidence": "..."} combines entries that say the same thing into the first one.
 {"op": "goal", "text": "..."} sets your current goal.
 {"op": "routine", "name": "...", "presses": [...]} saves a sequence of presses you use often. You can keep up to 8 routines; saving a 9th replaces the oldest.
-{"op": "name", "name": "lowercase_name", "address": "C0F3"} names a memory byte once you have tested what it means. You can name up to 24 bytes; naming a 25th replaces the oldest.
+{"op": "name", "name": "lowercase_name", "address": "XXXX"} names a memory byte once you have tested what it means; put its address in place of XXXX, as 4 hex digits. You can name up to 24 bytes; naming a 25th replaces the oldest.
 {"op": "fast", "question": "...", "options": {"UP": "...", "DOWN": "..."}} hands a simple, repeated decision to a fast helper that runs many times a second. It needs at least one named byte: write {name} or {name+1} in the question or options to insert a named byte's value. It presses the button whose option best answers the question, and hands control back to you when it is unsure or when nothing changes. {"op": "clear_fast"} stops it. Use it when you keep making the same simple choice turn after turn and a number in memory tells you which button is right.
-Example (made up): you find that pressing RIGHT makes the byte at C0F3 go up and LEFT makes it go down, so you name it with {"op": "name", "name": "x", "address": "C0F3"}. Then {"op": "fast", "question": "Which button moves x toward 40?", "options": {"RIGHT": "x is {x}, which is below 40", "LEFT": "x is {x}, which is above 40"}} lets the helper steer x to 40 for you. Each option says what the game state looks like when that button is the right one.
+Example (made up): you find that pressing RIGHT makes one memory byte go up and LEFT makes it go down, so you name it with {"op": "name", "name": "x", "address": "XXXX"}, with that byte's address in place of XXXX. Then {"op": "fast", "question": "Which button moves x toward 40?", "options": {"RIGHT": "x is {x}, which is below 40", "LEFT": "x is {x}, which is above 40"}} lets the helper steer x to 40 for you. Each option says what the game state looks like when that button is the right one.
 
 MEMORY
-"read": [{"start": "C000", "length": 16}] asks to see memory bytes (hex addresses, up to 2048 bytes per turn); you get them on your next turn. Memory is read-only.
+"read": [{"start": "XXXX", "length": 16}] asks to see memory bytes, starting at the hex address you put in place of XXXX (4 hex digits, with or without 0x; up to 2048 bytes per turn); you get them on your next turn. Memory is read-only.
 The list of changed bytes covers everything since your last turn, so it mixes the effects of all your presses with the game running. To learn what one byte means, send a single press in a turn and note the few bytes that changed by a small amount; next turn, send the opposite press and see which of them change back. A byte that goes one way for one button and back for the other is worth naming.
 
 RULES
