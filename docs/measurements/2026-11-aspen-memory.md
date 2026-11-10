@@ -6,6 +6,8 @@ reconfigured, no request was sent to a model, and nothing was restarted. Evidenc
 16:14 EST, during the live run `9b-facts-v2-2h-bench-20261110-143743`, where the owner switched the slow model from
 `ternary-bonsai-2-9b` to `ornith-1.5-35b-a3b` at 15:44:24 (escalation model `google/gemma-4-26b-a4b-qat`).
 
+**Update 17:08:** with the owner's approval, fixes F1-F4 were applied at 16:40-16:46. Ornith's median turn went from 7.6 s to 2.6 s, an escalation no longer reloads either model, and swap fell from 12.5 GiB to 0.5 GiB. See "After the fix" below; the sections up to it describe the state before.
+
 ## Terms
 
 - **LM Studio**: the app on aspen that serves the models over an OpenAI-style HTTP API on port 1234. For each loaded
@@ -212,6 +214,79 @@ loaded models are wired memory by design; a pressure-level alert says more than 
 
 Suggested order: F3 → F2 + F4 → F1 → measure Ornith (latency, tok/s, CPU) → F6 + F7 → F8 → F9. F1-F4 are
 settings on aspen with no pimlo code; F5 is optional once F1-F4 hold.
+
+## After the fix (2026-11-10, 16:40-17:08)
+
+Applied with the owner's approval (F1-F4; commands and config files in `deploy/aspen/README.md`):
+
+| Time | Change |
+|---|---|
+| about 16:40 | `lms unload` Bonsai 27B and Bonsai 9B (F3). Swap fell from 12.5 GiB to about 0.5 GiB. |
+| 16:45:12-16:45:21 | Per-model default configs written: Ornith context 8192 + `llm.load.llama.acceleration.offloadRatio` 1 (F2); gemma context 65,536 → 16,384 (F4; the largest escalated prompt plus reply in every apple run was 6,098 tokens) |
+| 16:45:46-16:45:51 | Ornith unloaded and loaded explicitly with `--gpu max --context-length 8192` (5 s; one in-flight turn failed with "Model unloaded by user or API request") |
+| 16:46:07 | gemma loaded explicitly, 16k context (6 s) (F1) |
+
+Both models are now explicit loads with no TTL, so the JIT unload rule no longer applies to them. LM Studio
+estimated 21.1 GiB for Ornith fully offloaded and 20.4 GiB for gemma; macOS's GPU working-set limit on aspen is
+51.8 GiB (`MTLDevice.recommendedMaxWorkingSetSize`, read with a one-line Swift query). Between unloading the Bonsai
+models and the explicit reload, a JIT reload of Ornith (after an escalation) got 32 GPU layers instead of 12: the
+offload LM Studio chooses depends on the memory free at that moment.
+
+Ornith turns, live run `9b-facts-v2-2h-bench-20261110-143743` (pimlo events; LM Studio log for tok/s and prompt
+processing):
+
+| | Before (15:45:30-16:39) | Bonsai unloaded, Ornith auto (16:40-16:45:45) | After (16:46:15-16:59) |
+|---|---|---|---|
+| GPU layers | 12 | 32 | all (999999) |
+| Turns | 391 | 55 | 246 |
+| Latency median / p90 / max | 7.61 / 9.36 / 34.61 s | 4.70 / 8.29 / 18.90 s | **2.59 / 4.02 / 6.51 s** |
+| Prompt / completion tokens (median) | 4,725 / 117 | 4,752 / 117 | 4,832 / 116 |
+| Generation speed, LM Studio log (median) | 40.1 tok/s | 53.9 tok/s | **75.6 tok/s** |
+| Prompt processing, LM Studio log (median / p90) | 4,673 / 4,993 ms | 2,405 / 5,097 ms | **946 / 1,941 ms** |
+| pimlo completion tokens / turn latency (median) | 15.4 tok/s | 25.3 tok/s | 45.7 tok/s |
+| Turns per 10 minutes | about 73 | about 97 | about 190 |
+| Failed turns | 0 | 0 | 0 |
+
+Escalation round trip (gemma turn, then the next two Ornith turns):
+
+| When | gemma | next Ornith turns |
+|---|---|---|
+| 16:10:29 (before) | 16.41 s | 34.61 s, 7.65 s |
+| 16:29:48 (before) | 15.69 s | 31.93 s, 6.47 s |
+| 16:41:27 (Bonsai unloaded, both JIT) | 16.22 s | 18.90 s, 4.08 s |
+| **17:03:50 (after)** | **8.72 s** | **3.30 s, 2.99 s** |
+
+No model load or unload was logged after 16:46:07, and at 17:07 `lms ps` still listed both models with no TTL.
+Gemma's 8.7 s is still above its 3.4 s median from the 9B era; it was its first request since loading, so its
+prompt cache was cold (not measured further).
+
+aspen (Beszel 1-minute rows; `sysctl`, `vm_stat`):
+
+| | Before (15:45:30-16:39) | 16:40-16:45:45 | After (16:46:15-16:59) |
+|---|---|---|---|
+| CPU average / max | 57.8 / 65.5% | 42.8 / 58.7% | **7.8 / 21.2%** |
+| Memory average | 82.0% | 71.0% | 70.5% |
+| Swap used | 12.5 GiB | about 0.5 GiB | 0.5 GiB |
+| Memory pressure level | normal | normal | normal |
+
+Ornith's turns are now about three times faster than with 12 GPU layers and faster than the 9B's 2.7 s median
+from earlier today, and an escalation no longer reloads anything. Caveats: the after window is 13 minutes plus one
+escalation; its screens may differ from the earlier ones (prompt and completion sizes are similar). It is not
+verified that a JIT load honours the `offloadRatio` key: the explicit loads passed `--gpu max`, which overrides it.
+After an LM Studio restart the models are not loaded explicitly any more until the `lms load` commands are re-run;
+until then the next requests JIT-load them with the per-model configs, and the JIT unload rule applies again
+(turning off `developer.unloadPreviousJITModelOnLoad` would remove that risk; not done, it was outside this
+phase's approval).
+
+### Monitoring added (F8)
+
+beszel-agent 0.21.1 is the latest release and reports no swap or memory-pressure level for aspen, so a user
+LaunchAgent, `com.bcraig.aspen-memwatch` (`deploy/aspen/aspen-memwatch.sh`, every 60 s), posts to
+ntfy.sh/your-topic on memory pressure warn/critical, on swap ≥ 8192 MB (clears under 6144 MB), and on recovery. It
+is installed and running on aspen (last exit 0, state `0 0`). **Posting does not work yet:** ntfy.sh answers
+HTTP 403 for the orchard topic without an access token. The script sends `NTFY_ACCESS_TOKEN` from the
+environment or `~/.config/pimlo/secrets.env` on aspen as a bearer header (passed on stdin, never on the command
+line); the owner has to add the token, then run `~/.local/bin/aspen-memwatch.sh --test`.
 
 ## Appendix: commands and output
 
@@ -658,4 +733,134 @@ ssh apple 'tail -c 120000 ~/.local/share/pimlo/runs/9b-facts-v2-2h-bench-2026111
 16:10:46 turn_start ornith-1.5-35b-a3b
 16:11:20 turn ornith-1.5-35b-a3b 34.61 s (prompt 4755, completion 135)
 16:11:28 turn ornith 7.65 s; 16:11:34 6.26 s; 16:11:42 7.74 s; 16:11:50 7.39 s
+```
+
+### G. After the fix (16:40-17:08)
+
+Commands are copied from the scratch logs (`phase2-P1.md`, `phase2-P2.md`, `after/measure.md`), with output
+trimmed to at most 12 lines per block. Labels and shorthand from the logs are marked.
+
+Unload of the two Bonsai models (F3):
+
+```sh
+ssh aspen '~/.lmstudio/bin/lms unload ternary-bonsai-2-27b'
+ssh aspen '~/.lmstudio/bin/lms unload ternary-bonsai-2-9b'
+ssh aspen '~/.lmstudio/bin/lms ps'
+```
+
+```
+Model "ternary-bonsai-2-27b" unloaded.
+Model "ternary-bonsai-2-9b" unloaded.
+IDENTIFIER            MODEL                 STATUS    SIZE        CONTEXT    PARALLEL    LOAD CONFIG    DEVICE    TTL
+ornith-1.5-35b-a3b    ornith-1.5-35b-a3b    IDLE      22.62 GB    8192       4           LM Studio      Local     1h / 1h
+```
+
+Estimate-only loads and the GPU limit:
+
+```sh
+ssh aspen '~/.lmstudio/bin/lms load ornith-1.5-35b-a3b --gpu max --context-length 8192 --estimate-only'
+ssh aspen '~/.lmstudio/bin/lms load google/gemma-4-26b-a4b-qat --context-length 16384 --estimate-only'
+ssh aspen 'sysctl iogpu.wired_limit_mb; sysctl -a | grep -i -E iogpu|gpu.*wired|wired.*limit | head'
+```
+
+```
+Model: ornith-1.5-35b-a3b
+Estimated GPU Memory:   21.97 GiB
+Model: google/gemma-4-26b-a4b-qat
+Context Length: 16,384
+Estimated GPU Memory:   20.39 GiB
+iogpu.wired_limit_mb: 0
+```
+
+GPU working-set limit (label: the log abbreviates the Swift query as `swift -e ...`; it reads
+`MTLDevice.recommendedMaxWorkingSetSize`):
+
+```sh
+ssh aspen 'which swift && swift -e ...'
+```
+
+```
+/usr/bin/swift
+55662788608
+```
+
+Per-model config (the write commands are not in the log, only the values and the JSON printed afterwards):
+
+```sh
+# gemma config before the change (log label "cat gemma config"): llm.load.contextLength 65536
+# ornith config written: llm.load.contextLength 8192; llm.load.llama.acceleration.offloadRatio 1
+# gemma config written: llm.load.contextLength 16384
+```
+
+Timed unload and load of Ornith. The log's `unload ornith` and `load ornith` are shorthand; its `time` output
+expands them to `~/.lmstudio/bin/lms unload ornith-1.5-35b-a3b` and `~/.lmstudio/bin/lms load`. Spinner lines omitted:
+
+```sh
+ssh aspen 'date; time (unload ornith; load ornith --gpu max --context-length 8192 --identifier ornith-1.5-35b-a3b -y); date; lms ps'
+```
+
+```
+Model "ornith-1.5-35b-a3b" unloaded.
+Model loaded successfully in 2.06s.
+(21.06 GiB)
+( ~/.lmstudio/bin/lms unload ornith-1.5-35b-a3b; ~/.lmstudio/bin/lms load    )  0.24s user 0.04s system 5% cpu 4.986 total
+IDENTIFIER            MODEL                 STATUS    SIZE        CONTEXT    PARALLEL    LOAD CONFIG    DEVICE    TTL
+ornith-1.5-35b-a3b    ornith-1.5-35b-a3b    IDLE      22.62 GB    8192       4           LM Studio      Local
+```
+
+Explicit gemma load (F1):
+
+```sh
+~/.lmstudio/bin/lms load google/gemma-4-26b-a4b-qat --context-length 16384
+```
+
+```
+Model loaded successfully in 6.08s.
+(14.57 GiB)
+```
+
+Model state after the loads:
+
+```sh
+ssh aspen '~/.lmstudio/bin/lms ps'
+```
+
+```
+IDENTIFIER                    MODEL                         STATUS              SIZE        CONTEXT    PARALLEL
+google/gemma-4-26b-a4b-qat    google/gemma-4-26b-a4b-qat    IDLE                15.64 GB    16384      4
+ornith-1.5-35b-a3b            ornith-1.5-35b-a3b            PROCESSINGPROMPT    22.62 GB    8192       4
+```
+
+Escalated-turn token maximum (label: the log records `scratchpad/tokstats.py` but not its invocation):
+
+```sh
+# python script scratchpad/tokstats.py over the copied apple events files
+```
+
+```
+Overall escalated max: prompt 5991 (first-run-20261109-070832, gemma); completion 416 (first-run, 27B escalated); prompt+completion 6098 (first-run, gemma p=5991 c=107). Not measured: operator-only split.
+```
+
+Measurement after the fix (`after/measure.md`):
+
+```sh
+ssh apple 'cat ~/.local/share/pimlo/runs/current'
+scp apple:~/.local/share/pimlo/runs/9b-facts-v2-2h-bench-20261110-143743/events.jsonl after/events.jsonl
+ssh aspen 'cd ~/.lmstudio/server-logs/2026-11/ && grep -h -v -E "data:image|base64" 2026-11-10.15.log 2026-11-10.16.log 2026-11-10.17.log 2026-11-10.18.log | grep -E "eval time|tokens per second|Finished streaming|Generated prediction|\[(ornith|google)" | cut -c1-260' > after/aspen_timing_lines.txt
+python3 -I after/analyze.py > after/analysis_output.txt
+```
+
+The log timing command replaces the requested filter `grep -E 'ornith|gemma'`, which drops the llama.cpp timing
+lines (they carry no model name). The Beszel rows came from the same script: a GET of the hub's `system_stats`,
+type `1m`, aspen's record, from 2026-11-10 20:40:00Z.
+
+```
+9b-facts-v2-2h-bench-20261110-143743
+[before 15:45:30-16:39:00] turns=393
+  ornith-1.5-35b-a3b           n= 391 lat med=7.61 p90=9.36 max=34.61 | prompt med=4725 compl med=117 | compl/latency med=15.4 tok/s
+[after 16:46:15-end] turns=246
+  ornith-1.5-35b-a3b           n= 246 lat med=2.59 p90=4.02 max=6.51 | prompt med=4832 compl med=116 | compl/latency med=45.7 tok/s
+  ornith  [after 16:46:15-end] blocks=255 gen tok/s med=75.6 (p10=67.4, p90=84.3) | prompt-eval ms med=946 (p90=1941)
+[15:45:30-16:39:00] n=53 cpu avg=57.8 max=65.5 | mem% avg=82.0 max=82.7
+[16:46:15-now] n=14 cpu avg=7.8 max=21.2 | mem% avg=70.5 max=71.0
 ```
