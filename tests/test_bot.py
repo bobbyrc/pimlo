@@ -15,9 +15,10 @@ import numpy as np
 import pytest
 
 from pimlo.affordances import Affordances
-from pimlo.bot import SETTLE_FRAMES, Bot, _fmt
+from pimlo.bot import EXPLORE_EVERY, EXPLORE_HOLD, SETTLE_FRAMES, Bot, _fmt
 from pimlo import run_settings
 from pimlo.buttons import Press, repeat_note
+from pimlo.notebook import BUTTONS
 from pimlo.fast_brain import FastQuestion
 from pimlo.fast_loop import FastOutcome
 from pimlo.motion import MotionSummary, MotionTracker, Odometer
@@ -965,7 +966,6 @@ def test_turn_input_carries_affordances_of_its_screen(tmp_path):
     assert brain.inputs[1].affordances == bot.affordances.lookup(fingerprint(brain.inputs[1].obs.frame))
     first_fp = fingerprint(np.zeros((2, 2, 3), dtype=np.uint8))
     assert bot.affordances.pressed(first_fp) == {"UP"}
-    assert brain.inputs[1].affordance_pressed == {"UP"}
 
 
 def test_no_presses_between_turns_records_nothing(tmp_path):
@@ -1672,3 +1672,172 @@ def test_repeat_setting_off_runs_each_press_once(tmp_path):
     assert "repeat" not in kinds(tmp_path)
     assert emu.steps.count(frozenset({"UP"})) == 2  # hold 2, once
     assert [press.repeat for _, _, press in bot.loop.pressed_log()] == [1]
+
+
+UP = Press(frozenset({"UP"}), 1, 0)
+
+
+class WideEmu(FakeEmu):
+    """FakeEmu with every button, for tests whose brain presses SELECT."""
+    buttons = BUTTONS
+
+
+class ShowingEmu(WideEmu):
+    """FakeEmu whose screen can be switched: `shown` is the frame the game draws from now on."""
+    shown = None
+
+    def frame(self):
+        return self.shown if self.shown is not None else np.zeros((2, 2, 3), dtype=np.uint8)
+
+
+class RecordingSubmits:
+    """Wraps bot.loop.submit so a test can see every press batch and its source, in order."""
+
+    def __init__(self, bot):
+        self.calls = []
+        real = bot.loop.submit
+
+        def submit(presses, source):
+            self.calls.append((list(presses), source))
+            return real(presses, source)
+
+        bot.loop.submit = submit
+
+
+def _explore_events(run_dir):
+    if not (run_dir / "events.jsonl").exists():
+        return []
+    return [e for e in events(run_dir) if e["kind"] == "explore"]
+
+
+def _forced(tmp_path, on=True):
+    run_settings.save(tmp_path, "forced_explore", on)
+
+
+def test_forced_explore_off_by_default_never_taps(tmp_path):
+    emu, brain = FakeEmu(), RecordingBrain([UP])
+    bot = Bot(emu, brain, None, tmp_path, realtime=False)
+    subs = RecordingSubmits(bot)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, 'inputs', [])) >= EXPLORE_EVERY + 2)
+    stop_join(bot, t)
+    assert _explore_events(tmp_path) == []
+    assert all(src != "explore" for _, src in subs.calls)
+
+
+def test_forced_explore_taps_an_untried_button_every_fourth_turn(tmp_path):
+    _forced(tmp_path)
+    emu, brain = WideEmu(), RecordingBrain([UP])  # WideEmu: the bot keeps tapping after turn 8
+    bot = Bot(emu, brain, None, tmp_path, realtime=False)
+    subs = RecordingSubmits(bot)
+    t = run_bg(bot)
+    wait_until(lambda: len(_explore_events(tmp_path)) == 2)
+    stop_join(bot, t)
+    ex = _explore_events(tmp_path)
+    assert [(e["button"], e["turns"]) for e in ex] == [("A", 4), ("B", 8)]
+    tap_a = ([Press(frozenset({"A"}), EXPLORE_HOLD, 0)], "explore")
+    assert subs.calls.index(tap_a) > subs.calls.index(([UP], "slow"))  # after the turn's own presses
+    # the next turn's recent-turn line shows the tap of the turn before
+    assert brain.inputs[4].recent_turns[-1].explore == "A"
+    assert brain.inputs[4].recent_turns[-1].buttons == ["UP"]
+
+
+def test_forced_explore_counts_a_combination_but_does_not_credit_its_buttons(tmp_path):
+    _forced(tmp_path)
+    emu, brain = WideEmu(), RecordingBrain([UP, Press(frozenset({"SELECT"}), 1, 0)])
+    bot = Bot(emu, brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(_explore_events(tmp_path)) == 2)
+    stop_join(bot, t)
+    assert [(e["button"], e["turns"]) for e in _explore_events(tmp_path)] == [("A", 4), ("B", 8)]
+    assert "SELECT" not in bot._stay_alone and "UP" not in bot._stay_alone  # both pressed only in a pair
+
+
+def test_forced_explore_restarts_the_count_on_a_new_screen(tmp_path):
+    _forced(tmp_path)
+    emu = ShowingEmu()
+
+    class ChangingBrain(RecordingBrain):
+        def take_turn(self, inp, escalate):
+            if len(getattr(self, "inputs", [])) == 1:  # after turn 2's reply the game draws another screen
+                emu.shown = np.tile(np.arange(9, dtype=np.uint8)[None, :, None] * 20, (8, 1, 3))
+            return super().take_turn(inp, escalate)
+
+    brain = ChangingBrain([UP])
+    bot = Bot(emu, brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(_explore_events(tmp_path)) >= 1)
+    stop_join(bot, t)
+    turn_starts_before_first_tap = []
+    count = 0
+    for e in events(tmp_path):
+        if e["kind"] == "turn_start":
+            count += 1
+        if e["kind"] == "explore":
+            turn_starts_before_first_tap.append(count)
+            break
+    ex = _explore_events(tmp_path)[0]
+    assert ex["turns"] == 4 and ex["button"] == "A"
+    assert turn_starts_before_first_tap == [6]  # no tap at turn 4 (screen changed after turn 2), first tap on turn 6
+
+
+def test_forced_explore_skips_a_stay_where_every_button_was_pressed_alone(tmp_path):
+    _forced(tmp_path)
+    emu = WideEmu()
+
+    class AllAloneBrain(RecordingBrain):
+        def take_turn(self, inp, escalate):
+            # shortcut: sets the stay's solo set directly, since driving 8 solo turns first would take as long
+            bot._stay_alone = set(BUTTONS)
+            return super().take_turn(inp, escalate)
+
+    brain = AllAloneBrain([UP])
+    bot = Bot(emu, brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, 'inputs', [])) >= EXPLORE_EVERY + 2)
+    stop_join(bot, t)
+    assert _explore_events(tmp_path) == []
+
+
+def test_forced_explore_does_not_tap_while_the_fast_loop_runs(tmp_path):
+    _forced(tmp_path)
+    emu, fast = FakeEmu(), FakeFast()
+    brain = RecordingBrain([UP])
+    bot = Bot(emu, brain, fast, tmp_path, realtime=False)
+    bot.notebook.fast = FastQuestion("q", {"B": "b"})
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, 'inputs', [])) >= EXPLORE_EVERY + 1, timeout=10)
+    stop_join(bot, t)
+    assert _explore_events(tmp_path) == []
+
+
+def test_forced_explore_tap_is_recorded_with_the_turns_presses(tmp_path):
+    _forced(tmp_path)
+    emu, brain = WideEmu(), RecordingBrain([UP])
+    bot = Bot(emu, brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(_explore_events(tmp_path)) >= 1 and len(brain.inputs) >= EXPLORE_EVERY + 2)
+    stop_join(bot, t)
+    # the tap runs in the same turn as UP, so the memory records them together, not UP alone
+    stats = {s.key: s for s in bot.affordances.lookup(fingerprint(emu.frame()))}
+    assert sum(stats["UP then A"].counts.values()) == 1  # the 4th turn only; turns 1-3 are plain "UP"
+
+
+def test_forced_explore_no_tap_on_a_failed_turn(tmp_path, monkeypatch):
+    monkeypatch.setattr("pimlo.bot.BACKOFF_START_S", 0.0)  # retry at once
+
+    class FailFourthBrain(RecordingBrain):
+        def take_turn(self, inp, escalate):
+            self.inputs = getattr(self, "inputs", []) + [inp]
+            if len(self.inputs) == 4:
+                raise RuntimeError("planner exploded")
+            return FakeBrain.take_turn(self, inp, escalate)
+
+    _forced(tmp_path)
+    brain = FailFourthBrain([UP])
+    bot = Bot(WideEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 6)
+    stop_join(bot, t)
+    assert "turn_failed" in kinds(tmp_path)
+    assert all(e["turns"] != 4 for e in _explore_events(tmp_path))

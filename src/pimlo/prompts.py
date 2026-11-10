@@ -64,6 +64,10 @@ REGISTRY: tuple[_Spec, ...] = (
           ("pressed", "expected", "changed", "notebook"),
           "- pressed: {pressed} | expected: {expected} | screen changed after: {changed} "
           "| notebook: {notebook}"),
+    _Spec("turn_explore", "Harness tap",
+          "Added to a recent turn line when the harness tapped one button after that turn's presses (forced_explore switch).",
+          ("button",),
+          "(then the harness pressed {button} once, because you had stayed on this screen without pressing {button} on its own)"),
     _Spec("turn_presses", "Press counts",
           "How often each button was pressed over the recent turns, and how long the goal has been held.",
           ("turns", "counts", "goal_turns"),
@@ -105,15 +109,15 @@ REGISTRY: tuple[_Spec, ...] = (
           "follow your rules: {rules}"),
     _Spec("turn_affordances", "On this screen before",
           "Shown when this turn's screen has recorded press sets: what each led to here earlier in the run, "
-          "and the buttons not pressed here yet.",
+          "and the buttons not pressed on their own here yet.",
           ("actions", "untried"),
           "On this screen before (what each set of presses you sent from here led to, this run): {actions}. "
-          "Buttons not pressed on this screen yet: {untried}."),
+          "Buttons not pressed on their own on this screen yet: {untried}."),
     _Spec("turn_affordances_untried_first", "On this screen before (untried first)",
           "Replaces the \"On this screen before\" line when the affordance_untried_first switch is on: the buttons not "
-          "pressed here yet come first, and press sets that only ever changed nothing are counted, not named.",
+          "pressed on their own here yet come first, and press sets that only ever changed nothing are counted, not named.",
           ("untried", "actions", "nothing"),
-          "On this screen before (this run): buttons not pressed here yet: {untried}. What your other presses from here "
+          "On this screen before (this run): buttons not pressed on their own here yet: {untried}. What your other presses from here "
           "led to: {actions}. Press sets you sent from here that changed nothing: {nothing}."),
     _Spec("turn_contradiction_mark", "Contradiction mark",
           "Appended to a notebook entry that names a button which, pressed alone on this screen, did nothing at least "

@@ -142,17 +142,17 @@ class Tombstone:
 
 
 def parse_address(value) -> int:
-    """'C0F3', '0xC0F3' or an int -> address inside the console's mapped memory, else ValueError."""
+    """'1A2B', '0x1A2B' or an int -> address inside the console's mapped memory, else ValueError."""
     if isinstance(value, str):
         s = value.strip()
         s = s[2:] if s[:2].lower() == "0x" else s
         if not _HEX.fullmatch(s):
-            raise ValueError(f"bad address {value!r}: use 4 hex digits like C0F3")
+            raise ValueError(f"bad address {value!r}: use 4 hex digits, with or without 0x")
         addr = int(s, 16)
     elif isinstance(value, int) and not isinstance(value, bool):
         addr = value
     else:
-        raise ValueError(f"bad address {value!r}: use 4 hex digits like C0F3")
+        raise ValueError(f"bad address {value!r}: use 4 hex digits, with or without 0x")
     if not any(s <= addr < s + n for s, n in REGIONS["GameBoy"]):
         raise ValueError(f"address 0x{addr:04X} is not in mapped memory")
     return addr

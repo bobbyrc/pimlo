@@ -500,6 +500,7 @@ def test_real_page_renders_run_switches_from_app_js(make_server, run_dir):
     assert '"rules_reminder"' in js and '"goal_staleness"' in js
     assert '"contradiction_marks"' in js and '"affordance_untried_first"' in js
     assert '"movement_summary"' in js
+    assert '"forced_explore"' in js and '"button_labels_note"' in js
     assert "settingId(entry.name)" in js
     assert index.exists()
 

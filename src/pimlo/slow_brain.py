@@ -17,8 +17,9 @@ from pimlo import prompts, run_settings
 from pimlo.screens import Visit, prompt_line
 from pimlo.motion import MotionSummary, prompt_line as motion_line
 from pimlo.affordances import ActionStats, contradicted, prompt_line as affordance_line, prompt_line_untried_first as affordance_line_untried_first
-from pimlo.brief import (RULES_FALLBACK, player_brief, rules_section, without_affordances, without_contradiction_marks,
-                         without_memory_diffs, without_movement_summary, without_repeat)
+from pimlo.brief import (RULES_FALLBACK, player_brief, rules_section, without_affordances, without_button_labels_note,
+                         without_contradiction_marks, without_forced_explore, without_memory_diffs, without_movement_summary,
+                         without_repeat)
 from pimlo.buttons import Press
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook, _press, named_buttons, parse_address
@@ -112,6 +113,7 @@ class Turn:
     notebook: list[str]  # describe_op strings of the ops sent that turn
     goal: str = ""  # the notebook goal after this turn's ops
     repeats: tuple[str, ...] = ()  # repeat outcomes of this turn's presses (buttons.repeat_note), filled in at the next turn
+    explore: str = ""  # the button the harness tapped after this turn's presses (run setting forced_explore); "" = none
 
 
 @dataclass
@@ -133,7 +135,6 @@ class TurnInput:
     on_presses: Callable[[list[Press]], None] | None = None  # called once, as soon as the reply's presses are complete
     screen_visit: Visit | None = None  # this turn's screen in the run's screen memory; None = no line
     affordances: list[ActionStats] | None = None  # press sets recorded on this turn's screen (affordances.Affordances.lookup); None or [] = no line
-    affordance_pressed: set[str] = field(default_factory=set)  # every button ever pressed on this turn's screen (Affordances.pressed)
     goal_age: int = 0  # turns under the current goal topic (StuckFlag.goal_age)
     goal_trips: int = 0  # stuck trips under the current goal topic (StuckFlag.goal_trips)
     motion: MotionSummary | None = None  # the view's movement over recent turns (motion.Odometer.summary); None = no line
@@ -164,6 +165,8 @@ def _turn_line(t: Turn, texts: dict[str, str]) -> str:
     pressed = ", ".join(t.buttons) or "-"
     if t.repeats:
         pressed += " (" + "; ".join(t.repeats) + ")"
+    if t.explore:
+        pressed += " " + prompts.fill(texts["turn_explore"], {"button": t.explore})
     # old thought left out: the model copied it instead of reading the screen (docs/measurements/2026-11-thought-lag.md)
     return prompts.fill(texts["turn_line"], {
         "pressed": pressed,
@@ -271,10 +274,9 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
         parts.append(prompts.fill(texts["turn_rules_reminder"], {"rules": rules}))
     if affordances and inp.affordances:
         if untried_first:
-            line = affordance_line_untried_first(inp.affordances, BUTTONS, texts["turn_affordances_untried_first"],
-                                                 pressed=inp.affordance_pressed)
+            line = affordance_line_untried_first(inp.affordances, BUTTONS, texts["turn_affordances_untried_first"])
         else:
-            line = affordance_line(inp.affordances, BUTTONS, texts["turn_affordances"], pressed=inp.affordance_pressed)
+            line = affordance_line(inp.affordances, BUTTONS, texts["turn_affordances"])
         if line is not None:
             parts.append(line)
     if inp.stuck:
@@ -487,6 +489,10 @@ class SlowBrain:
             system = without_contradiction_marks(system)
         if not movement_summary:
             system = without_movement_summary(system)
+        if not settings["forced_explore"]:
+            system = without_forced_explore(system)
+        if not settings["button_labels_note"]:
+            system = without_button_labels_note(system)
         sections = build_sections(inp, texts, memory_diffs, affordances, rules_reminder, goal_staleness,
                                   contradiction_marks=contradiction_marks, untried_first=untried_first,
                                   movement_summary=movement_summary)

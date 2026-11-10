@@ -14,6 +14,7 @@ from pimlo.affordances import (
     OUTCOMES,
     SHOW_ACTIONS,
     ActionStats,
+    _untried,
     Affordances,
     action_key,
     contradicted,
@@ -22,6 +23,7 @@ from pimlo.affordances import (
     prompt_line,
     prompt_line_untried_first,
 )
+from pimlo import prompts
 from pimlo.screens import FUZZY_BITS
 
 
@@ -229,7 +231,7 @@ def test_prompt_line_exact_text():
     line = prompt_line(stats, buttons, "Before: {actions}. Untried: {untried}.")
     assert line == (
         "Before: LEFT then A → a new screen 1×, same screen, something changed 2×; "
-        "UP → nothing changed 4×. Untried: DOWN, RIGHT, B."
+        "UP → nothing changed 4×. Untried: DOWN, LEFT, RIGHT, A, B."
     )
 
 
@@ -244,12 +246,12 @@ def test_prompt_line_shows_only_shown_actions_but_untried_counts_all():
 
 def test_prompt_line_combined_press_counts_both_buttons_and_ignores_wait():
     stats = [ActionStats("A+B then wait then …", _counts(nothing=1), 1)]
-    assert prompt_line(stats, ["A", "B"], "{untried}") == "none"
-    assert prompt_line(stats, ["A", "B", "C"], "{untried}") == "C"
+    assert prompt_line(stats, ["A", "B"], "{untried}") == "A, B"
+    assert prompt_line(stats, ["A", "B", "C"], "{untried}") == "A, B, C"
 
 
 def test_prompt_line_all_tried_is_none_text():
-    stats = [ActionStats("UP then DOWN", _counts(changed=1), 1)]
+    stats = [ActionStats("UP", _counts(changed=1), 1), ActionStats("DOWN then wait", _counts(changed=1), 1)]
     assert prompt_line(stats, ["UP", "DOWN"], "{untried}") == "none"
 
 
@@ -308,10 +310,28 @@ def test_save_load_round_trip_keeps_pressed(tmp_path: Path):
     assert len(data["screens"][0]) == 4 and data["screens"][0][3] == ["A", "START"]
 
 
-def test_prompt_line_pressed_buttons_are_not_untried():
-    stats = [ActionStats("UP", _counts(nothing=1), 1)]
-    assert prompt_line(stats, ["UP", "START", "A"], "{untried}") == "START, A"
-    assert prompt_line(stats, ["UP", "START", "A"], "{untried}", pressed={"START"}) == "A"
+def test_untried_dilution_up_then_select_does_not_try_select():
+    stats = [ActionStats("UP then SELECT", _counts(changed=28), 1)]
+    assert _untried(stats, ["A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"]) == \
+        "A, B, SELECT, START, UP, DOWN, LEFT, RIGHT"
+
+
+def test_untried_counts_single_button_keys():
+    stats = [ActionStats("A then A", _counts(nothing=1), 1),
+             ActionStats("B then wait", _counts(nothing=1), 2),
+             ActionStats("START", _counts(nothing=1), 3),
+             ActionStats("LEFT+RIGHT", _counts(nothing=1), 4),
+             ActionStats("UP then UP then UP then UP then …", _counts(nothing=1), 5)]
+    assert _untried(stats, ["A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"]) == \
+        "SELECT, UP, DOWN, LEFT, RIGHT"
+
+
+def test_prompt_line_dilution_case_lists_select_as_untried():
+    stats = [ActionStats("UP then SELECT", _counts(changed=28), 2),
+             ActionStats("SELECT", _counts(nothing=70), 1)]
+    line = prompt_line(stats, ["UP", "SELECT"], prompts.defaults()["turn_affordances"])
+    assert ("UP then SELECT → same screen, something changed 28×; SELECT → nothing changed 70×. "
+            "Buttons not pressed on their own on this screen yet: UP.") in line
 
 
 def test_blank_screens_are_not_merged_in_record():

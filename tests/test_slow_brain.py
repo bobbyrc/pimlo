@@ -559,7 +559,7 @@ def test_build_sections_affordance_line_follows_screen_seen_line():
     parts = "\n\n".join(sections).split("\n\n")
     i = next(i for i, p in enumerate(parts) if p.startswith("On this screen before"))
     assert parts[i] == "On this screen before (what each set of presses you sent from here led to, this run): " \
-        "UP → nothing changed 4×. Buttons not pressed on this screen yet: A, B, SELECT, START, DOWN, LEFT, RIGHT."
+        "UP → nothing changed 4×. Buttons not pressed on their own on this screen yet: A, B, SELECT, START, DOWN, LEFT, RIGHT."
     assert parts[i - 1].startswith("This screen: you have seen it 2 times before")
 
 
@@ -574,15 +574,15 @@ def test_build_sections_affordance_line_off_or_empty_has_no_line():
     assert "On this screen before" in "\n\n".join(build_sections(inp(affordances=_stats())))
 
 
-def test_build_sections_untried_skips_buttons_pressed_outside_the_stats():
+def test_build_sections_untried_lists_buttons_only_pressed_in_combinations():
     from pimlo.affordances import ActionStats
-    stats = [ActionStats("A then A then A then A then …", {"new": 0, "other": 0, "changed": 0, "nothing": 1}, 1)]
-    text = "\n\n".join(build_sections(inp(affordances=stats, affordance_pressed={"A", "START"})))
+    stats = [ActionStats("UP then SELECT", {"new": 0, "other": 0, "changed": 28, "nothing": 0}, 2),
+             ActionStats("SELECT", {"new": 0, "other": 0, "changed": 0, "nothing": 70}, 1)]
+    text = "\n\n".join(build_sections(inp(affordances=stats)))
     line = next(p for p in text.split("\n\n") if p.startswith("On this screen before"))
-    untried = line.split("Buttons not pressed on this screen yet: ")[1].rstrip(".").split(", ")
-    assert "START" not in untried
-    assert "A" not in untried
-    assert "B" in untried
+    untried = line.split("Buttons not pressed on their own on this screen yet: ")[1].rstrip(".").split(", ")
+    assert "UP" in untried
+    assert "SELECT" not in untried
 
 
 def _new_screen():
@@ -752,7 +752,7 @@ def test_untried_first_line_leads_with_untried_buttons_and_hides_the_nothing_onl
              ActionStats("UP", {"new": 1, "other": 0, "changed": 0, "nothing": 0}, 2)]
     text = "\n\n".join(build_sections(inp(affordances=stats), untried_first=True))
     line = next(p for p in text.split("\n\n") if p.startswith("On this screen before (this run)"))
-    assert line.startswith("On this screen before (this run): buttons not pressed here yet: "
+    assert line.startswith("On this screen before (this run): buttons not pressed on their own here yet: "
                            "A, B, START, DOWN, LEFT, RIGHT. What your other presses from here led to: ")
     assert "Press sets you sent from here that changed nothing: 1." in line
     assert "SELECT" not in line
@@ -763,7 +763,7 @@ def test_untried_first_off_keeps_the_old_line():
     stats = [ActionStats("SELECT", {"new": 0, "other": 0, "changed": 0, "nothing": 6}, 1)]
     text = "\n\n".join(build_sections(inp(affordances=stats)))
     assert "On this screen before (what each set of presses you sent from here led to, this run): " \
-        "SELECT → nothing changed 6×. Buttons not pressed on this screen yet: " in text
+        "SELECT → nothing changed 6×. Buttons not pressed on their own on this screen yet: " in text
 
 
 def test_take_turn_sends_contradiction_sentence_only_when_switched_on(tmp_path):
@@ -783,6 +783,39 @@ def test_turn_line_shows_repeat_outcomes_after_the_buttons():
     text, _ = build_prompt(inp(recent_turns=[t]))
     assert ("- pressed: LEFT (LEFT x8 ran 3 of 8: the screen did not change after repeat 3, so it stopped) | "
             "expected: expect 0 | screen changed after: yes | notebook: -") in text
+
+
+def test_turn_line_shows_the_harness_tap_after_the_presses():
+    text, _ = build_prompt(inp(recent_turns=[_turn(0, buttons=["UP"], explore="START")]))
+    assert ("- pressed: UP (then the harness pressed START once, because you had stayed on this screen "
+            "without pressing START on its own) | expected: expect 0 | screen changed after: yes | notebook: -") in text
+
+
+def test_turn_line_without_explore_is_unchanged():
+    text, _ = build_prompt(inp(recent_turns=[_turn(0, buttons=["UP"], explore="")]))
+    assert "- pressed: UP | expected: expect 0 | screen changed after: yes | notebook: -" in text
+
+
+def test_take_turn_forced_explore_and_labels_switches_default_off_then_on(tmp_path):
+    from pimlo.brief import _EXPLORE_SENTENCE, _LABELS_SENTENCE
+
+    class SystemRecorder(Fake):
+        def __init__(self):
+            super().__init__()
+            self.systems = []
+
+        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None):
+            self.systems.append(system)
+            return super().complete_json(system, user, img, schema, reasoning, on_partial)
+
+    rec = SystemRecorder()
+    turn = inp(run_dir=tmp_path)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
+    assert _EXPLORE_SENTENCE not in rec.systems[-1] and _LABELS_SENTENCE not in rec.systems[-1]
+    run_settings.save(tmp_path, "forced_explore", True)
+    run_settings.save(tmp_path, "button_labels_note", True)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
+    assert _EXPLORE_SENTENCE in rec.systems[-1] and _LABELS_SENTENCE in rec.systems[-1]
 
 
 def test_turn_line_without_repeats_is_unchanged():

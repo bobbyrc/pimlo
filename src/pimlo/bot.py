@@ -17,7 +17,7 @@ import signal
 import threading
 import time
 import traceback
-from collections import deque
+from collections import Counter, deque
 from concurrent.futures import Future
 from collections.abc import Callable
 from pathlib import Path
@@ -28,16 +28,18 @@ from pimlo.affordances import Affordances, action_key, outcome, pressed_buttons
 from pimlo.screen import grid_png
 from pimlo.runtime import FPS, GameLoop, GameLoopError
 from pimlo.history import HistoryArchive
-from pimlo.screens import ScreenMemory, fingerprint
+from pimlo.screens import ScreenMemory, fingerprint, nearest
 from pimlo import run_settings
 from pimlo.buttons import Press, describe, label, repeat_note, shown
 from pimlo.motion import MotionTracker, Odometer
-from pimlo.notebook import Notebook, describe_op
+from pimlo.notebook import BUTTONS, Notebook, describe_op
 from pimlo.progress import ProgressCollector, load_probe
 from pimlo.slow_brain import PRESS_HISTORY_TURNS, TurnInput, Turn, serve_reads
 from pimlo.stuck import StuckFlag
 
 KEEP_SNAPSHOTS = 3
+EXPLORE_EVERY = 4  # forced_explore: tap on every 4th turn of a stay (docs/measurements/2026-11-forced-exploration.md)
+EXPLORE_HOLD = 8  # frames: a short tap
 SETTLE_FRAMES = 30  # every turn (unless the fast loop is active) waits this many frames so its screenshot shows what the presses did (games take 5-25 frames to react; docs/measurements/2026-11-av-sync.md)
 EVENTS_MAX_BYTES = 50_000_000
 BACKOFF_START_S, BACKOFF_MAX_S = 5.0, 60.0
@@ -116,6 +118,10 @@ class Bot:
         self.affordances = Affordances(self.run_dir / "affordances.json")  # what each turn's presses led to, per screen
         self.motion = MotionTracker()  # the view's scroll, read from every frame, for the movement line (run setting movement_summary)
         self.odometer = Odometer()  # per-turn moves of this process; starts empty after a restart
+        self._stay_fp: int | None = None  # fingerprint of the first turn screen of the current stay (consecutive turns on one screen)
+        self._stay_turns = 0  # turns in the current stay, this one included
+        self._stay_alone: set[str] = set()  # buttons pressed on their own during the stay (a turn whose presses used only that button), or tapped by the harness
+        self._stay_counts: Counter = Counter()  # presses per button during the stay, any press set
         self._aff_prev: int | None = None  # fingerprint of the last turn's screen; None until the first turn of this process
         self._aff_labels: list[str] = []  # labels of the presses that ran since that turn started (all sources)
         self._fresh = False
@@ -475,6 +481,9 @@ class Bot:
         if err := self.history.poll():  # a stalled or failing archive is reported even between records
             self._event_quiet("history_failed", error=err)
         fp = fingerprint(obs.frame)
+        if self._stay_fp is None or nearest([self._stay_fp], fp) is None:  # a different screen starts a new stay
+            self._stay_fp, self._stay_turns, self._stay_alone, self._stay_counts = fp, 0, set(), Counter()
+        self._stay_turns += 1
         visit = self.screens.visit(fp)
         if visit.new:
             self.stuck.on_progress()  # reaching a screen never seen before is progress
@@ -546,7 +555,6 @@ class Bot:
             on_presses=self._early.put,
             screen_visit=visit,
             affordances=self.affordances.lookup(fp),
-            affordance_pressed=self.affordances.pressed(fp),
             goal_age=self.stuck.goal_age,
             goal_trips=self.stuck.goal_trips,
             motion=self.odometer.summary(),
@@ -612,11 +620,12 @@ class Bot:
             self.loop.clear_queue()  # the answer replaces whatever was queued from an older screen
             self.loop.submit(d.presses, "slow")
             self._idle_from = None
+        explore = self._explore(d.presses)
         self._handed_back = False
         buttons = [shown(p) for p in d.presses]
         notebook_ops = [describe_op(o) for o in d.ops]
         applied = [s for s, ok in zip(notebook_ops, self.notebook.last_applied) if ok]  # refused ops shown back got copied forward
-        self._turns.append(Turn(d.thought, buttons, d.expect, None, applied, self.notebook.goal or ""))
+        self._turns.append(Turn(d.thought, buttons, d.expect, None, applied, self.notebook.goal or "", explore=explore or ""))
         self.stuck.on_turn(self.notebook.goal or "")
         if inflight:  # delivered: after a restart, operator lines up to this time are no longer pending
             self._append_chat_line({"t": time.time(), "from": "delivered", "upto": max(e["t"] for e in inflight)})
@@ -628,6 +637,29 @@ class Bot:
                     buttons=buttons, expect=d.expect, notebook_ops=notebook_ops, ops=len(d.ops), model=d.model,
                     latency_s=d.latency_s, prompt_tokens=d.prompt_tokens, completion_tokens=d.completion_tokens,
                     problems=self._feedback, escalated=self._turn_escalated, goal=self.notebook.goal or None)
+
+    def _explore(self, presses: list[Press]) -> str | None:
+        """Count this turn's own presses in the stay. On every EXPLORE_EVERY-th turn of a stay, when run setting
+        forced_explore is on, queue one tap of the button not yet pressed on its own this stay that was pressed
+        least this stay (ties in BUTTONS order), log an "explore" event and return the button; else None."""
+        own = pressed_buttons([label(p) for p in presses])
+        self._stay_counts.update(own)
+        if len(own) == 1:
+            self._stay_alone |= own
+        if not run_settings.load(self.run_dir)["forced_explore"] or self._stay_turns % EXPLORE_EVERY:
+            return None
+        if self.fast_loop is not None and self.notebook.fast is not None:
+            return None  # the fast loop's turns do not wait for the queue, so the tap could be cleared before it runs
+        cands = [b for b in BUTTONS if b not in self._stay_alone]
+        if not cands:
+            return None
+        b = min(cands, key=lambda x: (self._stay_counts[x], BUTTONS.index(x)))
+        self.loop.submit([Press(frozenset({b}), EXPLORE_HOLD, 0)], "explore")
+        self._idle_from = None
+        self._stay_alone.add(b)
+        self._stay_counts[b] += 1
+        self._event("explore", button=b, turns=self._stay_turns)
+        return b
 
     def _fail(self, error: str) -> None:
         self._fails += 1

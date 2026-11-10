@@ -11,7 +11,9 @@ RULES_FALLBACK = "the RULES section of your instructions"
 _AFFORDANCE_SENTENCE = (
     'The line "On this screen before" counts what each set of presses you sent from this same screen led to '
     "earlier in this run: a new screen, another screen you have seen before, the same screen with something "
-    "changed, or nothing changed at all. It also lists the buttons you have not pressed on this screen yet. "
+    "changed, or nothing changed at all. It also lists the buttons you have not pressed on their own on this "
+    "screen yet: a button pressed only together with other buttons, or in the same turn as them, still counts as "
+    "untried, because its effect cannot be told apart from theirs. "
     "It only reports what happened before; it is not advice, and a press can act differently another time, "
     "for example when it came too early."
 )
@@ -31,6 +33,17 @@ _MOTION_SENTENCE = (
     "not a figure moving across a still picture."
 )
 
+# The sentence the button-labels switch (run setting button_labels_note) adds under CONTROLS and removes again.
+_LABELS_SENTENCE = "Button names are only labels: what each button does is decided by the game, so test each one."
+
+# The sentence the forced-explore switch (run setting forced_explore) adds under CONTROLS and removes again.
+_EXPLORE_SENTENCE = (
+    "When you stay on the same screen for 4 turns in a row, the harness adds one short tap of a button you have "
+    "not pressed on its own during that time, after your presses. It does this again every 4 turns until every "
+    "button has been pressed on its own there. Your recent turns show when it did and which button. It tests that "
+    "button for you; it is not advice."
+)
+
 # The sentence the repeat switch (run setting repeat_presses) adds under CONTROLS and removes again.
 _REPEAT_SENTENCE = (
     'A press can also repeat: {"buttons": ["RIGHT"], "repeat": 8} runs that press up to 8 times in a row (repeat is 1-16). '
@@ -46,11 +59,12 @@ Each turn you get the current screen (with a faint grid every 16 pixels so you c
 
 CONTROLS
 Buttons: {buttons}.
+""" + _LABELS_SENTENCE + """
 Find out what you control: press one direction and watch what moves, or what the scene moves around.
 A press is {"buttons": ["A"], "hold": 8, "wait": 4}. Buttons listed together are pressed at the same time. A game may act on only one of several buttons pressed together: before you rely on a combination, compare it with each of its buttons pressed alone. The game runs at {fps} frames per second: hold is how many frames the buttons stay down (1-60; about 8 is a tap, longer keeps something going), and wait is how many frames to pause before the next press (0-120). Both are optional: hold defaults to 8 and wait to 0. To do nothing this turn, send a press with only "wait", like {"wait": 30}.
 Send up to 12 presses per turn in "presses"; they run in order. {"routine": "name"} in place of a press runs a routine you saved. Your next screen is taken about half a second after your last press ends.
 Thinking is slow and pressing is fast: each turn costs you several seconds, while a tap takes a fraction of a second. Once you know what a press does, you can send in one turn all the presses you are sure of, for example several steps in a direction you have already tested, or several presses to go through text. Keep to one press per turn while you are still testing what a press does.
-""" + _REPEAT_SENTENCE + """
+""" + _REPEAT_SENTENCE + "\n" + _EXPLORE_SENTENCE + """
 The game may ignore presses while it is busy, for example while something on screen is still moving or changing. A press that seemed to do nothing may simply have come too early.
 
 EVIDENCE
@@ -68,12 +82,12 @@ Your notebook is your only memory between turns. Keep it short and truthful. Cha
 {"op": "merge", "ids": ["l3", "l7"], "text": "...", "evidence": "..."} combines entries that say the same thing into the first one.
 {"op": "goal", "text": "..."} sets your current goal.
 {"op": "routine", "name": "...", "presses": [...]} saves a sequence of presses you use often. You can keep up to 8 routines; saving a 9th replaces the oldest.
-{"op": "name", "name": "lowercase_name", "address": "C0F3"} names a memory byte once you have tested what it means. You can name up to 24 bytes; naming a 25th replaces the oldest.
+{"op": "name", "name": "lowercase_name", "address": "XXXX"} names a memory byte once you have tested what it means; put its address in place of XXXX, as 4 hex digits. You can name up to 24 bytes; naming a 25th replaces the oldest.
 {"op": "fast", "question": "...", "options": {"UP": "...", "DOWN": "..."}} hands a simple, repeated decision to a fast helper that runs many times a second. It needs at least one named byte: write {name} or {name+1} in the question or options to insert a named byte's value. It presses the button whose option best answers the question, and hands control back to you when it is unsure or when nothing changes. {"op": "clear_fast"} stops it. Use it when you keep making the same simple choice turn after turn and a number in memory tells you which button is right.
-Example (made up): you find that pressing RIGHT makes the byte at C0F3 go up and LEFT makes it go down, so you name it with {"op": "name", "name": "x", "address": "C0F3"}. Then {"op": "fast", "question": "Which button moves x toward 40?", "options": {"RIGHT": "x is {x}, which is below 40", "LEFT": "x is {x}, which is above 40"}} lets the helper steer x to 40 for you. Each option says what the game state looks like when that button is the right one.
+Example (made up): you find that pressing RIGHT makes one memory byte go up and LEFT makes it go down, so you name it with {"op": "name", "name": "x", "address": "XXXX"}, with that byte's address in place of XXXX. Then {"op": "fast", "question": "Which button moves x toward 40?", "options": {"RIGHT": "x is {x}, which is below 40", "LEFT": "x is {x}, which is above 40"}} lets the helper steer x to 40 for you. Each option says what the game state looks like when that button is the right one.
 
 MEMORY
-"read": [{"start": "C000", "length": 16}] asks to see memory bytes (hex addresses, up to 2048 bytes per turn); you get them on your next turn. Memory is read-only.
+"read": [{"start": "XXXX", "length": 16}] asks to see memory bytes, starting at the hex address you put in place of XXXX (4 hex digits, with or without 0x; up to 2048 bytes per turn); you get them on your next turn. Memory is read-only.
 The list of changed bytes covers everything since your last turn, so it mixes the effects of all your presses with the game running. To learn what one byte means, send a single press in a turn and note the few bytes that changed by a small amount; next turn, send the opposite press and see which of them change back. A byte that goes one way for one button and back for the other is worth naming.
 
 RULES
@@ -117,6 +131,10 @@ MOTION_TEXT: tuple[tuple[str, str], ...] = (
 REPEAT_TEXT: tuple[tuple[str, str], ...] = (
     ("\n" + _REPEAT_SENTENCE, ""),
 )
+# The brief's sentences about forced exploration and button labels, each with its replacement for when the
+# owner turns that switch off (run settings forced_explore, button_labels_note).
+EXPLORE_TEXT: tuple[tuple[str, str], ...] = (("\n" + _EXPLORE_SENTENCE, ""),)
+LABELS_TEXT: tuple[tuple[str, str], ...] = (("\n" + _LABELS_SENTENCE, ""),)
 
 _FAST = """You are pimlo, an AI playing a video game on an emulator. Your goal is to beat the game: make as much progress as you can. Nobody will tell you the rules; you learn by trying things and watching the screen. Each turn you see the current screen and your recent buttons, each marked with whether the screen changed after it. Pick the single next button: {buttons}, each pressed briefly, or NONE to wait. If a button did not change the screen, try a different one. Reply in JSON."""
 
@@ -162,6 +180,20 @@ def without_contradiction_marks(brief: str) -> str:
 def without_movement_summary(brief: str) -> str:
     """The brief without the movement line's mentions (MOTION_TEXT), for when the switch is off."""
     for on, off in MOTION_TEXT:
+        brief = brief.replace(on, off)
+    return brief
+
+
+def without_forced_explore(brief: str) -> str:
+    """The brief without the forced-explore sentence (EXPLORE_TEXT), for when the switch is off."""
+    for on, off in EXPLORE_TEXT:
+        brief = brief.replace(on, off)
+    return brief
+
+
+def without_button_labels_note(brief: str) -> str:
+    """The brief without the button-labels sentence (LABELS_TEXT), for when the switch is off."""
+    for on, off in LABELS_TEXT:
         brief = brief.replace(on, off)
     return brief
 

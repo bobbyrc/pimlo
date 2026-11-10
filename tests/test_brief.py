@@ -5,7 +5,9 @@ import numpy as np
 import pytest
 
 from pimlo import slow_brain
-from pimlo.brief import fast_brief, fast_user, player_brief, without_contradiction_marks, without_movement_summary
+from pimlo.bot import EXPLORE_EVERY
+from pimlo.brief import (fast_brief, fast_user, player_brief, without_button_labels_note, without_contradiction_marks,
+                         without_forced_explore, without_movement_summary)
 from pimlo.buttons import Press
 from pimlo.config import Settings
 from pimlo.notebook import BUTTONS, MAX_PRESSES, Notebook
@@ -115,7 +117,8 @@ def test_slow_brain_system_prompt(tmp_path):
     assert slow_brain.SYSTEM == player_brief(BUTTONS, FPS)
     rec = Recorder()
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_turn_input(), False)
-    assert rec.systems == [without_movement_summary(without_contradiction_marks(slow_brain.SYSTEM))]  # switch off by default
+    assert rec.systems == [without_button_labels_note(without_forced_explore(
+        without_movement_summary(without_contradiction_marks(slow_brain.SYSTEM))))]  # switch off by default
     rec = Recorder()
     SlowBrain(rec, Settings(data_dir=tmp_path), system="X").take_turn(_turn_input(), False)
     assert rec.systems == ["X"]
@@ -127,11 +130,16 @@ def test_notebook_brief_states_the_bounds():
     assert "You can name up to 24 bytes; naming a 25th replaces the oldest." in text
 
 
-FAST_EXAMPLE = ('Example (made up): you find that pressing RIGHT makes the byte at C0F3 go up and LEFT makes it go down, '
-                'so you name it with {"op": "name", "name": "x", "address": "C0F3"}. Then {"op": "fast", "question": '
+FAST_EXAMPLE = ('Example (made up): you find that pressing RIGHT makes one memory byte go up and LEFT makes it go down, '
+                'so you name it with {"op": "name", "name": "x", "address": "XXXX"}, with that byte\'s address in place of XXXX. Then {"op": "fast", "question": '
                 '"Which button moves x toward 40?", "options": {"RIGHT": "x is {x}, which is below 40", "LEFT": "x is {x}, '
                 'which is above 40"}} lets the helper steer x to 40 for you. Each option says what the game state looks '
                 'like when that button is the right one.')
+
+
+def test_brief_has_no_concrete_example_address():
+    from pimlo.brief import PLAYER
+    assert "C0F3" not in PLAYER and "C000" not in PLAYER
 
 
 def test_notebook_brief_has_worked_fast_example():
@@ -207,7 +215,7 @@ def test_brief_without_memory_diffs():
         assert on not in off
     assert "changed bytes" not in off.lower()
     assert "bytes that changed" not in off.lower()
-    assert '"read": [{"start": "C000", "length": 16}]' in off
+    assert '"read": [{"start": "XXXX", "length": 16}]' in off
     assert "Memory is read-only." in off
     assert '{"op": "name"' in off
     assert "ask to read it every turn" in off
@@ -371,6 +379,30 @@ def test_brief_without_movement_summary():
     for other in others:
         assert without_movement_summary(other(base)) == other(without_movement_summary(base))
     assert ", ," not in off and "  " not in off and "\n\n\n" not in off
+
+
+def test_brief_without_forced_explore_removes_only_its_sentence():
+    from pimlo.brief import _EXPLORE_SENTENCE
+    base = player_brief(BUTTONS, FPS)
+    assert base.count("\n" + _EXPLORE_SENTENCE) == 1
+    off = without_forced_explore(base)
+    assert off == base.replace("\n" + _EXPLORE_SENTENCE, "")
+    assert len(base) - len(off) == len("\n" + _EXPLORE_SENTENCE)
+    assert f"{EXPLORE_EVERY} turns in a row" in _EXPLORE_SENTENCE
+    assert "Button names are only labels" in off
+    for w in GAME_WORDS:
+        assert w not in _EXPLORE_SENTENCE.lower()
+
+
+def test_brief_without_button_labels_note_removes_only_its_sentence():
+    from pimlo.brief import _LABELS_SENTENCE
+    base = player_brief(BUTTONS, FPS)
+    assert base.count("\n" + _LABELS_SENTENCE) == 1
+    off = without_button_labels_note(base)
+    assert off == base.replace("\n" + _LABELS_SENTENCE, "")
+    assert len(base) - len(off) == len("\n" + _LABELS_SENTENCE)
+    assert "Find out what you control" in off
+    assert "Button names are only labels" not in off
 
 
 def test_brief_movement_summary_sentence_is_game_agnostic():

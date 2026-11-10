@@ -7,7 +7,7 @@ from pimlo.run_settings import DEFAULTS, load, save
 
 DEFAULT = {"memory_diffs": True, "affordances": True, "rules_reminder": False, "goal_staleness": True,
            "repeat_presses": True, "contradiction_marks": False, "affordance_untried_first": False,
-           "movement_summary": False}
+           "movement_summary": False, "forced_explore": False, "button_labels_note": False}
 
 
 def test_no_file_gives_defaults(tmp_path):
@@ -21,6 +21,15 @@ def test_save_persists_and_returns_all_settings(tmp_path):
     assert json.loads((tmp_path / "settings.json").read_text()) == {**DEFAULT, "memory_diffs": False}
     assert save(tmp_path, "memory_diffs", True) == DEFAULT
     assert load(tmp_path) == DEFAULT
+
+
+def test_forced_explore_and_button_labels_default_off_and_round_trip(tmp_path):
+    assert DEFAULTS["forced_explore"] is False and DEFAULTS["button_labels_note"] is False
+    assert save(tmp_path, "forced_explore", True) == {**DEFAULT, "forced_explore": True}
+    assert save(tmp_path, "button_labels_note", True) == {**DEFAULT, "forced_explore": True, "button_labels_note": True}
+    assert load(tmp_path) == {**DEFAULT, "forced_explore": True, "button_labels_note": True}
+    assert json.loads((tmp_path / "settings.json").read_text())["forced_explore"] is True
+    assert save(tmp_path, "forced_explore", False)["forced_explore"] is False
 
 
 def test_affordances_round_trips_and_leaves_memory_diffs_alone(tmp_path):
