@@ -325,3 +325,25 @@ def test_brief_without_affordances_and_contradiction_marks_in_either_order():
         assert s not in both
     assert "\n\n\n" not in both and ", ," not in both and "  " not in both
     assert "Judge a turn by your" in both and "\nTo test an idea" in both
+
+
+def test_brief_with_repeat_presses_on_has_the_sentence_once():
+    from pimlo.brief import _REPEAT_SENTENCE
+    text = player_brief(BUTTONS, FPS)
+    assert text.count(_REPEAT_SENTENCE) == 1
+    assert text.index(_REPEAT_SENTENCE) > text.index("Thinking is slow and pressing is fast:")
+    assert text.index(_REPEAT_SENTENCE) < text.index("The game may ignore presses")
+
+
+def test_brief_without_repeat_presses():
+    from pimlo.brief import REPEAT_TEXT, PLAYER, _REPEAT_SENTENCE, without_repeat
+    base = player_brief(BUTTONS, FPS)
+    for on, _ in REPEAT_TEXT:
+        assert PLAYER.count(on) == 1
+    off = without_repeat(base)
+    assert _REPEAT_SENTENCE not in off and '"repeat"' not in off
+    assert "The game may ignore presses while it is busy" in off
+    assert "\n\n\n" not in off and "\n\n" not in off[off.index("Thinking is slow"):off.index("The game may ignore")]
+    assert off == without_repeat(off)
+    for w in GAME_WORDS:
+        assert w not in off.lower()

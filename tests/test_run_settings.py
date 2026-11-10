@@ -6,7 +6,7 @@ from pimlo import run_settings
 from pimlo.run_settings import DEFAULTS, load, save
 
 DEFAULT = {"memory_diffs": True, "affordances": True, "rules_reminder": False, "goal_staleness": True,
-           "contradiction_marks": False, "affordance_untried_first": False}
+           "repeat_presses": True, "contradiction_marks": False, "affordance_untried_first": False}
 
 
 def test_no_file_gives_defaults(tmp_path):
@@ -89,3 +89,11 @@ def test_contradiction_marks_and_untried_first_default_off_and_round_trip(tmp_pa
     assert load(tmp_path) == {**DEFAULT, "contradiction_marks": True, "affordance_untried_first": True}
     assert json.loads((tmp_path / "settings.json").read_text()) == {**DEFAULT, "contradiction_marks": True,
                                                                    "affordance_untried_first": True}
+
+
+def test_repeat_presses_defaults_on_and_round_trips(tmp_path):
+    assert DEFAULTS["repeat_presses"] is True
+    assert save(tmp_path, "repeat_presses", False) == {**DEFAULT, "repeat_presses": False}
+    assert load(tmp_path) == {**DEFAULT, "repeat_presses": False}
+    assert json.loads((tmp_path / "settings.json").read_text()) == {**DEFAULT, "repeat_presses": False}
+    assert save(tmp_path, "repeat_presses", True) == DEFAULT

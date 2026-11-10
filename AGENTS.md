@@ -29,7 +29,9 @@ disagree, the spec wins and this file should be fixed.
    the buttons not pressed there yet; approved 2026-11-09 under the owner's overnight mandate,
    toggleable). Under the overnight mandate (2026-11-10), toggleable generic aids are approved:
    contradiction marks and the untried-first affordance wording (both per-run switches, default off
-   until a replay shows a benefit). Anything else that helps the bot needs the owner's approval.
+   until a replay shows a benefit), repeat presses (a press may carry `"repeat": N`, run until a
+   repetition leaves the screen unchanged; approved 2026-11-10 under the overnight mandate, behind
+   the run setting `repeat_presses`). Anything else that helps the bot needs the owner's approval.
 7. **Models:** Bonsai 2 9B is the default slow brain. The 27B is the escalation model, used when the
    bot is stuck twice in a row and on every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
    The admin page hot-swaps models per role without a restart.
@@ -81,6 +83,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     - turns: `turn_start, turn, turn_failed, turn_discarded, escalate` (escalate has `reason` when it is `operator`);
     - fast layer: `fast, handback`;
     - stuck flag and notebook: `stuck, notebook_drop`;
+    - repeat presses: `repeat` (`buttons`, `of`, `ran`, `stopped`: unchanged|limit; one per repeat press, logged when it ends).
     - admin commands: `command, command_failed, paused, resumed_play, run_switch, prompt_edit,
       setting` (`prompt_edit` has `id` and `action` set|reset; `setting` has `name` and `value`,
       one per flip of a per-run switch; both logged only, never shown on stream);
@@ -111,6 +114,12 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 
 - **LM Studio thinking:** Bonsai is a thinking model. Send `reasoning_effort: "none"`; `"off"`
   returns HTTP 400 and `"low"/"medium"` are silently ignored (27B then took 20+ min per call).
+- **Response schema keys:** the slow-brain SCHEMA sets `additionalProperties: false` everywhere;
+  without it the escalation model (gemma-4-26b) misspelled "notebook" and "expect" in 49 of 55
+  replies, and those turns silently lost their ops. `parse()` also maps near-miss keys
+  (`slow_brain.normalise_keys`) and reports each unknown key as a problem. A new reply field or
+  op key must be added to SCHEMA, or the model cannot send it
+  (`docs/measurements/2026-11-move-and-see.md`).
 - **Local Network privacy (macOS):** a detached or launchd-started Homebrew Python on apple gets
   `[Errno 65] No route to host` to LAN addresses. Apple's `/usr/bin/curl` is exempt, so testing
   with curl lies. Use aspen's Tailscale address, or a root LaunchDaemon (exempt).
@@ -153,6 +162,12 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   only while the notebook holds a fast question do those triggers skip it. Games take 5-25 frames to
   show a press, so a screenshot taken at once showed the pre-press screen and the bot saw each menu
   toggle a turn late.
+- **Repeat presses** (`buttons.REPEAT_SETTLE`, 16): each repetition waits at least 16 idle frames
+  before the exact frame check, whatever its own wait. Checked at once, a step still animating hid
+  119 of 122 walls; with the settle, indoors caught every wall and outdoors 165 of 260 (animated
+  tiles; a miss only costs time). The press is logged once (stuck flag counts it as one press; the
+  affordance key is the plain label). Exact equality never gave a false stop in 222 moves
+  (`docs/measurements/2026-11-move-and-see.md`).
 - **Stuck flag progress and goal age** (owner-approved 2026-11-09): progress is a turn screen not
   seen before by fingerprint (`screens.py`: difference hash, same screen within 4 bits, kept in
   `runs/<id>/screens.json`), or a change in a named byte. A near-blank fingerprint (at most 4 bits
@@ -197,13 +212,14 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - If the current run's game isn't playable (missing ROM) or the pointer is broken, startup falls
     back to the newest playable run. Never let it crash-loop.
   - The run that is playing can't be archived.
-  - Per-run switches live in `runs/<id>/settings.json`. There are six: `memory_diffs` (default
+  - Per-run switches live in `runs/<id>/settings.json`. There are seven: `memory_diffs` (default
     on: the turn prompt lists the memory bytes that changed) and `affordances` (default on: the
     turn prompt shows the "On this screen before" line; when off, the brief's sentences about it
     are removed too, `brief.AFFORDANCE_TEXT`; recording continues while it is off),
     `rules_reminder` (default off: new screens quote the brief's RULES; a 10-vs-10 replay of the
     naming turn showed no effect, `docs/measurements/2026-11-focus-shift.md`), `goal_staleness`
-    (default on: the stale-goal line), `contradiction_marks` (default off: a notebook entry naming a
+    (default on: the stale-goal line), `repeat_presses` (default on: a press may carry
+    `repeat`; see the repeat-presses gotcha), `contradiction_marks` (default off: a notebook entry naming a
     button that, pressed alone on this screen, did nothing 5+ times and never anything else gets the
     note "(on this screen: X → nothing changed N×)"; the brief's sentence about it is removed while
     off, `brief.CONTRADICTION_TEXT`) and `affordance_untried_first` (default off: the "On this screen
@@ -253,3 +269,4 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | Repetition, stuck trips by cause, 27B use | `docs/measurements/memory_tools.py thoughts`, `2026-11-memory-tools-2.md` |
 | What each press did on a screen | `src/pimlo/affordances.py`, `runs/<id>/affordances.json`, `docs/measurements/2026-11-affordances.md` |
 | Notebook belief vs screen evidence | `docs/measurements/2026-11-evidence-over-belief.md`, `docs/measurements/evidence_replay.py` |
+| Image scale, repeat presses | `docs/measurements/2026-11-move-and-see.md` |

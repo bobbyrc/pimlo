@@ -992,3 +992,34 @@ def test_render_marks_count_toward_the_cap_and_unknown_ids_change_nothing():
     n.cap_chars = len(plain)
     assert n.render(marks={"l1": mark}).endswith("rapid button presses fix menus (e)")
     assert len(n.render(marks={"l1": mark})) == len(plain) + len(mark) + 1
+
+
+def test_press_accepts_repeat_and_rejects_bad_repeat():
+    assert _press({"buttons": ["LEFT"], "hold": 8, "repeat": 8}) == Press(frozenset({"LEFT"}), 8, 0, 8)
+    assert _press({"buttons": ["LEFT"]}).repeat == 1
+    for bad in [True, "8", 0, 17, 2.0]:
+        with pytest.raises(ValueError):
+            _press({"buttons": ["LEFT"], "repeat": bad})
+    with pytest.raises(ValueError, match="repeat needs buttons"):
+        _press({"wait": 30, "repeat": 2})
+
+
+def test_routine_repeat_round_trips_and_defaults_to_one(tmp_path):
+    n = Notebook()
+    n.apply([{"op": "routine", "name": "walk", "presses": [{"buttons": ["LEFT"], "hold": 8, "repeat": 8},
+                                                           {"buttons": ["A"], "hold": 1}]}], 1.0)
+    p = tmp_path / "nb.json"; n.save(p)
+    saved = json.loads(p.read_text())["routines"]["walk"]
+    assert saved == [{"buttons": ["LEFT"], "hold": 8, "wait": 0, "repeat": 8},
+                     {"buttons": ["A"], "hold": 1, "wait": 0}]
+    assert Notebook.load(p).routines == n.routines
+
+    d = json.loads(p.read_text()); d["routines"]["walk"] = [{"buttons": ["A"], "hold": 1, "wait": 0}]
+    p.write_text(json.dumps(d))
+    assert Notebook.load(p).routines == {"walk": [Press(frozenset({"A"}), 1, 0)]}
+
+
+def test_routine_text_shows_repeat():
+    n = Notebook()
+    n.apply([{"op": "routine", "name": "walk", "presses": [{"buttons": ["LEFT"], "hold": 8, "repeat": 8}]}], 1.0)
+    assert "walk: LEFT hold 8 wait 0 x8" in n._full()
