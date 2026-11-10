@@ -43,11 +43,34 @@ Whenever the game asks for a name, use pimlo. Save your progress in the game reg
 
 Reply in JSON on one line, without indentation, with "thought" (one short sentence), "presses", "expect" (one short sentence: what you expect the screen to show after your presses), and optionally "notebook", "read" and "reply" (your answer when your operator has messaged you). Your recent turns show what you expected and whether the screen changed; when something did not work, try something different and fix or vote down the notebook entry that misled you."""
 
+# The brief's sentences about the automatic list of changed memory bytes, each with its replacement for
+# when the owner turns that list off on the admin page (run setting memory_diffs). The read tool stays documented.
+MEMORY_DIFF_TEXT: tuple[tuple[str, str], ...] = (
+    (" the memory bytes that changed,", ""),
+    (" In the same way, many memory bytes change whenever anything moves or animates, so a long list of changed"
+     " bytes is normal and is not a sign of a special effect.", ""),
+    ("The list of changed bytes covers everything since your last turn, so it mixes the effects of all your presses"
+     " with the game running. To learn what one byte means, send a single press in a turn and note the few bytes"
+     " that changed by a small amount; next turn, send the opposite press and see which of them change back.",
+     "To learn what one byte means, ask to read it every turn while you send a single press, then the opposite"
+     " press, and compare the values you get back. Many bytes change on their own whenever anything moves or"
+     " animates, so one change proves little."),
+)
+
 _FAST = """You are pimlo, an AI playing a video game on an emulator. Your goal is to beat the game: make as much progress as you can. Nobody will tell you the rules; you learn by trying things and watching the screen. Each turn you see the current screen and your recent buttons, each marked with whether the screen changed after it. Pick the single next button: {buttons}, each pressed briefly, or NONE to wait. If a button did not change the screen, try a different one. Reply in JSON."""
 
 
 def player_brief(buttons: tuple[str, ...], fps: float) -> str:
     return PLAYER.replace("{buttons}", ", ".join(buttons)).replace("{fps}", str(round(fps)))
+
+
+def without_memory_diffs(brief: str) -> str:
+    """The brief with every mention of the changed-bytes list removed or reworded (MEMORY_DIFF_TEXT)."""
+    # shortcut: matches the default sentences exactly, so an override that reworded them keeps its wording;
+    # upgrade to placeholders if the brief is ever overridden while the list is off.
+    for on, off in MEMORY_DIFF_TEXT:
+        brief = brief.replace(on, off)
+    return brief
 
 
 def fast_brief(buttons: tuple[str, ...]) -> str:

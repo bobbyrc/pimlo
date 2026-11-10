@@ -251,3 +251,54 @@ def test_stuck_default_says_turn_and_least_used_buttons():
     for s in prompts.REGISTRY:
         assert re.search(r"\blook\b", s.default, re.I) is None, s.id
         assert re.search(r"\blook\b", s.description, re.I) is None, s.id
+
+
+def test_memory_diffs_off_drops_section_and_brief_mentions(tmp_path):
+    from pimlo import run_settings
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    inp = _inp(previous_memory={0xC000: 0}, run_dir=run_dir)
+    rec = Recorder()
+    brain = SlowBrain(rec, Settings(data_dir=tmp_path / "data"))
+    brain.take_turn(inp, False)
+    assert "Memory bytes that changed since your last turn" in rec.calls[-1][2]
+    assert "the memory bytes that changed," in rec.calls[-1][1]
+
+    run_settings.save(run_dir, "memory_diffs", False)
+    brain.take_turn(inp, False)
+    assert "Memory bytes that changed" not in rec.calls[-1][2]
+    assert "changed bytes" not in rec.calls[-1][1].lower()
+    assert "bytes that changed" not in rec.calls[-1][1].lower()
+    assert "ask to read it every turn" in rec.calls[-1][1]
+    last = json.loads((run_dir / "last_prompt.json").read_text(encoding="utf-8"))
+    assert last["system"] == rec.calls[-1][1]
+    assert last["user"] == rec.calls[-1][2]
+
+    run_settings.save(run_dir, "memory_diffs", True)
+    brain.take_turn(inp, False)
+    assert "Memory bytes that changed since your last turn" in rec.calls[-1][2]
+    assert "the memory bytes that changed," in rec.calls[-1][1]
+
+
+def test_memory_diffs_off_keeps_reads(tmp_path):
+    from pimlo import run_settings
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    run_settings.save(run_dir, "memory_diffs", False)
+    rec = Recorder()
+    SlowBrain(rec, Settings(data_dir=tmp_path / "data")).take_turn(
+        _inp(read_results="C000: 01", run_dir=run_dir), False)
+    assert "Bytes you asked to read:" in rec.calls[-1][2]
+
+
+def test_build_sections_memory_diffs_flag():
+    from pimlo.slow_brain import build_sections
+    inp = _rich_inputs()["latest"]
+    on = build_sections(inp)
+    off = build_sections(inp, None, memory_diffs=False)
+    assert any("Memory bytes that changed" in s for s in on)
+    assert not any("Memory bytes that changed" in s for s in off)
+    assert "Bytes you asked to read:" in "\n\n".join(off)
+    on_paras = "\n\n".join(on).split("\n\n")
+    off_paras = "\n\n".join(off).split("\n\n")
+    assert off_paras == [p for p in on_paras if not p.startswith("Memory bytes that changed")]

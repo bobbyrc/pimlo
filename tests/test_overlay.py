@@ -313,7 +313,27 @@ def test_prompt_edit_events_are_ignored(tmp_path):
     assert EventFollower(with_edits).poll(now=1100.0) == EventFollower(plain).poll(now=1100.0)
 
 
-MIXED = Path(__file__).parent / "data" / "events_mixed.jsonl"
+def test_setting_events_are_ignored(tmp_path):
+    normal = [
+        {"t": 1000.0, "kind": "start", "resumed": False, "fast": True},
+        {"t": 1010.0, "kind": "turn_start", "model": "big-1", "escalated": True},
+        {"t": 1015.0, "kind": "turn", "thought": "go left", "presses": 2, "ops": 1,
+         "buttons": ["A", "B+UP"], "model": "big-1", "latency_s": 4.0, "prompt_tokens": 900,
+         "completion_tokens": 200, "problems": [], "escalated": True, "goal": "reach the door"},
+        {"t": 1019.0, "kind": "stuck"},
+    ]
+    settings = [{"t": 1012.0, "kind": "setting", "name": "memory_diffs", "value": False},
+                {"t": 1018.0, "kind": "setting", "name": "memory_diffs", "value": True}]
+    plain, with_settings = tmp_path / "plain", tmp_path / "settings"
+    plain.mkdir()
+    with_settings.mkdir()
+    _ev(plain / "events.jsonl", *normal)
+    _ev(with_settings / "events.jsonl", normal[0], normal[1], settings[0], normal[2], normal[3],
+        settings[1])
+    assert EventFollower(with_settings).poll(now=1100.0) == EventFollower(plain).poll(now=1100.0)
+
+
+MIXED =Path(__file__).parent / "data" / "events_mixed.jsonl"
 PROGRESS_V1 = Path(__file__).parent / "data" / "progress_v1_live.json"
 
 

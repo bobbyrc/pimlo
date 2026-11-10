@@ -14,7 +14,7 @@
     operator: ["operator", "reply", "operator_dropped", "operator_undeliverable"],
     stuck: ["stuck", "notebook_drop"],
     lifecycle: ["start", "resume", "snapshot", "fatal", "command", "command_failed",
-      "paused", "resumed_play", "run_switch"],
+      "paused", "resumed_play", "run_switch", "setting"],
   };
   const ROLE_BASE = {
     slow: "Every turn.",
@@ -262,6 +262,7 @@
   let latestStart = null; // newest turn_start event, for the model name in the header
 
   async function pollStatus() {
+    const gen = settingGen; // a reply to a request sent before a save must not undo it
     let st;
     try {
       st = await api("/status");
@@ -275,6 +276,7 @@
     status = st;
     renderHeader();
     syncModelCurrent(st);
+    syncSettings(st, gen);
     renderChat(false); // the typing indicator depends on the status
   }
 
@@ -846,6 +848,45 @@
     if (changed) updateModels();
   }
 
+  // ---------- run settings ----------
+  // The switch shows what /status reports. While a change is being saved, and for any status reply
+  // requested before the last save started or finished, the poll leaves it alone (settingGen).
+  let settingSaving = false;
+  let settingGen = 0;
+
+  function syncSettings(st, gen) {
+    const cb = $("set-memory-diffs");
+    if (!cb || settingSaving || gen !== settingGen) return;
+    const v = st && st.settings ? st.settings.memory_diffs : undefined;
+    if (typeof v !== "boolean") {
+      cb.disabled = true; // an older service without settings
+      return;
+    }
+    cb.checked = v;
+    cb.disabled = false;
+  }
+
+  async function setMemoryDiffs(value) {
+    const cb = $("set-memory-diffs");
+    settingSaving = true;
+    settingGen++;
+    cb.disabled = true;
+    try {
+      const res = await post("/settings", { name: "memory_diffs", value });
+      if (res.ok && res.data && res.data.settings && typeof res.data.settings.memory_diffs === "boolean") {
+        cb.checked = res.data.settings.memory_diffs;
+        toast(cb.checked ? "Memory changes on from the next turn" : "Memory changes off from the next turn", "ok");
+      } else {
+        cb.checked = !value;
+        toast("Memory changes failed: " + (res.error || "bad reply"), "err");
+      }
+    } finally {
+      settingSaving = false;
+      settingGen++;
+      cb.disabled = false;
+    }
+  }
+
   // ---------- notebook ----------
   let nbText = null;
 
@@ -910,7 +951,12 @@
     const td = h("td");
     (Array.isArray(list) ? list : []).forEach((p, i) => {
       if (i) td.appendChild(document.createTextNode(" "));
-      td.appendChild(h("span", "kbd", (p.buttons || []).join("+")));
+      const keys = Array.isArray(p.buttons) ? p.buttons.join("+") : "";
+      if (!keys) { // a wait-only press: nothing is held, so show just the wait
+        td.appendChild(h("span", "muted mono", "wait " + (p.wait > 0 ? p.wait : 0)));
+        return;
+      }
+      td.appendChild(h("span", "kbd", keys));
       if (p.hold > 0) td.appendChild(h("span", "muted mono", " hold " + p.hold));
       if (p.wait > 0) td.appendChild(h("span", "muted mono", " wait " + p.wait));
     });
@@ -1806,6 +1852,8 @@
 
     // models
     on($("models-refresh"), "click", () => loadModels("refresh"));
+    // run settings
+    on($("set-memory-diffs"), "change", (e) => setMemoryDiffs(e.target.checked));
     for (const role of ["slow", "esc"]) on($("model-" + role), "change", () => updateModels());
     on($("models-revert"), "click", () => {
       for (const role of ["slow", "esc"]) $("model-" + role).value = modelState.current[role];
