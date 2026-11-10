@@ -9,15 +9,16 @@ from pimlo.motion import (
     MotionSummary,
     MotionTracker,
     Odometer,
+    _cells,
     frame_shift,
     prompt_line,
 )
 
 TEXTS = {
-    "turn_motion": "Your view moved over your last {turns}: {net}, {walked} cells walked.",
-    "turn_motion_cut": "The screen changed completely {ago} ago. Since then your view moved: {net}, {walked} cells walked.",
-    "turn_motion_goal": "Since you set your goal {ago} ago: {net}, {walked} cells walked.",
-    "turn_motion_since_cut": "Since the screen last changed completely {ago} ago: {net}, {walked} cells walked.",
+    "turn_motion": "Your view moved over your last {turns}: {net}, {walked} walked.",
+    "turn_motion_cut": "The screen changed completely {ago} ago. Since then your view moved: {net}, {walked} walked.",
+    "turn_motion_goal": "Since you set your goal {ago} ago: {net}, {walked} walked.",
+    "turn_motion_since_cut": "Since the screen last changed completely {ago} ago: {net}, {walked} walked.",
 }
 P = 16
 
@@ -200,7 +201,7 @@ def test_prompt_line_no_net_movement_single_turn():
 def test_prompt_line_cut_one_turn_ago_is_singular():
     s = MotionSummary(1, 0, P, P, 1, 1, 0, P, P, None)
     assert prompt_line(s, TEXTS) == (
-        "The screen changed completely 1 turn ago. Since then your view moved: 1 down net, 1 cells walked."
+        "The screen changed completely 1 turn ago. Since then your view moved: 1 down net, 1 cell walked."
     )
 
 
@@ -214,7 +215,20 @@ def test_prompt_line_cut_anchor_long_span_adds_second_sentence():
 
 def test_prompt_line_goal_span_equal_to_window_has_no_second_sentence():
     s = MotionSummary(4, P, 0, P, None, 4, P, 0, P, "goal")
-    assert prompt_line(s, TEXTS) == "Your view moved over your last 4 turns: 1 right net, 1 cells walked."
+    assert prompt_line(s, TEXTS) == "Your view moved over your last 4 turns: 1 right net, 1 cell walked."
+
+
+def test_prompt_line_one_cell_is_singular():
+    s = MotionSummary(2, P, 0, P, None, 2, P, 0, P, None)
+    assert prompt_line(s, TEXTS) == "Your view moved over your last 2 turns: 1 right net, 1 cell walked."
+
+
+def test_cells_rounds_half_away_from_zero():
+    assert _cells(8, 16) == 1
+    assert _cells(24, 16) == 2
+    assert _cells(-8, 16) == -1
+    assert _cells(7, 16) == 0
+    assert _cells(-24, 16) == -2
 
 
 def test_odometer_summary_is_none_before_first_add():

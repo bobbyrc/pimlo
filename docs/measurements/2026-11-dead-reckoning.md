@@ -196,6 +196,12 @@ it.
   picture after the change matches the one before it.
 - The effect on play is unmeasured. It stays off by default until a benchmark compares CONTROL
   against `movement_summary` on, using distinct tiles and milestones.
+- A picture that is one repeating pattern across the whole screen (for example a uniform tiled
+  floor with no other detail) has no single best match: a synthetic fully periodic texture shifted
+  by 1 px gave correlation peaks of 0.003–0.011, below the 0.1 threshold, so it would be read as a
+  complete change. Real screens in the sample always had enough non-repeating detail (walls,
+  furniture, the player), but a game with large plain tiled areas may see more false complete
+  changes.
 
 ## 7. Rerun
 

@@ -1,6 +1,7 @@
 """Dead reckoning from pixels: how far the view scrolled between frames. Game-agnostic: no game data."""
 
 import inspect
+import math
 from collections import deque
 from dataclasses import dataclass
 
@@ -207,7 +208,8 @@ class Odometer:
 
 
 def _cells(px: int, cell_px: int) -> int:
-    return round(px / cell_px)
+    # round half away from zero; Python's round() sends 8 px to 0 and 24 px to 2
+    return int(math.copysign(math.floor(abs(px) / cell_px + 0.5), px))
 
 
 def _net(dx: int, dy: int, cell_px: int) -> str:
@@ -224,12 +226,16 @@ def _turns_word(n: int) -> str:
     return "turn" if n == 1 else f"{n} turns"
 
 
+def _cells_word(n: int) -> str:
+    return "1 cell" if n == 1 else f"{n} cells"
+
+
 def _ago(n: int) -> str:
     return "1 turn" if n == 1 else f"{n} turns"
 
 
 def prompt_line(s: MotionSummary, texts: dict[str, str], cell_px: int = CELL_PX) -> str:
-    walked = str(_cells(s.walked, cell_px))
+    walked = _cells_word(_cells(s.walked, cell_px))
     if s.cut_ago is not None:
         first = fill(
             texts["turn_motion_cut"],
@@ -247,7 +253,7 @@ def prompt_line(s: MotionSummary, texts: dict[str, str], cell_px: int = CELL_PX)
             {
                 "ago": _ago(s.span_turns),
                 "net": _net(s.span_dx, s.span_dy, cell_px),
-                "walked": str(_cells(s.span_walked, cell_px)),
+                "walked": _cells_word(_cells(s.span_walked, cell_px)),
             },
         )
         return f"{first} {second}"
