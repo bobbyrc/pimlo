@@ -226,19 +226,19 @@ def _facts(memory: Mapping[int, int], map_id: int, map_name: str, x: int, y: int
         if facing:
             marker["facing"] = facing
         facts.append(marker)
-    members = []
+    entities = []
     for species_id, m in zip(party_ids, party):
-        member = {"id": species_id}
+        entity = {"id": species_id}
         if species_id in SPECIES_NAMES:
-            member["name"] = SPECIES_NAMES[species_id]
-        member.update(level=m["level"], hp=m["hp"], max_hp=m["max_hp"])
-        members.append(member)
-    facts.append({"key": "party", "members": members})
+            entity["name"] = SPECIES_NAMES[species_id]
+        entity["stats"] = [{"name": "level", "value": m["level"]}, {"name": "HP", "value": m["hp"], "max": m["max_hp"]}]
+        entities.append(entity)
+    facts.append({"key": "entities", "entities": entities})
     facts.append({"key": "counters", "counters": [
         {"name": "money", "value": money},
         {"name": "badges", "value": badge_count},
+        {"name": "in battle", "value": int(phase in ("wild_battle", "trainer_battle"))},
     ]})
-    facts.append({"key": "battle", "active": phase in ("wild_battle", "trainer_battle")})
     return facts
 
 

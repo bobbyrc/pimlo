@@ -11,14 +11,14 @@ from pimlo.slow_brain import SlowBrain, TurnInput, build_sections
 
 LOCATION = {"key": "location", "area": 38, "name": "Pallet Town", "x": 5, "y": 6}
 MARKER = {"key": "player_marker", "col": 4, "row": 4, "facing": "down"}
-PARTY = {"key": "party", "members": [{"id": 176, "name": "Chikorita", "level": 5, "hp": 20, "max_hp": 20}]}
+ENTITIES = {"key": "entities", "entities": [
+    {"id": 176, "name": "Hero", "stats": [{"name": "speed", "value": 5}, {"name": "energy", "value": 20, "max": 20}]}]}
 COUNTERS = {"key": "counters", "counters": [{"name": "money", "value": 3000}, {"name": "coins", "value": 7}]}
-BATTLE = {"key": "battle", "active": False}
-ALL = [LOCATION, MARKER, PARTY, COUNTERS, BATTLE]
+ALL = [LOCATION, MARKER, ENTITIES, COUNTERS]
 DWELL = DwellSummary(seconds=60, turns=3, window=3, positions=2, x=3, y=6, count=2)
 DWELL_LINE = ("- Time in this area: 1 min (3 turns); in the last 3 turns you were at 2 different positions, "
               "most often x 3, y 6 (2 turns)")
-ON = frozenset({"location", "player_marker", "party", "counters", "battle", "dwell"})
+ON = frozenset({"location", "player_marker", "entities", "counters", "dwell"})
 
 
 def _inp(**kw) -> TurnInput:
@@ -43,7 +43,7 @@ class Recorder:
 
 def test_enabled_keeps_only_true_facts_switches_and_not_names():
     assert enabled({"facts_location": True, "facts_money": False, "memory_diffs": True, "facts_x": 1,
-                    "facts_names": True, "facts_party": "yes"}) == frozenset({"location"})
+                    "facts_names": True, "facts_entities": "yes"}) == frozenset({"location"})
     assert enabled({"facts_names": True}) == frozenset()
 
 
@@ -57,42 +57,47 @@ def test_clean_keeps_well_formed_records_normalised():
     rec = clean(ALL)
     assert rec["location"] == {"area": 38, "x": 5, "y": 6, "name": "Pallet Town"}
     assert rec["player_marker"] == {"col": 4, "row": 4, "facing": "down"}
-    assert rec["party"] == {"members": [{"id": 176, "name": "Chikorita", "level": 5, "hp": 20, "max_hp": 20}]}
+    assert rec["entities"] == {"entities": [{"id": 176, "name": "Hero", "stats": [
+        {"name": "speed", "value": 5, "max": None}, {"name": "energy", "value": 20, "max": 20}]}]}
     assert rec["counters"] == {"counters": [{"name": "money", "value": 3000}, {"name": "coins", "value": 7}]}
-    assert rec["battle"] == {"active": False}
 
 
 def test_clean_rejects_non_list_input():
-    for bad in (None, {"key": "battle", "active": True}, "abc", 3):
+    for bad in (None, {"key": "counters", "counters": []}, "abc", 3):
         assert clean(bad) == {}
 
 
 def test_clean_drops_non_dict_items_and_unknown_keys():
-    assert clean([None, 3, "x", ["battle"], {"key": "dwell", "seconds": 1}, {"key": "money", "value": 5}]) == {}
+    assert clean([None, 3, "x", ["counters"], {"key": "dwell", "seconds": 1}, {"key": "money", "value": 5}]) == {}
+    # records of the old shapes are unknown keys now
+    assert clean([{"key": "battle", "active": True}, {"key": "party", "members": []}]) == {}
 
 
 def test_clean_drops_bool_and_float_where_int_is_expected():
     assert clean([{"key": "location", "area": True, "x": 1, "y": 2}]) == {}
     assert clean([{"key": "location", "area": 1.0, "x": 1, "y": 2}]) == {}
     assert clean([{"key": "player_marker", "col": 1, "row": False}]) == {}
-    assert clean([{"key": "battle", "active": 0}]) == {}
-    assert clean([{"key": "party", "members": [{"id": 1, "level": True, "hp": 1, "max_hp": 1}]}]) == {"party": {"members": []}}
+    assert clean([{"key": "entities", "entities": [{"id": True, "stats": []}]}]) == {"entities": {"entities": []}}
+    stats = [{"value": True}, {"value": 1.5}, {"value": 3, "max": 4.0}]
+    assert clean([{"key": "entities", "entities": [{"id": 1, "stats": stats}]}])["entities"]["entities"] == [
+        {"id": 1, "name": None, "stats": [{"name": None, "value": 3, "max": None}]}]
     assert clean([{"key": "counters", "counters": [{"name": "m", "value": 1.5}]}]) == {"counters": {"counters": []}}
 
 
 def test_clean_drops_records_with_missing_fields():
     assert clean([{"key": "location", "area": 1, "x": 2}]) == {}
     assert clean([{"key": "player_marker", "col": 1}]) == {}
-    assert clean([{"key": "battle"}]) == {}
-    assert clean([{"key": "party"}]) == {}
-    assert clean([{"key": "party", "members": "none"}]) == {}
+    assert clean([{"key": "entities"}]) == {}
+    assert clean([{"key": "entities", "entities": "none"}]) == {}
+    assert clean([{"key": "entities", "entities": [{"id": 1, "stats": "x"}, {"name": "no id"}]}]) == {"entities": {"entities": []}}
+    assert clean([{"key": "entities", "entities": [{"id": 1}]}])["entities"]["entities"] == [{"id": 1, "name": None, "stats": []}]
     assert clean([{"key": "counters", "counters": {"name": "m", "value": 1}}]) == {}
 
 
 def test_clean_keeps_first_well_formed_record_of_each_key():
-    rec = clean([{"key": "battle", "active": "yes"}, {"key": "battle", "active": True},
-                 {"key": "battle", "active": False}])
-    assert rec == {"battle": {"active": True}}
+    rec = clean([{"key": "location", "area": "x", "x": 1, "y": 1}, {"key": "location", "area": 1, "x": 1, "y": 1},
+                 {"key": "location", "area": 2, "x": 2, "y": 2}])
+    assert rec == {"location": {"area": 1, "x": 1, "y": 1, "name": None}}
 
 
 def test_clean_nulls_bad_facing_and_missing_location_name():
@@ -101,17 +106,18 @@ def test_clean_nulls_bad_facing_and_missing_location_name():
     assert clean([{"key": "location", "area": 1, "x": 2, "y": 3}])["location"]["name"] is None
 
 
-def test_clean_caps_members_and_counters():
-    members = [{"id": i, "level": 1, "hp": 1, "max_hp": 1} for i in range(10)]
+def test_clean_caps_entities_stats_and_counters():
+    entities = [{"id": i, "stats": [{"value": j} for j in range(12)]} for i in range(10)]
     counters = [{"name": f"c{i}", "value": i} for i in range(12)]
-    assert len(clean([{"key": "party", "members": members}])["party"]["members"]) == game_facts.MAX_MEMBERS
+    kept = clean([{"key": "entities", "entities": entities}])["entities"]["entities"]
+    assert len(kept) == game_facts.MAX_ENTITIES and all(len(e["stats"]) == game_facts.MAX_STATS for e in kept)
     assert len(clean([{"key": "counters", "counters": counters}])["counters"]["counters"]) == game_facts.MAX_COUNTERS
 
 
-def test_clean_skips_bad_members_and_counters_before_counting_the_cap():
-    members = [{"id": "x"}, None] + [{"id": i, "level": 1, "hp": 1, "max_hp": 1} for i in range(6)]
-    kept = clean([{"key": "party", "members": members}])["party"]["members"]
-    assert [m["id"] for m in kept] == [0, 1, 2, 3, 4, 5]
+def test_clean_skips_bad_entities_and_counters_before_counting_the_cap():
+    entities = [{"id": "x"}, None] + [{"id": i} for i in range(6)]
+    kept = clean([{"key": "entities", "entities": entities}])["entities"]["entities"]
+    assert [e["id"] for e in kept] == [0, 1, 2, 3, 4, 5]
     counters = [{"name": "  ", "value": 1}, {"name": "ok", "value": True}, {"name": "real", "value": 9}]
     assert clean([{"key": "counters", "counters": counters}])["counters"]["counters"] == [{"name": "real", "value": 9}]
 
@@ -120,8 +126,8 @@ def test_clean_collapses_whitespace_and_clips_names_to_40():
     rec = clean([{"key": "location", "area": 1, "x": 2, "y": 3, "name": "  Pallet \n  Town  " + "z" * 60}])
     assert rec["location"]["name"] == ("Pallet Town " + "z" * 60)[:40]
     assert len(rec["location"]["name"]) == 40
-    assert clean([{"key": "party", "members": [{"id": 1, "name": "   ", "level": 1, "hp": 1, "max_hp": 1}]}]) \
-        ["party"]["members"][0]["name"] is None
+    e = clean([{"key": "entities", "entities": [{"id": 1, "name": "   ", "stats": [{"name": " ", "value": 1}]}]}])
+    assert e["entities"]["entities"][0]["name"] is None and e["entities"]["entities"][0]["stats"][0]["name"] is None
 
 
 def test_old_label_value_records_are_dropped():
@@ -164,10 +170,9 @@ def test_prompt_block_exact_lines_with_names_off():
         "Game facts (read from the game's memory):",
         "- Location: area 38, x 5, y 6",
         "- You in the picture: the figure in grid column 4, row 4, facing down",
-        "- Party: creature 176 level 5, HP 20/20",
+        "- Entities: entity 176 (stat 1: 5, stat 2: 20/20)",
         "- counter 1: 3000",
         "- counter 2: 7",
-        "- In a battle: no",
         DWELL_LINE])
 
 
@@ -175,9 +180,9 @@ def test_prompt_block_exact_lines_with_names_on():
     texts = prompts.defaults()
     text = prompt_block(ALL, None, ON, True, texts)
     assert "- Location: Pallet Town (area 38), x 5, y 6" in text
-    assert "- Party: Chikorita level 5, HP 20/20" in text
+    assert "- Entities: Hero (speed: 5, energy: 20/20)" in text
     assert "- money: 3000" in text and "- coins: 7" in text
-    assert "counter 1" not in text and "creature 176" not in text and "area 38)" in text
+    assert "counter 1" not in text and "entity 176" not in text and "stat 1" not in text and "area 38)" in text
 
 
 def test_location_without_name_falls_back_to_area_id_even_with_names_on():
@@ -187,18 +192,27 @@ def test_location_without_name_falls_back_to_area_id_even_with_names_on():
         "Game facts (read from the game's memory):\n- Location: area 38, x 5, y 6")
 
 
-def test_player_marker_without_facing_and_battle_yes():
+def test_player_marker_without_facing():
     texts = prompts.defaults()
-    rec = [{"key": "player_marker", "col": 0, "row": 9}, {"key": "battle", "active": True}]
-    assert prompt_block(rec, None, frozenset({"player_marker", "battle"}), False, texts) == (
-        "Game facts (read from the game's memory):\n"
-        "- You in the picture: the figure in grid column 0, row 9\n- In a battle: yes")
+    rec = [{"key": "player_marker", "col": 0, "row": 9}]
+    assert prompt_block(rec, None, frozenset({"player_marker"}), False, texts) == (
+        "Game facts (read from the game's memory):\n- You in the picture: the figure in grid column 0, row 9")
 
 
-def test_empty_party_says_none():
+def test_empty_entities_say_none():
     texts = prompts.defaults()
-    assert prompt_block([{"key": "party", "members": []}], None, frozenset({"party"}), False, texts) == (
-        "Game facts (read from the game's memory):\n- Party: none")
+    assert prompt_block([{"key": "entities", "entities": []}], None, frozenset({"entities"}), False, texts) == (
+        "Game facts (read from the game's memory):\n- Entities: none")
+
+
+def test_entity_names_fall_back_to_ids_and_entities_without_stats():
+    texts = prompts.defaults()
+    rec = [{"key": "entities", "entities": [
+        {"id": 3, "stats": [{"name": "speed", "value": 1}, {"value": 2, "max": 9}]}, {"id": 4, "name": "Ally"}]}]
+    assert prompt_block(rec, None, frozenset({"entities"}), True, texts).endswith(
+        "- Entities: entity 3 (speed: 1, stat 2: 2/9); Ally")
+    assert prompt_block(rec, None, frozenset({"entities"}), False, texts).endswith(
+        "- Entities: entity 3 (stat 1: 1, stat 2: 2/9); entity 4")
 
 
 def test_counters_numbered_by_kept_position_and_empty_counters_show_nothing():
@@ -211,8 +225,8 @@ def test_counters_numbered_by_kept_position_and_empty_counters_show_nothing():
 def test_each_switch_removes_only_its_line():
     texts = prompts.defaults()
     full = prompt_block(ALL, DWELL, ON, False, texts).split("\n")
-    owner = {"location": "- Location:", "player_marker": "- You in the picture:", "party": "- Party:",
-             "counters": "- counter ", "battle": "- In a battle:", "dwell": "- Time in this area:"}
+    owner = {"location": "- Location:", "player_marker": "- You in the picture:", "entities": "- Entities:",
+             "counters": "- counter ", "dwell": "- Time in this area:"}
     for key in ON:
         lines = prompt_block(ALL, DWELL, ON - {key}, False, texts).split("\n")
         removed = [line for line in full if line.startswith(owner[key])]
@@ -238,7 +252,7 @@ def test_build_sections_block_after_screen_line_only_for_switched_on_facts():
     assert "Game facts" not in "\n\n".join(build_sections(inp))
     text = "\n\n".join(build_sections(inp, facts_on=frozenset({"location"})))
     assert "- Location: area 38, x 5, y 6" in text
-    assert "- Party:" not in text
+    assert "- Entities:" not in text
     assert text.index("Screen changed since your last turn") < text.index("Game facts")
 
 
@@ -264,7 +278,7 @@ def test_take_turn_switched_on_location_shows_block_and_brief_sentence(tmp_path)
     _, system, user = rec.calls[-1]
     assert "- Location: area 38, x 5, y 6" in user
     assert "Game facts" in system and "a few facts read from the game's memory" in system
-    assert "- Party:" not in user
+    assert "- Entities:" not in user
 
 
 def test_take_turn_names_switch_shows_names_when_facts_on(tmp_path):
@@ -287,7 +301,7 @@ def test_take_turn_names_alone_shows_nothing(tmp_path):
 
 
 def test_take_turn_every_switch_on_but_no_plugin_is_quiet(tmp_path):
-    for key in ("location", "player_marker", "party", "counters", "battle", "dwell", "names"):
+    for key in ("location", "player_marker", "entities", "counters", "dwell", "names"):
         run_settings.save(tmp_path, f"facts_{key}", True)
     inp = _inp(game_facts=[], dwell=None, run_dir=tmp_path)
     rec = Recorder()

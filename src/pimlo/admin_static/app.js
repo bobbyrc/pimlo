@@ -861,11 +861,10 @@
     { name: "halve_keeps_start", label: "Halving keeps 2 votes", helper: "A stuck halving never lowers a notebook entry below the 2 votes it started with" },
     { name: "facts_location", label: "Fact: location", helper: "The turn prompt states the area id and position, read from the game's memory" },
     { name: "facts_player_marker", label: "Fact: which figure is pimlo", helper: "The turn prompt names the grid cell of the figure pimlo controls, and which way it faces" },
-    { name: "facts_party", label: "Fact: party", helper: "The turn prompt states each party member's id, level and HP" },
-    { name: "facts_counters", label: "Fact: counters", helper: "The turn prompt states the counters the game keeps, such as money" },
-    { name: "facts_battle", label: "Fact: battle", helper: "The turn prompt says whether a battle is on" },
+    { name: "facts_entities", label: "Fact: entities", helper: "The turn prompt lists the entities the game keeps (for example party members) with their stats" },
+    { name: "facts_counters", label: "Fact: counters", helper: "The turn prompt states the counters the game keeps, such as money or a battle flag" },
     { name: "facts_dwell", label: "Fact: time in this area", helper: "The turn prompt says how long pimlo has been in this area and which positions it stood on over its last 200 turns" },
-    { name: "facts_names", label: "Fact names", helper: "Names the game supplies (areas, creatures, counters) replace neutral ids such as \"area 38\" in the facts above" },
+    { name: "facts_names", label: "Fact names", helper: "Names the game supplies (areas, entities, stats, counters) replace neutral ids such as \"area 38\" in the facts above" },
   ];
   const settingId = (name) => "set-" + name.replace(/_/g, "-");  // memory_diffs -> set-memory-diffs (unchanged id)
 

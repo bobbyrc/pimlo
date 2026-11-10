@@ -38,3 +38,10 @@
   Root causes, live-data reads and explaining behaviour belong to the stream orchestrators; the
   coordinator looks only far enough to split file ownership and puts why-questions into a stream
   brief.
+- Rule: before reporting work that touches a game plug-in (src/pimlo/games/) or anything it feeds, run
+  `uv run pytest -q -m rom` as well as the default suite. The default run deselects the ROM tests, so a
+  green default suite hid three ROM tests that still expected the old fact sentences (agnostic-prompts,
+  2026-11-10).
+- Rule: "agnostic" covers genre concepts, not only game names. Party, creature, level, HP and battle are
+  role-playing-game structure; generalise them into neutral records (entities with stats, counters) and
+  ban the words in product text, as was done for badges.

@@ -25,7 +25,8 @@ def test_no_game_knowledge(path):
     assert not hits, "\n".join(hits)
 
 
-# Text that reaches the model must not name a game, console or genre. Fixed words, then every
+# Text that reaches the model must not name a game, console or genre; these words are allowed only in the
+# games/ plug-in data. Fixed words, then every
 # species and map name from the Pokemon Red tables (checked below), whole words, any case.
 TEXT_FILES = ["brief.py", "prompts.py", "game_facts.py", "notebook.py"]
 GAME_WORDS = [
@@ -33,6 +34,7 @@ GAME_WORDS = [
     "gym", "badge", "badges", "trainer", "trainers", "map", "maps", "town", "towns", "rival",
     "starter", "overworld", "pokecenter", "pokéball", "pokeball",
     "avatar", "wall", "walls", "dialogue", "dialog",
+    "party", "creature", "creatures", "level", "levels", "hp", "battle", "battles",
 ]
 # Table names that are also ordinary English words used in generic text. Empty: no table name
 # hit generic text in the current sources (checked by running the test with this set empty).

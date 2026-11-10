@@ -12,8 +12,8 @@ disagree, the spec wins and this file should be fixed.
    `src/pimlo/games/` and is never imported by product modules (`tests/test_no_game_knowledge.py`,
    which also fails on game or genre words in brief.py, prompts.py, game_facts.py or notebook.py).
    **Facts carve-out (owner ruling 2026-11-10):** the game integration may supply plain facts about the
-   current state (area and position, party, which figure is the player, counters such as money and
-   badges, battle state), shown each turn as one "Game facts" block, each fact behind its own run
+   current state (area and position, which figure is the player, the entities the game lists with their
+   stats, counters such as money, badges or a battle flag), shown each turn as one "Game facts" block, each fact behind its own run
    setting `facts_<key>`; the product adds a generic time-in-area line (`facts_dwell`). The game's
    probe returns typed records, never sentences; `src/pimlo/game_facts.py` writes every word the model
    sees. Names the game supplies show only behind `facts_names`. All facts default off. Facts describe;
@@ -48,8 +48,8 @@ disagree, the spec wins and this file should be fixed.
    (`button_labels_note`).
    **The harness never issues inputs (owner ruling 2026-11-10):** the model presses every button.
    `forced_explore` was deleted 2026-11-10. **Game facts** (rule 1's carve-out, 2026-11-10) are
-   approved, per-fact switches `facts_*` (location, party, player marker, counters, battle, dwell,
-   names), all off by default.
+   approved, per-fact switches `facts_*` (location, player marker, entities, counters, dwell, names),
+   all off by default.
 7. **Models:** Bonsai 2 9B is the default slow brain. The escalation model is Gemma 4 26B
    (`google/gemma-4-26b-a4b-qat`, set by the owner), used when the bot is stuck twice in a row and on
    every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
@@ -249,11 +249,14 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   probe runs every 8 frames on the game thread and the progress collector keeps the latest valid
   result's facts and (area id, x, y); a turn shows them as they were at most 7 frames before its
   screenshot (after the 30-frame settle nothing has moved). Record shapes: `location` {area, name?, x,
-  y}; `player_marker` {col, row, facing?}; `party` {members: [{id, name?, level, hp, max_hp}]};
-  `counters` {counters: [{name, value}]}; `battle` {active}. The probe never supplies sentences:
-  `game_facts.py` writes every word the model sees. Names the game supplies (area, creature, counter
-  names) appear only while `facts_names` is on; otherwise they are neutral ids ("area 38", "creature
-  4", "counter 1"). A game with no plug-in gets no facts block and no errors. An invalid probe (game not
+  y}; `player_marker` {col, row, facing?}; `entities` {entities: [{id, name?, stats: [{name?, value,
+  max?}]}]}; `counters` {counters: [{name, value}]}. Role-playing concepts are data, not product words:
+  Pokémon Red supplies its party as entities with "level" and "HP" stats, and money, badges and "in
+  battle" (0 or 1) as counters; `tests/test_no_game_knowledge.py` bans party, creature, level, HP and
+  battle in product text. The probe never supplies sentences: `game_facts.py` writes every word the
+  model sees. Names the game supplies (area, entity, stat and counter names) appear only while
+  `facts_names` is on; otherwise they are neutral ids ("area 38", "entity 4 (stat 1: 5, stat 2:
+  20/20)", "counter 1"). A game with no plug-in gets no facts block and no errors. An invalid probe (game not
   started) or a probe disabled by an error shows no facts. A fact whose key has no `facts_<key>` run
   setting is never shown: a new fact needs an entry in `run_settings.DEFAULTS` and a switch in
   `admin_static/app.js`. The dwell line ("Time in this area") is product code computed from the
@@ -294,7 +297,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - If the current run's game isn't playable (missing ROM) or the pointer is broken, startup falls
     back to the newest playable run. Never let it crash-loop.
   - The run that is playing can't be archived.
-  - Per-run switches live in `runs/<id>/settings.json`. There are fifteen: `memory_diffs` (default
+  - Per-run switches live in `runs/<id>/settings.json`. There are fourteen: `memory_diffs` (default
     on: the turn prompt lists the memory bytes that changed) and `affordances` (default on: the
     turn prompt shows the "On this screen before" line; when off, the brief's sentences about it
     are removed too, `brief.AFFORDANCE_TEXT`; recording continues while it is off),
@@ -305,12 +308,13 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     the last 5 entries that left it, newest first, with how and when; the brief's sentence about it
     is removed while off, `brief.REMOVED_TEXT`), `halve_keeps_start` (default off: a stuck halving
     never lowers an entry below the 2 votes it started with; see Stuck escalations halve votes),
-    and the seven game-fact switches `facts_location`, `facts_party`, `facts_player_marker`,
-    `facts_counters`, `facts_battle`, `facts_dwell` and `facts_names`, all default off (see the Game
+    and the six game-fact switches `facts_location`, `facts_player_marker`, `facts_entities`,
+    `facts_counters`, `facts_dwell` and `facts_names`, all default off (see the Game
     facts gotcha). `run_settings.DEFAULTS` is the authoritative list. Saved values win over the
     defaults, so older runs keep what they saved. A `settings.json` that still holds a deleted key
     (`forced_explore`, `rules_reminder`, `contradiction_marks`, `affordance_untried_first`,
-    `facts_money`, `facts_badges`) loads fine; the key is dropped. The admin
+    `facts_money`, `facts_badges`, `facts_party`, `facts_battle`) loads fine; the key is dropped and
+    nothing is mapped to the new keys, so the defaults apply. The admin
     page writes it (`POST /settings`) and every turn reads it, so a flip applies from the next
     turn; when off, the brief's sentences about the memory list are reworded too
     (`brief.MEMORY_DIFF_TEXT`).

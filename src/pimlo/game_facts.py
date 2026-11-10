@@ -3,15 +3,14 @@
 Owner ruling 2026-11-10: plain facts about the current state (never advice, milestones or what to do next), each
 behind its own run setting facts_<key>, all off by default. The plug-in (the game's probe, result key "facts")
 returns records of values, never sentences; this module writes every model-visible word, so the text stays the
-same for every game. Names the game supplies (area, creature and counter names) are shown only while facts_names
-is on; otherwise neutral ids ("area 38", "creature 4", "counter 1").
+same for every game. Names the game supplies (area, entity, stat and counter names) are shown only while
+facts_names is on; otherwise neutral ids ("area 38", "entity 4", "stat 1", "counter 1").
 
 Record shapes, at most one per key; anything malformed is dropped, never raised:
   {"key": "location", "area": int, "name": str?, "x": int, "y": int}
   {"key": "player_marker", "col": int, "row": int, "facing": "up" | "down" | "left" | "right"?}
-  {"key": "party", "members": [{"id": int, "name": str?, "level": int, "hp": int, "max_hp": int}, ...]}
+  {"key": "entities", "entities": [{"id": int, "name": str?, "stats": [{"name": str?, "value": int, "max": int?}, ...]}, ...]}
   {"key": "counters", "counters": [{"name": str, "value": int}, ...]}
-  {"key": "battle", "active": bool}
 A game with no plug-in supplies no records: no block and no error. The dwell line (facts_dwell) is the product's
 own: it counts turns since the plug-in's area id last changed (probe keys "area" and "xy"); with no plug-in there
 is no area id and the line is left out.
@@ -26,9 +25,9 @@ from pimlo.prompts import fill
 PREFIX = "facts_"  # run setting facts_<key> switches the fact with that key
 DWELL = "dwell"  # the product's own fact line (facts_dwell)
 NAMES = "names"  # run setting facts_names: show the names the game supplies instead of neutral ids
-KEYS = ("location", "player_marker", "party", "counters", "battle")  # the plug-in's record keys, in prompt order
+KEYS = ("location", "player_marker", "entities", "counters")  # the plug-in's record keys, in prompt order
 WINDOW = 200  # turns of positions the dwell line counts
-MAX_NAME, MAX_MEMBERS, MAX_COUNTERS = 40, 6, 8
+MAX_NAME, MAX_ENTITIES, MAX_STATS, MAX_COUNTERS = 40, 6, 8, 8
 FACINGS = frozenset({"up", "down", "left", "right"})
 
 
@@ -67,17 +66,25 @@ def _player_marker(f: dict) -> dict | None:
             "facing": facing if isinstance(facing, str) and facing in FACINGS else None}
 
 
-def _party(f: dict) -> dict | None:
-    if not isinstance(f.get("members"), list):
+def _stat(st: object) -> dict | None:
+    if not (isinstance(st, dict) and _int(st.get("value"))):
         return None
-    members: list[dict] = []
-    for m in f["members"]:
-        if isinstance(m, dict) and all(_int(m.get(k)) for k in ("id", "level", "hp", "max_hp")):
-            members.append({"id": m["id"], "name": _name(m.get("name")), "level": m["level"],
-                            "hp": m["hp"], "max_hp": m["max_hp"]})
-            if len(members) == MAX_MEMBERS:
-                break
-    return {"members": members}
+    mx = st.get("max")
+    return {"name": _name(st.get("name")), "value": st["value"], "max": mx if _int(mx) else None}
+
+
+def _entities(f: dict) -> dict | None:
+    if not isinstance(f.get("entities"), list):
+        return None
+    entities: list[dict] = []
+    for e in f["entities"]:
+        if not (isinstance(e, dict) and _int(e.get("id")) and isinstance(e.get("stats", []), list)):
+            continue
+        stats = [x for x in (_stat(st) for st in e.get("stats", [])) if x is not None][:MAX_STATS]
+        entities.append({"id": e["id"], "name": _name(e.get("name")), "stats": stats})
+        if len(entities) == MAX_ENTITIES:
+            break
+    return {"entities": entities}
 
 
 def _counters(f: dict) -> dict | None:
@@ -92,12 +99,7 @@ def _counters(f: dict) -> dict | None:
     return {"counters": counters}
 
 
-def _battle(f: dict) -> dict | None:
-    return {"active": f["active"]} if type(f.get("active")) is bool else None
-
-
-_READERS = {"location": _location, "player_marker": _player_marker, "party": _party,
-            "counters": _counters, "battle": _battle}
+_READERS = {"location": _location, "player_marker": _player_marker, "entities": _entities, "counters": _counters}
 
 
 def clean(facts: object) -> dict[str, dict]:
@@ -164,6 +166,15 @@ def dwell_line(s: DwellSummary, template: str) -> str:
                            "positions": str(s.positions), "x": str(s.x), "y": str(s.y), "count": str(s.count)})
 
 
+def _entity_text(e: dict, names: bool) -> str:
+    """ "entity 176 (stat 1: 5, stat 2: 20/20)"; with names, the game's own names, e.g. "Hero (speed: 5, energy:
+    20/20)". A missing name falls back to its neutral id."""
+    who = e["name"] if names and e["name"] else f"entity {e['id']}"
+    stats = [f"{st['name'] if names and st['name'] else f'stat {n}'}: {st['value']}"
+             + (f"/{st['max']}" if st["max"] is not None else "") for n, st in enumerate(e["stats"], 1)]
+    return f"{who} ({', '.join(stats)})" if stats else who
+
+
 def prompt_block(facts: object, dwell: DwellSummary | None, on: frozenset[str], names: bool,
                  texts: dict[str, str]) -> str | None:
     """The "Game facts" block: each game fact whose key is switched on, in KEYS order, then the dwell line when
@@ -179,18 +190,13 @@ def prompt_block(facts: object, dwell: DwellSummary | None, on: frozenset[str], 
         facing = f", facing {r['facing']}" if r["facing"] else ""
         lines.append(fill(texts["turn_fact_player_marker"],
                           {"col": str(r["col"]), "row": str(r["row"]), "facing": facing}))
-    if "party" in on and "party" in rec:
-        members = []
-        for m in rec["party"]["members"]:
-            who = m["name"] if names and m["name"] else f"creature {m['id']}"
-            members.append(f"{who} level {m['level']}, HP {m['hp']}/{m['max_hp']}")
-        lines.append(fill(texts["turn_fact_party"], {"members": "; ".join(members) or "none"}))
+    if "entities" in on and "entities" in rec:
+        lines.append(fill(texts["turn_fact_entities"],
+                          {"entities": "; ".join(_entity_text(e, names) for e in rec["entities"]["entities"]) or "none"}))
     if "counters" in on and "counters" in rec:
         for n, c in enumerate(rec["counters"]["counters"], 1):
             who = c["name"] if names else f"counter {n}"
             lines.append(fill(texts["turn_fact_counter"], {"name": who, "value": str(c["value"])}))
-    if "battle" in on and "battle" in rec:
-        lines.append(fill(texts["turn_fact_battle"], {"active": "yes" if rec["battle"]["active"] else "no"}))
     if DWELL in on and dwell is not None:
         lines.append(dwell_line(dwell, texts["turn_fact_dwell"]))
     return fill(texts["turn_game_facts"], {"facts": "\n".join(lines)}) if lines else None

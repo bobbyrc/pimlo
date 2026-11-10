@@ -32,8 +32,8 @@ _MOTION_SENTENCE = (
 # The sentence the game-facts switches (run settings facts_*) add to the EVIDENCE section; removed when all are off.
 _FACTS_SENTENCE = (
     'The "Game facts" lines are read from the game\'s memory by the harness, so they are accurate. They describe '
-    'the present only and never say what to do. A number such as "area 38" or "creature 4" is the game\'s own id: '
-    'the same number always means the same thing. A grid cell (column, row) counts the grid\'s squares from (0, 0) '
+    'the present only and never say what to do. Names such as "area 38", "entity 4" and "counter 1" stand '
+    'for things the game keeps: the same name always means the same thing. A grid cell (column, row) counts the grid\'s squares from (0, 0) '
     'at the top left of the screen.'
 )
 

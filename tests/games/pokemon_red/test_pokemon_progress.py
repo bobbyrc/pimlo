@@ -331,9 +331,8 @@ def test_fact_keys_and_order_with_sprite_on_screen():
     assert [f["key"] for f in result["facts"]] == [
         "location",
         "player_marker",
-        "party",
+        "entities",
         "counters",
-        "battle",
     ]
 
 
@@ -349,7 +348,7 @@ def test_no_record_carries_a_sentence():
         for field, value in _strings(fact):
             assert field in {"key", "name", "facing"}, (fact, field, value)
     counters = _facts(probe(mem))["counters"]["counters"]
-    assert [c["name"] for c in counters] == ["money", "badges"]
+    assert [c["name"] for c in counters] == ["money", "badges", "in battle"]
 
 
 def test_player_marker_grid_cell_and_facing():
@@ -380,8 +379,8 @@ def test_player_marker_absent_in_battle():
     result = probe(mem)
     facts = _facts(result)
     assert "player_marker" not in facts
-    assert facts["battle"] == {"key": "battle", "active": True}
-    assert [f["key"] for f in result["facts"]] == ["location", "party", "counters", "battle"]
+    assert facts["counters"]["counters"][2] == {"name": "in battle", "value": 1}
+    assert [f["key"] for f in result["facts"]] == ["location", "entities", "counters"]
 
 
 def test_player_marker_absent_off_the_grid():
@@ -390,20 +389,22 @@ def test_player_marker_absent_off_the_grid():
     assert "player_marker" not in _facts(probe(mem))
 
 
-def test_party_fact_none_and_one_member():
-    assert _facts(probe(_mem()))["party"] == {"key": "party", "members": []}
+def test_entities_fact_none_and_one_party_member():
+    assert _facts(probe(_mem()))["entities"] == {"key": "entities", "entities": []}
     mem = _mem()
     _set_party_charmander(mem)
-    assert _facts(probe(mem))["party"] == {
-        "key": "party",
-        "members": [{"id": 0xB0, "name": "Charmander", "level": 6, "hp": 20, "max_hp": 22}],
+    assert _facts(probe(mem))["entities"] == {
+        "key": "entities",
+        "entities": [{"id": 0xB0, "name": "Charmander",
+                      "stats": [{"name": "level", "value": 6}, {"name": "HP", "value": 20, "max": 22}]}],
     }
 
 
-def test_party_member_without_known_species_has_no_name():
+def test_entity_without_known_species_has_no_name():
     unknown = max(SPECIES_NAMES) + 1
     facts = _facts(_facts_for_party([{"id": unknown, "level": 3, "hp": 9, "max_hp": 9}]))
-    assert facts["party"]["members"] == [{"id": unknown, "level": 3, "hp": 9, "max_hp": 9}]
+    assert facts["entities"]["entities"] == [
+        {"id": unknown, "stats": [{"name": "level", "value": 3}, {"name": "HP", "value": 9, "max": 9}]}]
 
 
 def _facts_for_party(party):
@@ -419,24 +420,25 @@ def test_money_and_badges_counters():
     mem[SYMBOLS["wObtainedBadges"]] = 0b0000_0011
     assert _facts(probe(mem))["counters"] == {
         "key": "counters",
-        "counters": [{"name": "money", "value": 12345}, {"name": "badges", "value": 2}],
+        "counters": [{"name": "money", "value": 12345}, {"name": "badges", "value": 2},
+                     {"name": "in battle", "value": 0}],
     }
 
 
 @pytest.mark.parametrize(
-    ("value", "active"),
+    ("value", "in_battle"),
     [
-        (0, False),
-        (1, True),
-        (2, True),
-        (0xFF, False),
-        (7, False),  # unknown phase reads as not in battle
+        (0, 0),
+        (1, 1),
+        (2, 1),
+        (0xFF, 0),
+        (7, 0),  # unknown phase reads as not in battle
     ],
 )
-def test_battle_fact_active(value, active):
+def test_in_battle_counter(value, in_battle):
     mem = _mem()
     mem[SYMBOLS["wIsInBattle"]] = value
-    assert _facts(probe(mem))["battle"] == {"key": "battle", "active": active}
+    assert _facts(probe(mem))["counters"]["counters"][2] == {"name": "in battle", "value": in_battle}
 
 
 def test_invalid_probe_has_no_facts_or_xy():
@@ -529,12 +531,9 @@ def _drawn_cell(mem) -> tuple[int, int]:
 def test_rom_facts_start_state(tmp_path):
     mem = _memory_at(_gz(INTEGRATION_DIR / "start.state"), tmp_path)
     facts = _facts(probe(mem))
-    assert facts["location"].startswith("Reds House 2F, map x ")
-    assert facts["player_marker"] == (
-        "the figure in grid column 4, row 4, facing up; the view follows you, so this cell stays the same "
-        "as you walk and your steps show in map x and y"
-    )
-    assert facts["party"] == "none"
+    assert facts["location"]["area"] == 38 and facts["location"]["name"] == "Reds House 2F"
+    assert facts["player_marker"] == {"key": "player_marker", "col": 4, "row": 4, "facing": "up"}
+    assert facts["entities"] == {"key": "entities", "entities": []}
     assert _drawn_cell(mem) == (4, 4)
 
 
@@ -543,15 +542,12 @@ def test_rom_facts_pallet_town(tmp_path):
     mem = _memory_at(_gz(DATA / "pallet-town.state.gz"), tmp_path)
     result = probe(mem)
     facts = _facts(result)
-    assert facts["location"] == (
-        "Pallet Town, map x 18, map y 4 (one step right adds 1 to map x, one step down adds 1 to map y)"
-    )
+    assert facts["location"] == {"key": "location", "area": 0, "name": "Pallet Town", "x": 18, "y": 4}
     assert result["xy"] == [18, 4]
-    assert facts["player_marker"] == (
-        "the figure in grid column 4, row 4, facing down; the view follows you, so this cell stays the same "
-        "as you walk and your steps show in map x and y"
-    )
-    assert facts["party"].startswith("1 in party; lead Charmander level 6, HP ")
+    assert facts["player_marker"] == {"key": "player_marker", "col": 4, "row": 4, "facing": "down"}
+    (mon,) = facts["entities"]["entities"]
+    assert mon["name"] == "Charmander" and mon["stats"][0] == {"name": "level", "value": 6}
+    assert mon["stats"][1]["name"] == "HP" and 0 < mon["stats"][1]["value"] <= mon["stats"][1]["max"]
     assert _drawn_cell(mem) == (4, 4)
 
 
@@ -560,7 +556,7 @@ def test_rom_facts_oaks_lab_hides_marker(tmp_path):
     mem = _memory_at(_gz(DATA / "oaks-lab-starter.state.gz"), tmp_path)
     facts = _facts(probe(mem))
     assert "player_marker" not in facts
-    assert facts["location"].startswith("Oaks Lab, map x 4, map y 1")
+    assert facts["location"] == {"key": "location", "area": 40, "name": "Oaks Lab", "x": 4, "y": 1}
     assert mem[SYMBOLS["wShadowOAM"]] - 16 >= 144  # sprite 0 drawn below the screen
 
 
