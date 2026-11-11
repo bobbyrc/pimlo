@@ -114,7 +114,7 @@ guards the imports.
 
 ```bash
 xcode-select --install          # once; stable-retro builds from source
-uv sync                         # first build 3–6 min (Game Boy core only; FBNeo/N64/tests off)
+uv sync                         # first build 3–6 min (all stable-retro cores except FBNeo/N64; tests off)
 cp secrets.env.example ~/.config/pimlo/secrets.env && chmod 600 ~/.config/pimlo/secrets.env
 # fill BONSAI_SERVER_API_KEY and TWITCH_STREAM_KEY (never commit them)
 ```
@@ -202,8 +202,11 @@ server logs older than 7 days (they contain every screenshot as base64, ~100 MB/
   - A run is a game plus its saves, notebook, events, chat and model choices.
   - Switching saves a snapshot and restarts into the chosen run, about 25–35 s off air; switching
     back resumes exactly where it was.
-  - Drop a ROM into `~/.local/share/pimlo/roms` to make its game playable. Only Game Boy games are
-    enabled until the button set is generalised.
+  - Drop a ROM into `~/.local/share/pimlo/roms` to make its game playable. A game is playable when
+    stable-retro has an integration for it (pimlo's `src/pimlo/games/`, then stable-retro's bundled
+    data) and this build has a core for its console: Game Boy/Color, NES, SNES, Genesis/Master
+    System/Game Gear, 32X, GBA, Atari 2600, PC Engine, Saturn and DS. An integration can be data only
+    (`rom.sha` plus the JSON files, no code), as `src/pimlo/games/phantasy_star_ii/` is.
 - **Controls:**
   - live game and stream preview, and status JSON;
   - Pause / Resume / Take a turn now / Restart stream / Reset emulator (reset isn't supported yet; see

@@ -86,18 +86,59 @@ class NoiseFilter:
         return pairs > 0 and self._changed[address] / pairs > self.threshold
 
 
+BLOCK_GAP = 2  # unchanged bytes allowed between two changed bytes of one block (buffers hold runs of zeros)
+BLOCK_MIN = 8  # changed bytes that make a block; a lone state byte rarely has 7 changed bytes this close
+BLOCK_SHOWN = 3  # largest blocks named in a summary
+
+
 def format_changes(
     changes: list[ByteChange], cap: int = 200, labels: dict[int, str] | None = None, *, digits: int
 ) -> str:
-    """One line per change, sorted by address; lines beyond `cap` are summarised."""
+    """One line per change, sorted by address; past `cap` changes, a summary: the count, the largest blocks of changed bytes close together, and the `cap // 2` most isolated other bytes."""
     labels = labels or {}
     ordered = sorted(changes, key=lambda c: c.address)
-    lines = [
-        f"{labels.get(c.address, f'0x{c.address:0{digits}X}')}: {c.old} → {c.new}"
-        for c in ordered[:cap]
-    ]
-    if len(ordered) > cap:
-        lines.append(f"… and {len(ordered) - cap} more")
+
+    def name(c: ByteChange) -> str:
+        return labels.get(c.address, f"0x{c.address:0{digits}X}")
+
+    def line(c: ByteChange) -> str:
+        return f"{name(c)}: {c.old} → {c.new}"
+
+    if len(ordered) <= cap:
+        return "\n".join(line(c) for c in ordered)
+
+    regions: list[list[ByteChange]] = [[ordered[0]]]
+    for prev, c in zip(ordered, ordered[1:]):
+        if c.address - prev.address > BLOCK_GAP + 1:
+            regions.append([])
+        regions[-1].append(c)
+    blocks = [r for r in regions if len(r) >= BLOCK_MIN]
+    rest = [(c, len(r)) for r in regions if len(r) < BLOCK_MIN for c in r]
+
+    lines = [f"{len(ordered)} bytes changed, too many to list one by one."]
+    if blocks:
+        total = sum(len(r) for r in blocks)
+        largest = sorted(blocks, key=lambda r: (-len(r), r[0].address))[:BLOCK_SHOWN]
+        spans = ", ".join(
+            f"0x{r[0].address:0{digits}X}-0x{r[-1].address:0{digits}X} ({len(r)})" for r in largest
+        )
+        noun = "block" if len(blocks) == 1 else "blocks"
+        lines.append(
+            f"{total} of them are in {len(blocks)} {noun} of {BLOCK_MIN} or more changed bytes "
+            f"close together; largest: {spans}"
+        )
+    shown = cap // 2
+    other = "other " if blocks else ""
+    if len(rest) <= shown:
+        if rest:
+            lines.append(f"The {other}{len(rest)}, by address:")
+            lines.extend(line(c) for c, _ in rest)
+    else:
+        pick = sorted(rest, key=lambda cs: (cs[1], cs[0].address))[:shown]
+        lines.append(
+            f"The {shown} most isolated of the {other}{len(rest)} (fewest changed bytes close by), by address:"
+        )
+        lines.extend(line(c) for c, _ in sorted(pick, key=lambda cs: cs[0].address))
     return "\n".join(lines)
 
 

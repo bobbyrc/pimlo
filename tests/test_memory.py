@@ -35,11 +35,56 @@ def test_format_changes_cap_and_labels():
     ch = [ByteChange(0xD362, 5, 6), ByteChange(0xD361, 3, 4)]
     assert format_changes(ch, digits=4).splitlines()[0] == "0xD361: 3 → 4"
     assert format_changes(ch, labels={0xD362: "m0417"}, digits=4).splitlines()[1] == "m0417: 5 → 6"
-    assert format_changes([ByteChange(a, 0, 1) for a in range(5)], cap=2, digits=4).splitlines()[-1] == (
-        "… and 3 more"
-    )
+    out = format_changes([ByteChange(a, 0, 1) for a in range(5)], cap=2, digits=4).splitlines()
+    assert out == [
+        "5 bytes changed, too many to list one by one.",
+        "The 1 most isolated of the 5 (fewest changed bytes close by), by address:",
+        "0x0000: 0 → 1",
+    ]
     assert format_changes([ByteChange(0xFF0010, 1, 2)], digits=6) == "0xFF0010: 1 → 2"
     assert format_changes([ByteChange(0x12, 1, 2)], digits=4) == "0x0012: 1 → 2"
+
+
+def test_format_changes_at_cap_is_the_plain_list():
+    ch = [ByteChange(0xFF0000 + 16 * i, i, i + 1) for i in range(80)]
+    expected = "\n".join(f"0x{0xFF0000 + 16 * i:06X}: {i} → {i + 1}" for i in range(80))
+    assert format_changes(ch, cap=80, digits=6) == expected
+
+
+def test_format_changes_summarises_a_flood():
+    ch = [ByteChange(0xFF1000 + i, 0, 1) for i in range(100)]
+    ch += [ByteChange(0xFF3000 + 2 * i, 0, 1) for i in range(20)]
+    ch += [ByteChange(0xFF8000 + 16 * i, i, i + 1) for i in range(50)]
+    ch += [ByteChange(0xFFF000 + i, 5, 6) for i in range(3)]
+    lines = format_changes(ch, cap=80, digits=6).splitlines()
+    assert lines[:3] == [
+        "173 bytes changed, too many to list one by one.",
+        "120 of them are in 2 blocks of 8 or more changed bytes close together; "
+        "largest: 0xFF1000-0xFF1063 (100), 0xFF3000-0xFF3026 (20)",
+        "The 40 most isolated of the other 53 (fewest changed bytes close by), by address:",
+    ]
+    assert lines[3:] == [f"0x{0xFF8000 + 16 * i:06X}: {i} → {i + 1}" for i in range(40)]
+    assert len(lines) == 43
+
+
+def test_format_changes_rest_fits():
+    ch = [ByteChange(0x1000 + i, 0, 1) for i in range(90)] + [ByteChange(0x2000, 0, 1), ByteChange(0x3000, 0, 1)]
+    assert format_changes(ch, cap=80, digits=4).splitlines() == [
+        "92 bytes changed, too many to list one by one.",
+        "90 of them are in 1 block of 8 or more changed bytes close together; largest: 0x1000-0x1059 (90)",
+        "The other 2, by address:",
+        "0x2000: 0 → 1",
+        "0x3000: 0 → 1",
+    ]
+
+
+def test_format_changes_block_gap_is_two_unchanged_bytes():
+    close = [ByteChange(0x10 + 3 * i, 0, 1) for i in range(8)]  # gap of 2 unchanged bytes: one block
+    apart = [ByteChange(0x100 + 4 * i, 0, 1) for i in range(8)]  # gap of 3: eight singletons
+    singles = [ByteChange(0x1000 + 16 * i, 0, 1) for i in range(70)]
+    out = format_changes(close + apart + singles, cap=80, digits=4).splitlines()
+    assert out[1].startswith("8 of them are in 1 block")
+    assert "0x0010-0x0025 (8)" in out[1]
 
 
 def test_press_table():
