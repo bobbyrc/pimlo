@@ -297,7 +297,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   through LM Studio's REST API (`src/pimlo/lmstudio.py`: `GET /api/v1/models`, `POST /api/v1/models/load`,
   `POST /api/v1/models/unload`). At startup (before the first turn) and on every `set_models`, it loads each
   role's model that is not loaded yet, with the context length from its profile in
-  `src/pimlo/model_profiles/` (Bonsai 9B 32768, 27B 65536, gemma 16384, Ornith 8192), then unloads the models
+  `src/pimlo/model_profiles/` (Bonsai 9B 32768, 27B 65536, gemma 16384, Ornith 16384, qwen3.8-27b 16384), then unloads the models
   it loaded that no role uses. A switch loads the new model first, hands it to the bot, waits for a running
   turn to finish, and only then unloads the old one. It never loads a model that already has an instance (a
   second load makes a duplicate instance named `<id>:2`), and never reloads a loaded model whose context
@@ -318,7 +318,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   the only source of full GPU offload. Check with `lms ps` (an explicit load shows no TTL) and llama-server's
   `--n-gpu-layers` after a load (never print its full command line: it has `--api-key`). LM Studio logs no
   line for a JIT unload. aspen's memory pressure and swap alert through `deploy/aspen/aspen-memwatch.sh`
-  (`docs/measurements/2026-11-aspen-memory.md`).
+  (`docs/measurements/2026-11-aspen-memory.md`). LM Studio runs every model with 4 parallel slots sharing one KV cache (llama-server `--kv-unified`), so a model's context is the total over all requests running on it at once: Ornith at 8192 failed both requests whenever a second one arrived during a 5.8k-token turn ("Context size has been exceeded", 2026-11-10); the load API has no parallel field, so the fix is context (16384 holds two turns).
 - **LM Studio logs** every request with the screenshot inline (~100 MB/day); pruned after 7 days by
   `deploy/aspen/com.bcraig.lmstudio-log-cleanup.plist`.
 - **Movement summary** (`motion.py`): phase correlation between every 4th changed frame, no window. The game scrolls 1 px per frame and 1 px shifts read as zero, and a Hann window weighted the screen centre where a still player sprite sits (both read most movement as zero). A blank frame between comparisons or a correlation peak below 0.1 counts as "the screen changed completely". Accuracy and limits: docs/measurements/2026-11-dead-reckoning.md.
@@ -331,6 +331,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - If the current run's game isn't playable (missing ROM) or the pointer is broken, startup falls
     back to the newest playable run. Never let it crash-loop.
   - The run that is playing can't be archived.
+  - **A pause survives a restart** (2026-11-11): pausing writes the empty marker `runs/<id>/paused` and resuming deletes it; a bot that starts with the marker present starts paused and logs `paused` again after `start`/`resume`. Before, the pause lived only in memory and a deploy restart during a pause played 72 turns until someone pressed Resume. A turn in flight at pause is discarded (and archived) as soon as it finishes, still paused, so `/status` `turn_in_flight` goes false then; before, it stayed true until the resume.
   - Per-run switches live in `runs/<id>/settings.json`. There are fourteen: `memory_diffs` (default
     on: the turn prompt lists the memory bytes that changed) and `affordances` (default on: the
     turn prompt shows the "On this screen before" line; when off, the brief's sentences about it

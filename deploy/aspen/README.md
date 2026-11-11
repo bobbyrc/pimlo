@@ -97,12 +97,12 @@ Keep the two models the run uses loaded explicitly (an explicit load has no TTL,
 restart, before the loads below are re-run) gets the same settings. With `L=~/.lmstudio/bin/lms`:
 
     $L unload ternary-bonsai-2-27b; $L unload ternary-bonsai-2-9b        # models no role uses
-    $L load ornith-1.5-35b-a3b --gpu max --context-length 8192 --identifier ornith-1.5-35b-a3b -y
+    $L load ornith-1.5-35b-a3b --gpu max --context-length 16384 --identifier ornith-1.5-35b-a3b -y
     $L load google/gemma-4-26b-a4b-qat --context-length 16384 --identifier google/gemma-4-26b-a4b-qat -y
     $L ps          # both listed, neither with a TTL
 
 Reloading a model the bot is using fails the one in-flight turn ("Model unloaded by user or API request"); the
-reload itself took 5 s. Fit: `lms load <model> ... --estimate-only` estimated 21.97 GiB for Ornith fully offloaded
+reload itself took 5 s. Fit: `lms load <model> ... --estimate-only` estimated 21.97 GiB for Ornith fully offloaded at 8192 (22.24 GiB at 16384, 2026-11-11)
 and 20.4 GiB for gemma at 16k; macOS's GPU working-set limit on aspen is 51.8 GiB
 (`MTLDevice.recommendedMaxWorkingSetSize`). Check offload with
 `ps -axo command | grep llama-server | grep -o -E -- '--model [^ ]+|--n-gpu-layers [0-9]+|--ctx-size [0-9]+'`
@@ -111,7 +111,8 @@ and 20.4 GiB for gemma at 16k; macOS's GPU working-set limit on aspen is 51.8 Gi
 Per-model default configs (the files the LM Studio GUI writes), under
 `~/.lmstudio/.internal/user-concrete-model-default-config/`:
 - `ornith-ai/Ornith-1.5-35B-A3B-GGUF/Ornith-1.5-35B-Q4_K_M.gguf.json`:
-  `{"preset":"","operation":{"fields":[]},"load":{"fields":[{"key":"llm.load.contextLength","value":8192},{"key":"llm.load.llama.acceleration.offloadRatio","value":1}]}}`
+  `{"preset":"","operation":{"fields":[]},"load":{"fields":[{"key":"llm.load.contextLength","value":16384},{"key":"llm.load.llama.acceleration.offloadRatio","value":1}]}}`
+  (was 8192 until 2026-11-11. Ornith runs 4 parallel slots that share one KV cache, so the context is the total over all running requests; a live turn is about 5.8k tokens and a second request at 8192 overflowed with "Context size has been exceeded". On aspen this file still says 8192 until it is edited during the next confirmed pause.)
 - `google/gemma-4-26b-a4b-qat.json`:
   `{"preset":"","operation":{"fields":[]},"load":{"fields":[{"key":"llm.load.contextLength","value":16384}]}}`
   (was 65536; the largest escalated prompt plus reply across all apple runs was 6,098 tokens.)

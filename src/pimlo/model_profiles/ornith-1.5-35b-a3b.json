@@ -1,5 +1,5 @@
 {
   "model": "ornith-1.5-35b-a3b",
-  "notes": "Load settings only; no sampling, so requests get the server's defaults (PR #45). Context 8192 (docs/measurements/2026-11-aspen-memory.md, F2). Full GPU offload cannot be sent: LM Studio's load API has no offload field (HTTP 400 unrecognized_keys); it comes from the per-model default config on the server (deploy/aspen/README.md).",
-  "load": {"context_length": 8192}
+  "notes": "Load settings only; no sampling, so requests get the server's defaults (PR #45). Context 16384 (2026-11-11): LM Studio runs Ornith with 4 parallel slots that share one KV cache (llama-server --kv-unified), so the context is the total over every request running at once. A live turn is about 5.7-5.8k tokens, so at 8192 any second request overflowed (\"Context size has been exceeded\") and failed both. 16384 holds one turn plus one concurrent turn of the same size. Cost: lms load --estimate-only gives 22.24 GiB fully offloaded at 16384 against 21.97 GiB at 8192 (+0.27 GiB). The load API has no parallel field and no offload field (HTTP 400 unrecognized_keys); both come from the server's per-model default config (deploy/aspen/README.md).",
+  "load": {"context_length": 16384}
 }

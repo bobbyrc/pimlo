@@ -517,17 +517,43 @@ def test_pause_resume_turn_now(tmp_path):
     wait_until(lambda: len(brain.calls) >= 1)
     bot.command("pause")
     wait_until(lambda: bot.status()["paused"])
+    wait_until(lambda: (tmp_path / "paused").exists())  # the marker is written just after the status flips
     n = len(brain.calls)
     bot.command("turn_now")
     time.sleep(0.2)
     assert len(brain.calls) == n  # paused: no turns
     bot.command("resume")
     wait_until(lambda: len(brain.calls) > n)
+    assert not (tmp_path / "paused").exists()
     stop_join(bot, t)
     k = kinds(tmp_path)
     assert "paused" in k and "resumed_play" in k
     cmds = [e for e in events(tmp_path) if e["kind"] == "command"]
     assert [c["name"] for c in cmds][:2] == ["pause", "turn_now"]
+
+
+def test_pause_survives_a_restart(tmp_path):
+    brain = FakeBrain(presses=[Press(frozenset({"A"}), 1, 0)])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False, turn_every_s=1e9)
+    t = run_bg(bot)
+    wait_until(lambda: len(brain.calls) >= 1)
+    bot.command("pause")
+    wait_until(lambda: (tmp_path / "paused").exists())
+    stop_join(bot, t)
+
+    brain2 = FakeBrain(presses=[Press(frozenset({"A"}), 1, 0)])
+    bot2 = Bot(FakeEmu(), brain2, None, tmp_path, realtime=False, turn_every_s=1e9)
+    assert bot2.status()["paused"]
+    t2 = run_bg(bot2)
+    n = bot2.loop.latest().frame_no
+    wait_until(lambda: bot2.loop.latest().frame_no > n + 100)
+    assert brain2.calls == []  # still paused after the restart: no turns
+    assert bot2.status()["paused"] and not bot2.status()["turn_in_flight"]
+    bot2.command("resume")
+    wait_until(lambda: len(brain2.calls) >= 1)
+    assert not (tmp_path / "paused").exists()
+    stop_join(bot2, t2)
+    assert kinds(tmp_path).count("paused") == 2  # the pause, and the restart that kept it
 
 
 def test_turn_now_triggers_turn(tmp_path):
@@ -604,7 +630,9 @@ def test_turn_in_flight_at_pause_is_discarded(tmp_path):
     bot.command("pause")
     wait_until(lambda: bot.status()["paused"])
     gate.set()
-    time.sleep(0.2)  # the turn finishes while paused; nothing may be applied yet
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn_discarded" in kinds(tmp_path))  # collected while still paused
+    assert bot.status()["paused"] and not bot.status()["turn_in_flight"]
+    assert frozenset({"UP"}) not in emu.steps  # nothing applied while paused
     bot.command("resume")
     wait_until(lambda: "turn_discarded" in kinds(tmp_path))
     wait_until(lambda: len(brain.calls) >= 2)
@@ -788,6 +816,7 @@ def test_undelivered_say_survives_restart_then_is_history(tmp_path):
     brain2 = ChatBrain()
     bot2 = Bot(FakeEmu(), brain2, None, tmp_path, realtime=False)
     assert bot2.status()["operator_pending"] == 1
+    bot2.command("resume")  # the pause above is persisted, so the restarted bot starts paused
     t2 = run_bg(bot2)
     wait_until(lambda: (tmp_path / "operator.jsonl").exists() and '"delivered"' in (tmp_path / "operator.jsonl").read_text(), timeout=30)
     stop_join(bot2, t2)

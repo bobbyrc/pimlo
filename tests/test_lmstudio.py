@@ -53,6 +53,14 @@ def test_startup_reconcile_loads_both_with_profile_context(tmp_path, profiles, e
         assert sorted((m["model"], m["by_pimlo"]) for m in fields["models"]) == [("a", True), ("b", True)]
 
 
+def test_shipped_ornith_profile_is_what_pimlo_sends(tmp_path, events):
+    with StubLMStudio(catalog=["ornith-1.5-35b-a3b"]) as stub:
+        m = make(tmp_path, stub, None, events)  # None: the profiles shipped in src/pimlo/model_profiles/
+        assert m.reconcile(["ornith-1.5-35b-a3b"]) == []
+        posts = [body for _, path, body in stub.requests if path == "/api/v1/models/load"]
+        assert posts == [{"model": "ornith-1.5-35b-a3b", "context_length": 16384}]
+
+
 def test_switch_loads_only_the_new_model_and_unloads_pimlos_old_one(tmp_path, profiles, events):
     with StubLMStudio(catalog=["a", "b", "c"]) as stub:
         m = make(tmp_path, stub, profiles, events)
