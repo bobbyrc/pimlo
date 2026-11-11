@@ -140,7 +140,7 @@ class TurnInput:
     run_dir: Path | None = None  # where last_prompt.json is written; None = don't write it
     on_presses: Callable[[list[Press]], None] | None = None  # called once, as soon as the reply's presses are complete
     screen_visit: Visit | None = None  # this turn's screen in the run's screen memory; None = no line
-    idle_memory: list[tuple[dict[int, int], dict[int, int]]] = field(default_factory=list)  # (turn start, just before that turn's first press) memory of recent turns, nothing pressed in between (memory.NoiseFilter.observe_idle)
+    idle_memory: list[tuple[dict[int, int], dict[int, int]]] = field(default_factory=list)  # (before, after) memory of recent turns' idle windows (turn start to just before its first press, nothing pressed), only the bytes that changed (memory.NoiseFilter.observe_idle)
     affordances: list[ActionStats] | None = None  # press sets recorded on this turn's screen (affordances.Affordances.lookup); None or [] = no line
     goal_age: int = 0  # turns under the current goal topic (StuckFlag.goal_age)
     goal_trips: int = 0  # stuck trips under the current goal topic (StuckFlag.goal_trips)

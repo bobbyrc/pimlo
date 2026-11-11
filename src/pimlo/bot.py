@@ -112,7 +112,7 @@ class Bot:
         self._prev_turn_memory: dict[int, int] | None = None
         self._last_turn_sig: str | None = None
         self._recent: deque = deque(maxlen=20)
-        self._idle_memory: deque = deque(maxlen=20)  # (turn start, before that turn's first press) memory: what changes there changes on its own
+        self._idle_memory: deque = deque(maxlen=20)  # (before, after) idle windows, each holding only the bytes that changed: what changes there changes on its own
         self._idle_start: tuple[int, dict[int, int]] | None = None  # (frame_no, memory) at the running turn's start
         self._turns: deque[Turn] = deque(maxlen=PRESS_HISTORY_TURNS)
         self._last_repeat_frame = -1  # start frame_no of the newest repeat result already handled
@@ -481,7 +481,9 @@ class Bot:
         frame_no, memory = start
         if self._last_press_frame >= frame_no or self.loop.pending():  # something was pressed meanwhile (fast loop): not idle
             return
-        self._idle_memory.append((memory, dict(obs.memory)))
+        now = dict(obs.memory)
+        before = {a: v for a, v in memory.items() if a in now and now[a] != v}
+        self._idle_memory.append((before, {a: now[a] for a in before}))
 
     def _start_early_presses(self, obs) -> None:
         """Presses a running turn handed over before its reply finished: start them now, once."""
@@ -565,7 +567,8 @@ class Bot:
         except Exception as e:  # the debug image must not stop the turn
             self._event_quiet("turn_png_failed", error=repr(e))
         memory = dict(obs.memory)
-        self._idle_start = (obs.frame_no, memory)
+        settled = self._idle_from is not None and obs.frame_no - self._idle_from >= self.platform.settle_frames
+        self._idle_start = (obs.frame_no, memory) if settled else None  # a press still showing is not idle
         new_ids = {id(e) for e in new}
         history = [e for e in self._chat if id(e) not in new_ids]
         latest = "" if new else next((e["text"] for e in reversed(self._chat) if e["from"] == "operator"), "")

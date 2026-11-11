@@ -60,12 +60,15 @@ Walking animation is still running then. It hid the bytes the presses move, so i
   (unchanged), or in at least `IDLE_MIN` = 3 of the last 20 idle pairs.
 - An idle pair is (memory at the turn's start, memory just before that turn's first press, or at
   its end when it pressed nothing). It is not recorded when anything was pressed in between, for
-  example by the fast loop.
+  example by the fast loop. It is also not recorded when the turn started before the press queue
+  had been idle for the settle time (0.5 s), which can happen while the fast loop runs.
 - Code: `memory.NoiseFilter.observe_idle`, `memory.IDLE_MIN`; `bot.Bot._end_idle`;
   `TurnInput.idle_memory`; one call in `slow_brain.build_sections`.
 - Cost: the real filter calls (`NoiseFilter()`, `observe`, `observe_idle`) take a median of 128.7 ms
   per turn for Genesis (65,536 addresses) and 16.9 ms for Pokémon (8,319 addresses). Measured on the
-  15 checked turns of each game, from `memory_noise_eval.py`.
+  15 checked turns of each game, from `memory_noise_eval.py`. The bot now keeps only the bytes that
+  changed in each pair, so its `observe_idle` call scans those, not the whole memory. The timing
+  above was measured on full-memory pairs, so it is an upper bound.
 
 ## Method
 

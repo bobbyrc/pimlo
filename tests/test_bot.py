@@ -274,8 +274,11 @@ class CountingEmu(FakeEmu):
     def __init__(self, die_after=None):
         super().__init__(die_after)
         self.n = 0
+        self.first_press_n = None  # frame count when the first press ran
 
     def step(self, pressed=frozenset()):
+        if pressed and self.first_press_n is None:
+            self.first_press_n = self.n
         super().step(pressed)
         self.n += 1
 
@@ -299,18 +302,23 @@ def test_turn_input_carries_idle_memory(tmp_path):
     for pair in brain.inputs[2].idle_memory:
         assert isinstance(pair, tuple) and len(pair) == 2
         assert all(isinstance(m, dict) for m in pair)
+        assert pair == ({}, {})  # memory never changes here, so nothing changed on its own
 
 
 def test_idle_memory_pairs_turn_start_with_a_later_memory(tmp_path):
-    brain = RecordingBrain([A], delay=0.2)  # frames pass while the model "thinks"
+    brain = EarlyNoWaitBrain([A])  # its presses start early, through _start_early_presses
     emu = CountingEmu()
     bot = Bot(emu, brain, None, tmp_path, realtime=False)
     t = run_bg(bot)
     wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2)
     bot.stop()
     t.join(5)
+    assert len(brain.inputs[1].idle_memory) == 1
     pair = brain.inputs[1].idle_memory[0]
-    assert pair[1][0xC000] != pair[0][0xC000]
+    assert 0xC000 in pair[0]
+    assert pair[1][0xC000] != pair[0][0xC000]  # the byte changes every frame, so it is recorded
+    # the second memory was read no later than the first press
+    assert (emu.first_press_n - pair[1][0xC000]) % 256 < 128
 
 
 def test_no_idle_memory_while_the_fast_loop_presses(tmp_path):
@@ -1228,6 +1236,22 @@ def _start_one_turn(bot):
     obs = SimpleNamespace(frame_no=0, frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
     bot._start_turn(obs, time.monotonic())
     bot._turn_future.result(5)
+
+
+def test_no_idle_window_when_a_turn_starts_unsettled(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    bot._idle_from = 100
+    obs = SimpleNamespace(frame_no=100 + SETTLE_FRAMES - 1, frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
+    bot._start_turn(obs, time.monotonic())
+    bot._turn_future.result(5)
+    assert bot._idle_start is None  # a press may still be showing
+
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    bot._idle_from = 100
+    obs = SimpleNamespace(frame_no=100 + SETTLE_FRAMES, frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
+    bot._start_turn(obs, time.monotonic())
+    bot._turn_future.result(5)
+    assert bot._idle_start is not None
 
 
 def test_stuck_escalation_halves_notebook_votes(tmp_path):
