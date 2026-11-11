@@ -15,6 +15,8 @@ import pytest
 
 from pimlo import admin, bot as botmod
 from pimlo import prompts, service
+from pimlo import runs
+from pimlo.emulator import rom_extensions
 from pimlo.runs import RunStore, list_games
 from pimlo.config import Settings
 from pimlo.framebus import FrameBus
@@ -258,6 +260,27 @@ def test_unplayable_current_run_falls_back_to_newest_playable(tmp_path, monkeypa
     _main_runs(tmp_path)
     assert store.current().id == newest.id
     assert f"run {bad.id} not playable (no matching ROM); falling back" in caplog.text
+
+
+def test_run_whose_game_id_differs_only_in_case_from_a_generated_one_keeps_playing(tmp_path, monkeypatch):
+    """A run made under an integration folder that was later deleted names an id the generated integration
+    (named from the ROM file name) spells with other case. It must resume, and run.json is never rewritten."""
+    _runs_env(tmp_path, monkeypatch)
+    system = rom_extensions()[".gb"]
+    (tmp_path / "roms" / "some_game_ii.gb").write_bytes(b"other rom")
+    root = tmp_path / "games"
+    monkeypatch.setattr(service, "_games", lambda s: list_games(s.rom_path.parent, [root, runs.generated_root()]))
+    store = RunStore(tmp_path)
+    old = store.create(f"SomeGameII-{system}-v0", "Old")
+    store.set_current(old.id)
+    store.create("Foo-GameBoy", "Newer")  # where startup would fall back if the old run's game did not resolve
+    before = (old.dir / "run.json").read_bytes()
+    seen = {}
+    _main_runs(tmp_path, lambda svc, server: seen.update(status=svc.status()))
+    assert store.current().id == old.id
+    assert seen["status"]["run"]["id"] == old.id
+    assert (old.dir / "run.json").read_bytes() == before
+    assert (runs.generated_root() / f"SomeGameIi-{system}-v0" / "rom.sha").exists()
 
 
 def test_no_playable_run_and_game_exits_2(tmp_path, monkeypatch):

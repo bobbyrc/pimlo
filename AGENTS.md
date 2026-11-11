@@ -187,7 +187,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   state, labels or probe, so the game boots from power-on. The console comes from the file extension
   (`emulator.rom_extensions`: stable-retro's `EMU_EXTENSIONS` narrowed to systems with a core). `<Name>` is
   the file name with bracketed tags dropped and words joined ("Phantasy Star II (USA, Europe) (Rev A).md"
-  → `PhantasyStarII`); it is only the admin's game id and never reaches the model. An integration in
+  → `PhantasyStarII`); it is only the admin's game id and never reaches the model. A run's game id is looked up exactly, else ignoring case (`runs.match_game`, used by `find_game` and the service's run checks): the hand-made Phantasy Star II folder (`src/pimlo/games/phantasy_star_ii/`, PR #56) was deleted 2026-11-11, its runs on apple name `PhantasyStarII-Genesis-v0`, and the integration generated from `phantasy_star_ii.md` is `PhantasyStarIi-Genesis-v0`. No run file records a ROM hash, and run files are never rewritten. An integration in
   `src/pimlo/games/` or stable-retro's data with the same hash always wins: the generated root is searched
   last and no folder is written for a known hash. An id already taken by a different ROM, ignoring case (macOS
   folder names ignore it), gets the first 7 hash digits appended; names are cut at 64 characters; copies of

@@ -24,7 +24,7 @@ from pimlo.audiobus import AudioBus
 from pimlo.config import load_settings
 from pimlo.framebus import FrameBus
 from pimlo.progress import load_probe
-from pimlo.runs import Game, RunStore, game_roots, list_games
+from pimlo.runs import Game, RunStore, game_roots, list_games, match_game
 from pimlo.runtime import GameLoopError
 
 log = logging.getLogger("pimlo.service")
@@ -52,7 +52,7 @@ def _games(s):
 
 def _unplayable(games: dict[str, Game], game_id: str) -> str | None:
     """Why this game cannot run here, or None when it is playable and supported."""
-    g = games.get(game_id)
+    g = match_game(games.values(), game_id)
     if g is None:
         return "game missing"
     if g.rom_path is None:
@@ -362,7 +362,7 @@ def main(argv: list[str] | None = None, ready: Callable[[Service, object], None]
                     sys.exit(2)
                 run = store.create(s.game, "First run")
             store.set_current(run.id)
-        game = games[run.game]
+        game = match_game(games.values(), run.game)
         s = dataclasses.replace(s, game=run.game, rom_path=game.rom_path)
         integration_dir = game.integration_dir
     run_dir = args.run_dir or run.dir

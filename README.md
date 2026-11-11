@@ -206,7 +206,8 @@ server logs older than 7 days (they contain every screenshot as base64, ~100 MB/
     stable-retro has an integration for it (pimlo's `src/pimlo/games/`, then stable-retro's bundled
     data) and this build has a core for its console: Game Boy/Color, NES, SNES, Genesis/Master
     System/Game Gear, 32X, GBA, Atari 2600, PC Engine, Saturn and DS. An integration can be data only
-    (`rom.sha` plus the JSON files, no code), as `src/pimlo/games/phantasy_star_ii/` is.
+    (`rom.sha` plus the JSON files, no code); a ROM no integration matches gets one generated in
+    `<data_dir>/integrations/`.
 - **Controls:**
   - live game and stream preview, and status JSON;
   - Pause / Resume / Take a turn now / Restart stream / Reset emulator (reset isn't supported yet; see
