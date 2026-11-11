@@ -295,7 +295,7 @@ class EventFollower:
             slow_model=self._slow_model,
             goal=self._goal if self._goal is not None else self._nb_goal,
             thought=self._thought,
-            thinking_since=self._thinking_since,
+            thinking_since=None if self._paused else self._thinking_since,
             last_latency_s=self._latency_s,
             prompt_tokens=self._prompt_tokens,
             tok_per_s=self._tok_per_s,
@@ -473,6 +473,8 @@ class EventFollower:
         elif kind == EV_TURN_FAILED:
             self._thinking_since = None
             self._turn_error = _text(ev.get("error")) or "turn failed"
+        elif kind == "turn_discarded":
+            self._thinking_since = None
         elif kind == "fast":
             self._fast_total += 1
             self._fast_t.append(t)

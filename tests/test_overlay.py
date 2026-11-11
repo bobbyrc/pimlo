@@ -91,6 +91,30 @@ def test_status_paused_and_resetting(tmp_path):
     assert f.poll(now=120.0).status == ""
 
 
+def test_paused_turn_in_flight_clears_thinking(tmp_path):
+    ev = tmp_path / "events.jsonl"
+    _ev(ev, {"t": 100.0, "kind": "turn_start"}, {"t": 101.0, "kind": "paused"})
+    s = EventFollower(tmp_path).poll(now=4900.0)
+    assert s.status == "paused"
+    assert s.thinking_since is None
+
+
+def test_discarded_turn_after_resume_clears_thinking(tmp_path):
+    ev = tmp_path / "events.jsonl"
+    _ev(ev, {"t": 100.0, "kind": "turn_start"}, {"t": 101.0, "kind": "paused"},
+        {"t": 200.0, "kind": "resumed_play"}, {"t": 201.0, "kind": "turn_discarded", "reason": "paused"})
+    s = EventFollower(tmp_path).poll(now=202.0)
+    assert s.thinking_since is None
+    assert s.status == ""
+
+
+def test_resume_without_pause_events_keeps_thinking(tmp_path):
+    ev = tmp_path / "events.jsonl"
+    _ev(ev, {"t": 100.0, "kind": "turn_start"}, {"t": 101.0, "kind": "resumed_play"})
+    s = EventFollower(tmp_path).poll(now=102.0)
+    assert s.thinking_since == 100.0
+
+
 def test_fast_calls_and_stuck_windows(tmp_path):
     ev = tmp_path / "events.jsonl"
     _ev(

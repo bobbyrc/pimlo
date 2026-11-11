@@ -242,3 +242,41 @@ and what it had to unlearn. R2's milestone track is the strongest borrowed idea,
 
 Round 2 and 3 mockups were built from the round-1 helpers with the run's notebook, progress.json,
 goal topics from `turn` events and first-seen screens from the history archive.
+
+## Phase 2: implementation (R1 "Field notes", chosen by the owner)
+
+Implemented in `src/pimlo/overlay.py` and `src/pimlo/journey.py`; `streamer.py` passes the bus frame to
+`EventFollower.poll`. Plan with the exact geometry: `docs/superpowers/plans/2026-11-10-stream-redesign-2.md`.
+
+Side by side, mockup left, a local streamer run on a copy of the live run dir right (real events, notebook,
+progress and screens; a real game frame on the frame bus; operator messages injected; file output, never Twitch):
+`2026-11-stream-redesign/phase2-main-side-by-side.png`, `phase2-toast-side-by-side.png`. Full frames:
+`phase2-after-main.png`, `phase2-after-toast.png`. Phone (today, mockup, implementation at 640 px):
+`phase2-phone-compare.png`. The copied run was paused, so the pill says PAUSED and the bubble shows the last
+thought; the toast run showed "reading it…" with "+1 waiting", then pimlo's reply (timer reset), then the second
+message after the first ended, then the journey strip again.
+
+Differences from the mockup: PIL wraps at spaces only ("T-pellets" moves whole to the next line where the browser
+broke after "T-"); the toast's countdown bar shrinks over its 30 s; the run name and the game's own fact items
+(location, badges, …) are no longer drawn: R1 has no place for them.
+
+### Frame cost (hyperion, M1 Max; apple is an M4, faster per core)
+
+`uv run python docs/measurements/stream_frame_bench.py RUN_DIR --seconds 60` on a copy of
+`pure-ornith-2h-bench-20261110-201030` (after: with 53 journey thumbnails). 30 fps budget: 33.3 ms per frame.
+
+| | before (main) | after |
+|---|---|---|
+| render_layer, warm (once a second while a turn is in flight) | 44.5 ms | 36.0 ms |
+| render_layer, a new turn (new thought and expectation to wrap) | — | 50.9 ms |
+| render_layer, cold (first render after start) | 62 ms | 101 ms |
+| compose + animate + tobytes, per frame (mean / p99) | 1.35 / 1.73 ms | 1.07 / 1.25 ms |
+| per-frame average at 30 fps (compose + render / 30) | 2.84 ms | 2.27 ms |
+| end to end, 60 s file run (streamer's avg_frame_ms; frames) | 5.6 ms; 1800/1800 | 6.0 ms; 1800/1800 |
+| "fell behind" lines | 0 | 0 |
+
+Margin: the average frame uses about 18% of the budget (6.0 of 33.3 ms end to end). A render frame takes
+37–51 ms, over one frame's budget, as before (44–62 ms); the loop catches up on the next frames (no sleep
+after an overrun), and ffmpeg stamps frames by count, so the stream stays smooth and A/V stays locked. Keeping
+a journey thumbnail costs up to 8.7 ms, once per new screen. The text layout is memoised (`_wrap_cached`,
+`_fit_cached`, `_fit_long_cached`): without it a render took 89 ms.
