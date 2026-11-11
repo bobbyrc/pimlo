@@ -31,6 +31,45 @@ def test_noise_filter_extremes():
     assert f.is_noise(1) and not f.is_noise(2) and not f.is_noise(99)
 
 
+def test_noise_filter_idle_pairs():
+    idle = []
+    for i in range(20):
+        before = {1: 0, 2: 0, 3: 0, 4: 0}
+        after = {1: 0, 2: 0, 3: 0, 4: 0}
+        if i < 3:
+            after[1] = 1  # changes in 3 pairs
+        if i < 2:
+            after[2] = 1  # changes in 2 pairs
+        if i < 5:
+            after[4] = 1  # changes in 5 pairs...
+            if i < 4:
+                del after[4]  # ...but missing from `after` in 4 of them: counts once
+        idle.append((before, after))
+    f = NoiseFilter()
+    f.observe_idle(idle)
+    assert f.is_noise(1) and not f.is_noise(2) and not f.is_noise(3) and not f.is_noise(4)
+    assert not f.is_noise(99)
+
+
+def test_noise_filter_rules_combine():
+    f = NoiseFilter()
+    f.observe([{1: i} for i in range(10)])  # byte 1 changes in every turn snapshot pair
+    assert f.is_noise(1)
+
+    f.observe_idle([({2: 0}, {2: 1})] * 3)  # byte 2 changes in 3 idle pairs, no turn snapshots
+    assert f.is_noise(2)
+
+    values = [0, 1, 1, 2, 2, 2, 3, 3, 3, 3, 4]  # 4 changes in 10 pairs = 40%
+    f.observe([{3: v} for v in values])
+    assert not f.is_noise(3)  # no idle changes: a byte that moves only when pressed
+
+
+def test_noise_filter_idle_min_param():
+    f = NoiseFilter(idle_min=1)
+    f.observe_idle([({5: 0}, {5: 1})])
+    assert f.is_noise(5)
+
+
 def test_format_changes_cap_and_labels():
     ch = [ByteChange(0xD362, 5, 6), ByteChange(0xD361, 3, 4)]
     assert format_changes(ch, digits=4).splitlines()[0] == "0xD361: 3 → 4"
