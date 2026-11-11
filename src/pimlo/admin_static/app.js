@@ -17,9 +17,11 @@
       "paused", "resumed_play", "run_switch", "setting", "models_loaded", "models_load_failed"],
   };
   const ROLE_BASE = {
-    slow: "Every turn.",
-    esc: "Stuck twice in a row, and every operator message.",
+    slow: "Every turn",
+    esc: "Stuck twice, or an operator message",
   };
+  const PAGES = ["live", "steer", "notebook", "experiment", "runs", "prompts", "events", "progress"];
+  const MORE_PAGES = ["runs", "prompts", "events", "progress"];
 
   // ---------- helpers ----------
   const $ = (id) => document.getElementById(id);
@@ -286,9 +288,12 @@
     const run = st.run || {};
     $("run-name").textContent = run.name || "—";
     $("run-game").textContent = run.game || "";
+    const xrun = $("x-run");
+    if (xrun) xrun.textContent = run.name || "this run";
 
     const paused = !!st.paused;
-    paint($("pill-state"), paused ? "paused" : "live", (el) => {
+    const turns = progressTurns();
+    paint($("pill-state"), paused ? "paused" : "live|" + (turns === null ? "" : turns), (el) => {
       clear(el);
       if (paused) {
         el.className = "pill warn";
@@ -296,6 +301,7 @@
       } else {
         el.className = "pill live";
         el.append(h("span", "dot"), document.createTextNode("Playing"));
+        if (turns !== null) el.append(h("span", "sub only-desk", " · turn " + num(turns)));
       }
     });
     paint($("btn-pause"), paused ? "resume" : "pause", (el) => {
@@ -307,15 +313,20 @@
     $("menu-turn").disabled = paused;
 
     const turn = $("pill-turn");
-    turn.hidden = !st.turn_in_flight;
-    if (st.turn_in_flight) {
-      const label = ["Taking a turn", latestStart ? shortModel(latestStart.model) : ""]
-        .filter(Boolean).join(" · ");
-      paint(turn, label, (el) => {
-        el.className = "pill think";
-        clear(el);
-        el.append(spinner(11), document.createTextNode(label));
-      });
+    if (turn) {
+      turn.hidden = !st.turn_in_flight;
+      if (st.turn_in_flight) {
+        const role = latestStart && latestStart.escalated === true ? "esc" : "slow";
+        const short = latestStart ? shortModel(latestStart.model) : "";
+        paint(turn, role + "|" + short, (el) => {
+          el.className = "pill think";
+          clear(el);
+          el.append(spinner(11));
+          if (short) el.appendChild(h("span", "mtag " + role, short));
+          el.appendChild(h("span", "ftxt", latestStart
+            ? " thinking · " + elapsed(latestStart.t) + " s" : " thinking"));
+        });
+      }
     }
 
     const fails = Number(st.fails) || 0;
@@ -338,7 +349,16 @@
 
     const up = $("pill-uptime");
     up.className = "pill off";
-    up.textContent = typeof st.started_t === "number" ? uptime(st.started_t) : "";
+    // uptime() already starts with "up", so the pill reads "service up 1h 56m".
+    up.textContent = typeof st.started_t === "number" ? "service " + uptime(st.started_t) : "";
+  }
+
+  function elapsed(t) {
+    return Math.max(0, Math.round(Date.now() / 1000 - t));
+  }
+  // True for the escalation model; false while models are unknown (both names empty).
+  function isEsc(model) {
+    return !!model && model === modelState.current.esc && model !== modelState.current.slow;
   }
 
   function setMenu(open) {
@@ -452,6 +472,11 @@
     const queued = $("chat-queued");
     queued.hidden = pending === 0;
     queued.textContent = pending + " queued";
+    const tabQueued = $("tab-queued");
+    if (tabQueued) {
+      tabQueued.hidden = pending === 0;
+      tabQueued.textContent = String(pending);
+    }
     const typing = !!st.turn_in_flight && pending > (st.operator_pending || 0);
 
     const sig = JSON.stringify([chatItems, chatLocals, typing]);
@@ -570,13 +595,19 @@
     flight = inFlight ? { t: start.t, model: start.model || "", operator } : null;
 
     const fl = $("turn-flight");
-    fl.hidden = !inFlight;
-    if (inFlight) {
-      paint(fl, "on", (el) => {
-        el.className = "pill think";
-        clear(el);
-        el.append(spinner(11), h("span", "ftxt"));
-      });
+    if (fl) {
+      fl.hidden = !inFlight;
+      if (inFlight) {
+        const role = isEsc(flight.model) ? "esc" : "slow";
+        const short = shortModel(flight.model);
+        paint(fl, [role, short, flight.operator].join("|"), (el) => {
+          el.className = "pill think";
+          clear(el);
+          el.append(spinner(11), document.createTextNode("Next turn · "));
+          if (short) el.appendChild(h("span", "mtag " + role, short));
+          el.appendChild(h("span", "ftxt"));
+        });
+      }
     }
     updateFlight();
 
@@ -588,6 +619,7 @@
       age.textContent = ago(turn.t);
       model.hidden = !turn.model;
       model.textContent = turn.model || "";
+      model.className = "mtag " + (isEsc(turn.model) ? "esc" : "slow");
       const hasLat = typeof turn.latency_s === "number";
       lat.hidden = !hasLat;
       lat.textContent = hasLat ? turn.latency_s.toFixed(1) + " s" : "";
@@ -597,22 +629,129 @@
       model.hidden = true;
       lat.hidden = true;
     }
+    renderTurnCount();
 
     const sig = JSON.stringify([turn || null, fail || null, inFlight]);
     if (sig !== turnSig) {
       turnSig = sig;
       buildTurnBody(turn, fail, inFlight);
     }
+    renderTrail();
     renderHeader();
   }
 
+  function renderTurnCount() {
+    const el = $("turn-count");
+    if (!el) return;
+    const n = progressTurns();
+    el.textContent = n === null ? "" : num(n);
+  }
+
+  // Refreshes the seconds in the Turns card and the header pill, once per tick.
   function updateFlight() {
-    if (!flight) return;
-    const ftxt = $("turn-flight").querySelector(".ftxt");
-    if (!ftxt) return;
-    const secs = Math.max(0, Math.round(Date.now() / 1000 - flight.t));
-    ftxt.textContent = ["Taking a turn", shortModel(flight.model), flight.operator ? "operator" : "",
-      secs + " s"].filter(Boolean).join(" · ");
+    if (flight) {
+      const fl = $("turn-flight");
+      const ftxt = fl ? fl.querySelector(".ftxt") : null;
+      if (ftxt) {
+        ftxt.textContent = " " + elapsed(flight.t) + " s" + (flight.operator ? " · operator" : "");
+      }
+    }
+    const pill = $("pill-turn");
+    const pt = pill ? pill.querySelector(".ftxt") : null;
+    if (pt && status && status.turn_in_flight && latestStart) {
+      pt.textContent = " thinking · " + elapsed(latestStart.t) + " s";
+    }
+  }
+
+  // ---------- trail: recent turns in the Turns card ----------
+  const TRAIL_TURNS = 9;
+  let trailSig = null;
+
+  function stuckReason(reason) {
+    if (reason === "repeat") return "6 identical presses in a row";
+    if (reason === "unchanged") return "20 presses without a new screen or a named-byte change";
+    if (reason === "goal") return "200 turns under one goal";
+    return String(reason || "");
+  }
+
+  // One trail row for an event, or null when the kind is not shown in the trail.
+  function trailRow(e) {
+    switch (e.kind) {
+      case "turn": {
+        const li = h("li");
+        li.appendChild(h("span", "tm", hhmmss(e.t)));
+        li.appendChild(h("span", "mtag " + (isEsc(e.model) ? "esc" : "slow"), shortModel(e.model)));
+        const keys = h("span", "keys");
+        const buttons = Array.isArray(e.buttons) ? e.buttons : [];
+        for (const b of buttons.slice(0, 4)) {
+          const label = String(b);
+          keys.appendChild(h("span", label.startsWith("wait") ? "x" : "kbd", label));
+        }
+        if (buttons.length > 4) keys.appendChild(h("span", "x", "+" + (buttons.length - 4)));
+        li.appendChild(keys);
+        const th = h("span", "th", trunc(e.thought || "", 140));
+        th.title = e.thought || "";
+        li.appendChild(th);
+        li.appendChild(h("span", "lat", typeof e.latency_s === "number" ? e.latency_s.toFixed(1) + " s" : ""));
+        return li;
+      }
+      case "stuck": {
+        const li = h("li", "mark stuck");
+        li.appendChild(icon("stuck", 14));
+        li.appendChild(h("span", "", "Stuck · " + stuckReason(e.reason)));
+        return li;
+      }
+      case "escalate": {
+        const li = h("li", "mark esc");
+        li.appendChild(icon("up", 14));
+        const reason = e.reason === "operator" ? "operator message" : "stuck twice in a row";
+        li.appendChild(h("span", "", "Escalated to " + shortModel(e.model || modelState.current.esc) +
+          " · " + reason));
+        return li;
+      }
+      case "turn_failed": {
+        const li = h("li", "mark fail");
+        li.appendChild(icon("warn", 14));
+        li.appendChild(h("span", "", "Turn failed · " + trunc(e.error, 120)));
+        return li;
+      }
+      case "operator":
+      case "reply": {
+        const li = h("li", "mark op");
+        li.appendChild(icon("chat", 14));
+        const who = e.kind === "operator" ? "Operator: " : "pimlo replied: ";
+        li.appendChild(h("span", "", who + trunc(e.text, 120)));
+        return li;
+      }
+      default:
+        return null;
+    }
+  }
+
+  function renderTrail() {
+    const list = $("trail");
+    const foot = $("trail-foot");
+    if (!list || !foot) return;
+    const t = progTotals();
+    const sig = [evText, modelState.current.esc, modelState.current.slow, t.escalations, t.stuck].join("\n");
+    if (sig === trailSig) return;
+    trailSig = sig;
+
+    const rows = [];
+    let turns = 0;
+    for (let i = events.length - 1; i >= 0 && turns < TRAIL_TURNS; i--) {
+      const row = trailRow(events[i]);
+      if (!row) continue;
+      rows.push(row);
+      if (events[i].kind === "turn") turns++;
+    }
+    clear(list);
+    if (!rows.length) list.appendChild(h("li", "trail-empty muted", "No turns yet"));
+    for (const row of rows) list.appendChild(row);
+
+    foot.textContent = typeof t.escalations === "number" && typeof t.stuck === "number"
+      ? "Newest first · " + num(t.escalations) + " escalated · " + num(t.stuck) + " stuck so far"
+      : "Newest first";
   }
 
   function buildTurnBody(turn, fail, inFlight) {
@@ -836,8 +975,10 @@
       badge.hidden = !modelState.loaded;
       badge.className = "badge " + (same ? "teal" : "amber");
       badge.textContent = same ? "in use" : "changed";
-      $("model-" + role + "-why").textContent = ROLE_BASE[role] + (same ? "" : " Now: " + cur);
+      $("model-" + role + "-why").textContent = ROLE_BASE[role] + (same ? "" : " · now " + cur);
     }
+    const dirtyNote = $("models-dirty");
+    if (dirtyNote) dirtyNote.textContent = changed ? "Unsaved change" : "No unsaved change";
     $("models-revert").disabled = !changed || unreachable;
     $("models-apply").disabled = !changed || unreachable;
     $("models-error").hidden = !unreachable;
@@ -862,70 +1003,117 @@
         sel.appendChild(option(cur, cur + " (not listed)"));
       }
     }
-    if (changed) updateModels();
+    if (changed) {
+      updateModels();
+      if (loadedState) renderLoaded(loadedState); // the badges show which model is current
+    }
   }
 
   // ---------- loaded models on the server (GET /models/loaded) ----------
+  let loadedState = null; // last /models/loaded reply, kept so the badges can be re-drawn
+
   function renderLoaded(state) {
-    let box = $("models-loaded");
-    if (!box) {
-      box = h("div", "role");
-      box.id = "models-loaded";
-      $("run-settings").parentNode.insertBefore(box, $("run-settings"));
-    }
+    const box = $("models-loaded");
+    if (!box) return;
     clear(box);
-    const head = h("div", "rl");
-    head.appendChild(h("span", null, "Loaded on the server"));
-    head.appendChild(h("span", "badge", state.unload_unknown ? "unloads any unused" : "unloads only its own"));
-    box.appendChild(head);
-    if (state.error) box.appendChild(h("span", "why", "LM Studio: " + state.error));
     const loaded = Array.isArray(state.loaded) ? state.loaded : [];
-    if (!loaded.length) box.appendChild(h("span", "why", "No models loaded"));
+    const head = h("div", "hd");
+    head.appendChild(h("span", "", "Loaded in LM Studio"));
+    head.appendChild(h("span", "", plural(loaded.length, "instance", "instances")));
+    box.appendChild(head);
+    if (state.error) {
+      const err = h("div", "last", "LM Studio: " + state.error);
+      err.style.color = "var(--red)";
+      box.appendChild(err);
+    }
+    if (!loaded.length) box.appendChild(h("div", "last", "No models loaded"));
+    const cur = modelState.current;
     for (const x of loaded) {
-      const row = h("div", "rl");
-      row.appendChild(h("span", null, x.model));
-      const right = h("span", null);
-      right.appendChild(h("span", "muted", "ctx " + (x.context_length ?? "?")));
-      right.appendChild(document.createTextNode(" "));
-      const badge = x.status === "loading" ? h("span", "badge amber", "loading")
-        : x.by_pimlo ? h("span", "badge teal", "loaded by pimlo")
-        : h("span", "badge", "loaded");
-      right.appendChild(badge);
+      const row = h("div", "row");
+      const id = h("span", "id", x.model || "");
+      id.title = x.model || "";
+      row.appendChild(id);
+      const right = h("span", "");
+      right.appendChild(h("span", "ctx", "ctx " + (typeof x.context_length === "number"
+        ? x.context_length.toLocaleString() : "?")));
+      if (x.status === "loading") {
+        right.appendChild(document.createTextNode(" "));
+        right.appendChild(h("span", "badge amber", "loading"));
+      } else if (x.model && x.model === cur.slow) {
+        right.appendChild(document.createTextNode(" "));
+        right.appendChild(h("span", "badge teal", "slow"));
+      } else if (x.model && x.model === cur.esc) {
+        right.appendChild(document.createTextNode(" "));
+        right.appendChild(h("span", "badge amber", "escalation"));
+      } else {
+        right.appendChild(document.createTextNode(" "));
+        right.appendChild(h("span", "badge", "loaded"));
+      }
+      if (x.by_pimlo) {
+        right.appendChild(document.createTextNode(" "));
+        right.appendChild(h("span", "badge", "by pimlo"));
+      }
       row.appendChild(right);
       box.appendChild(row);
     }
     const last = state.last;
     if (last) {
       let text;
-      if (!last.ok) text = "Last: " + last.action + " of " + last.model + " failed: " + trunc(last.error, 160);
+      if (!last.ok) text = "Last change: " + last.action + " of " + last.model + " failed: " + trunc(last.error, 160);
       else if (last.action === "load") {
-        text = "Last: loaded " + last.model + (typeof last.seconds === "number" ? " in " + last.seconds.toFixed(1) + " s" : "");
-      } else text = "Last: unloaded " + last.instance_id;
-      box.appendChild(h("span", "why", text + " · " + ago(last.t)));
+        text = "Last change: loaded " + last.model + (typeof last.seconds === "number" ? " in " + last.seconds.toFixed(1) + " s" : "");
+      } else text = "Last change: unloaded " + last.instance_id;
+      box.appendChild(h("div", "last", text + " · " + ago(last.t)));
     }
+    box.appendChild(h("div", "last", state.unload_unknown
+      ? "pimlo unloads any model no role uses."
+      : "pimlo unloads only the models it loaded itself."));
   }
 
   async function pollLoaded() {
-    renderLoaded(await api("/models/loaded"));
+    const state = await api("/models/loaded");
+    loadedState = state;
+    renderLoaded(state);
   }
 
   // ---------- run settings ----------
-  // Per-run switches (run_settings.DEFAULTS on the server). One entry per switch.
+  // Per-run switches (run_settings.DEFAULTS on the server). One entry per switch; def is the
+  // server default, review marks a switch still awaiting review, child a sub-switch.
   const RUN_SETTINGS = [
-    { name: "memory_diffs", label: "Memory changes", helper: "Memory changes shown to pimlo each turn" },
-    { name: "affordances", label: "Button effects", helper: "What each button did on this screen before, shown to pimlo" },
-    { name: "goal_staleness", label: "Stale goal line", helper: "After pimlo is stuck several times under one goal, the turn prompt states how long the goal has held and how often it was stuck" },
-    { name: "repeat_presses", label: "Repeat presses", helper: "pimlo may repeat a press up to 16 times; repeats stop when the screen stops changing" },
-    { name: "movement_summary", label: "Movement summary", helper: "The turn prompt says how far the view scrolled, in grid cells, over the last 10 turns and since the goal was set" },
-    { name: "button_labels_note", label: "Button names are labels", helper: "The brief says button names are only labels, so each button should be tested" },
-    { name: "show_removed", label: "Recently removed entries", helper: "Under the notebook, pimlo sees the last 5 entries that left it, how and when" },
-    { name: "halve_keeps_start", label: "Halving keeps 2 votes", helper: "A stuck halving never lowers a notebook entry below the 2 votes it started with" },
-    { name: "facts_location", label: "Fact: location", helper: "The turn prompt states the area id and position, read from the game's memory" },
-    { name: "facts_player_marker", label: "Fact: which figure is pimlo", helper: "The turn prompt names the grid cell of the figure pimlo controls, and which way it faces" },
-    { name: "facts_entities", label: "Fact: entities", helper: "The turn prompt lists the entities the game keeps (for example party members) with their stats" },
-    { name: "facts_counters", label: "Fact: counters", helper: "The turn prompt states the counters the game keeps, such as money or a battle flag" },
-    { name: "facts_dwell", label: "Fact: time in this area", helper: "The turn prompt says how long pimlo has been in this area and which positions it stood on over its last 200 turns" },
-    { name: "facts_names", label: "Fact names", helper: "Names the game supplies (areas, entities, stats, counters) replace neutral ids such as \"area 38\" in the facts above" },
+    { name: "memory_diffs", group: "turn", label: "Memory changes", def: true,
+      helper: "The memory bytes that changed since the last turn." },
+    { name: "affordances", group: "turn", label: "Button effects", def: true,
+      helper: "What each press did on this screen before, and the buttons not tried there yet." },
+    { name: "goal_staleness", group: "turn", label: "Stale goal line", def: true, review: true,
+      helper: "After 3 stuck trips under one goal: how long it has held and how often it was stuck." },
+    { name: "movement_summary", group: "turn", label: "Movement summary", def: false, review: true,
+      helper: "How far the view scrolled, in grid cells, over the last 10 turns and since the goal was set." },
+    { name: "repeat_presses", group: "controls", label: "Repeat presses", def: true,
+      helper: "A press may repeat up to 16 times; it stops when the screen stops changing." },
+    { name: "button_labels_note", group: "controls", label: "Button names are labels", def: false, review: true,
+      helper: "The brief says button names are only labels, so each button should be tested." },
+    { name: "show_removed", group: "notebook", label: "Recently removed entries", def: false,
+      helper: "Under the notebook: the last 5 entries that left it, how and when." },
+    { name: "halve_keeps_start", group: "notebook", label: "Halving keeps 2 votes", def: false,
+      helper: "A stuck halving never lowers an entry below the 2 votes it started with." },
+    { name: "facts_location", group: "facts", label: "Location", def: false,
+      helper: "Area id and position." },
+    { name: "facts_player_marker", group: "facts", label: "Which figure is pimlo", def: false,
+      helper: "Grid cell of the figure pimlo controls, and which way it faces." },
+    { name: "facts_entities", group: "facts", label: "Entities", def: false,
+      helper: "The entities the game lists, with their stats." },
+    { name: "facts_counters", group: "facts", label: "Counters", def: false,
+      helper: "Counters the game keeps, such as a flag or an amount." },
+    { name: "facts_dwell", group: "facts", label: "Time in this area", def: false,
+      helper: "Turns in this area and the positions stood on over the last 200 turns." },
+    { name: "facts_names", group: "facts", label: "Use the game's names", def: false, child: true,
+      helper: "Names instead of neutral ids such as “area 38”, in the facts above." },
+  ];
+  const SETTING_GROUPS = [
+    { key: "turn", title: "Shown to pimlo each turn", desc: "Lines added to the turn prompt." },
+    { key: "controls", title: "Controls and brief", desc: "How presses work and what the brief says." },
+    { key: "notebook", title: "Notebook rules", desc: "How pimlo's notebook keeps and drops entries." },
+    { key: "facts", title: "Game facts", desc: "Plain facts the game integration reads from memory. All off by default: the aim is to need none." },
   ];
   const settingId = (name) => "set-" + name.replace(/_/g, "-");  // memory_diffs -> set-memory-diffs (unchanged id)
 
@@ -934,28 +1122,85 @@
   let settingSaving = false;
   let settingGen = 0;
 
+  function settingRow(entry) {
+    const id = settingId(entry.name);
+    const row = h("label", entry.child ? "xrow child" : "xrow");
+    row.setAttribute("for", id);
+    const nm = h("span", "nm");
+    nm.appendChild(h("span", "setting-name", entry.label));
+    const diff = h("span", "tag diff", "changed");
+    diff.id = id + "-diff";
+    diff.hidden = true;
+    nm.appendChild(diff);
+    if (entry.review) nm.appendChild(h("span", "tag review", "awaiting review"));
+    const why = h("span", "hp", entry.helper);
+    why.id = id + "-why";
+    const input = h("input");
+    input.type = "checkbox";
+    input.id = id;
+    input.setAttribute("role", "switch");
+    input.setAttribute("aria-describedby", why.id);
+    input.disabled = true;
+    const sw = h("span", "switch sw");
+    sw.setAttribute("aria-hidden", "true");
+    on(input, "change", (e) => setSetting(entry, e.target.checked));
+    row.append(nm, why, input, sw);
+    return row;
+  }
+
   function renderSettings() {
-    const box = clear($("run-settings"));
-    for (const entry of RUN_SETTINGS) {
-      const id = settingId(entry.name);
-      const why = h("span", "why", entry.helper);
-      why.id = id + "-why";
-      const text = h("span", "setting-text");
-      text.append(h("span", "setting-name", entry.label), why);
-      const input = h("input");
-      input.type = "checkbox";
-      input.id = id;
-      input.setAttribute("role", "switch");
-      input.setAttribute("aria-describedby", why.id);
-      input.disabled = true;
-      const label = h("label", "toggle setting");
-      label.setAttribute("for", id);
-      const sw = h("span", "switch");
-      sw.setAttribute("aria-hidden", "true");
-      label.append(text, input, sw);
-      on(input, "change", (e) => setSetting(entry, e.target.checked));
-      box.appendChild(label);
+    const box = $("run-settings");
+    if (!box) return;
+    clear(box);
+    for (const g of SETTING_GROUPS) {
+      const group = h("div", "xgroup");
+      group.dataset.group = g.key;
+      const hd = h("h3", "", g.title + " ");
+      const cnt = h("span", "cnt");
+      cnt.id = "xcnt-" + g.key;
+      hd.appendChild(cnt);
+      group.appendChild(hd);
+      group.appendChild(h("p", "gdesc", g.desc));
+      for (const entry of RUN_SETTINGS) if (entry.group === g.key) group.appendChild(settingRow(entry));
+      box.appendChild(group);
     }
+  }
+
+  // Counts for the Experiment header and each group. Only switches the service reports are counted.
+  function updateSettingCounts() {
+    const usable = (entry) => {
+      const cb = $(settingId(entry.name));
+      return cb && !cb.disabled ? cb : null;
+    };
+    let on = 0;
+    let changed = 0;
+    for (const entry of RUN_SETTINGS) {
+      const cb = usable(entry);
+      const diff = $(settingId(entry.name) + "-diff");
+      const differs = !!cb && cb.checked !== entry.def;
+      if (diff) diff.hidden = !differs;
+      if (cb && cb.checked) on++;
+      if (differs) changed++;
+    }
+    const none = RUN_SETTINGS.every((entry) => !usable(entry));
+    for (const g of SETTING_GROUPS) {
+      const el = $("xcnt-" + g.key);
+      if (!el) continue;
+      clear(el);
+      if (none) continue;
+      const entries = RUN_SETTINGS.filter((entry) => entry.group === g.key);
+      const groupOn = entries.filter((entry) => usable(entry) && usable(entry).checked).length;
+      el.appendChild(h("b", "", String(groupOn)));
+      el.appendChild(document.createTextNode(" / " + entries.length + " on"));
+    }
+    const xon = $("x-on");
+    const xchanged = $("x-changed");
+    const xcount = $("x-count");
+    if (xon) xon.textContent = none ? "" : on + " of " + RUN_SETTINGS.length + " on";
+    if (xchanged) {
+      xchanged.textContent = none ? "" : changed ? changed + " changed from default" : "all at defaults";
+    }
+    if (xcount) xcount.textContent = none ? "" : on + " / " + RUN_SETTINGS.length;
   }
 
   function syncSettings(st, gen) {
@@ -971,11 +1216,12 @@
       cb.checked = v;
       cb.disabled = false;
     }
+    updateSettingCounts();
   }
 
   async function setSetting(entry, value) {
     const cb = $(settingId(entry.name));
-    const all = RUN_SETTINGS.map((e) => $(settingId(e.name)));
+    const all = RUN_SETTINGS.map((e) => $(settingId(e.name))).filter(Boolean);
     settingSaving = true;
     settingGen++;
     for (const sw of all) sw.disabled = true; // one save at a time: the guard is shared
@@ -993,6 +1239,7 @@
       settingSaving = false;
       settingGen++;
       for (const sw of all) sw.disabled = false;
+      updateSettingCounts();
     }
   }
 
@@ -1183,6 +1430,7 @@
       } else {
         pgDoc = doc;
         renderProgress();
+        refreshTurnViews();
         // A new session count means a new run or service start: refresh the chart history.
         if (doc.totals && typeof doc.totals === "object" && doc.totals.sessions !== pgSessions) {
           const prev = pgSessions;
@@ -1213,6 +1461,54 @@
     pgHist = [];
     clear($("pg-body")).appendChild(emptyBlock("clock", "No progress yet",
       "The bot writes it within 10 s of playing."));
+    refreshTurnViews();
+  }
+
+  // Totals come from the progress doc, so every view that quotes them is redrawn together.
+  function refreshTurnViews() {
+    renderHeader();
+    renderPmini();
+    renderTurnCount();
+    renderTrail();
+  }
+
+  function progTotals() {
+    return pgDoc && pgDoc.totals && typeof pgDoc.totals === "object" ? pgDoc.totals : {};
+  }
+  function progressTurns() {
+    const n = progTotals().turns;
+    return typeof n === "number" ? n : null;
+  }
+
+  // Progress summary card on the Live page.
+  function renderPmini() {
+    const meta = $("pmini-meta");
+    const wrap = $("pmini-stats");
+    if (!meta || !wrap) return;
+    const t = progTotals();
+    const milestones = pgDoc ? objs(pgDoc.milestones) : [];
+    const areas = pgDoc ? objs(pgDoc.areas) : [];
+    const display = pgDoc ? objs(pgDoc.display) : [];
+    meta.textContent = display.slice(0, 2).map((d) => d.value)
+      .filter((v) => v !== null && v !== undefined && v !== "").join(" · ");
+
+    const tiles = [
+      ["Turns", num(t.turns), num(t.escalations) + " escalated"],
+      ["Stuck", num(t.stuck), typeof t.turn_failures === "number"
+        ? plural(t.turn_failures, "failure", "failures") : "—"],
+    ];
+    if (milestones.length) {
+      tiles.push(["Milestones", milestones.filter(isReached).length + " / " + milestones.length,
+        plural(areas.length, "area", "areas")]);
+    }
+    clear(wrap);
+    for (const [label, v, s] of tiles) {
+      const tile = h("div", "stat");
+      tile.appendChild(h("div", "label", label));
+      tile.appendChild(h("div", "v", v));
+      tile.appendChild(h("div", "s", s));
+      wrap.appendChild(tile);
+    }
   }
 
   function updateProgressAge() {
@@ -1815,26 +2111,37 @@
     }
   }
 
-  // ---------- tabs ----------
-  function tabButtons() {
-    return $$(".tab[data-tab]");
-  }
-  function visibleTabs() {
-    return tabButtons().filter((t) => !t.hasAttribute("hidden"));
-  }
-  let currentTab = "notebook";
+  // ---------- pages (router) ----------
+  // The URL hash is the route (#live, #notebook, ...). Any [data-tab] link is a nav item.
+  let currentTab = "live";
 
+  function setMore(open) {
+    const menu = $("more-menu");
+    const btn = $("tab-more");
+    if (!menu || !btn) return;
+    menu.hidden = !open;
+    btn.setAttribute("aria-expanded", String(open));
+  }
+
+  // The page is the hash: "#/name" (a bare "#name" from an old bookmark also works).
+  const pageFromHash = () => location.hash.replace(/^#\/?/, "");
+
+  // Quiet is true only for the page shown at startup, whose loads init() starts itself.
   function selectTab(name, quiet) {
-    const vis = visibleTabs();
-    if (!vis.some((t) => t.dataset.tab === name)) name = "notebook";
+    if (!PAGES.includes(name)) name = "live";
+    const changed = name !== currentTab;
     currentTab = name;
-    for (const t of tabButtons()) {
+    if (!quiet && changed) window.scrollTo(0, 0);
+    document.body.dataset.page = name;
+    for (const t of $$("[data-tab]")) {
       const on = t.dataset.tab === name;
       t.classList.toggle("on", on);
-      t.setAttribute("aria-selected", String(on));
-      t.tabIndex = on ? 0 : -1;
+      if (on) t.setAttribute("aria-current", "page");
+      else t.removeAttribute("aria-current");
     }
-    for (const p of $$("#bench .pane")) p.classList.toggle("on", p.id === "p-" + name);
+    const more = $("tab-more");
+    if (more) more.classList.toggle("on", MORE_PAGES.includes(name));
+    setMore(false);
     storeSet(TAB_KEY, name);
     if (name === "runs" && !quiet) {
       run("runs", true);
@@ -1844,6 +2151,17 @@
       loadPrompts().catch(report);
       run("lastturn", true);
     }
+    if (name === "progress") {
+      try { renderProgressChart(); } catch (e) { report(e); } // the chart measures its width
+    }
+    if (name === "live" || name === "steer") {
+      const box = $("chat-msgs");
+      if (box) {
+        box.scrollTop = box.scrollHeight;
+        hideNewer();
+      }
+    }
+    if (location.hash !== "#/" + name) history.replaceState(null, "", "#/" + name);
   }
 
   // ---------- ticker and timers ----------
@@ -1943,7 +2261,10 @@
       if (!menu.hidden && !menu.contains(e.target) && !btnMenu.contains(e.target)) setMenu(false);
     });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") setMenu(false);
+      if (e.key === "Escape") {
+        setMenu(false);
+        setMore(false);
+      }
     });
     on($("menu-turn"), "click", () => {
       setMenu(false);
@@ -1988,20 +2309,21 @@
       });
     }
 
-    // tabs
-    for (const t of tabButtons()) {
-      on(t, "click", () => selectTab(t.dataset.tab, false));
-      on(t, "keydown", (e) => {
-        if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-        const vis = visibleTabs();
-        const i = vis.indexOf(t);
-        if (i < 0) return;
-        const next = vis[(i + (e.key === "ArrowRight" ? 1 : vis.length - 1)) % vis.length];
-        e.preventDefault();
-        next.focus();
-        selectTab(next.dataset.tab, false);
+    // pages: nav links are plain hash links; the hash change does the routing
+    window.addEventListener("hashchange", () => selectTab(pageFromHash(), false));
+    const moreBtn = $("tab-more");
+    if (moreBtn) {
+      on(moreBtn, "click", (e) => {
+        e.stopPropagation();
+        setMore($("more-menu").hidden);
       });
     }
+    document.addEventListener("click", (e) => {
+      const menu = $("more-menu");
+      if (!menu || menu.hidden || menu.contains(e.target)) return;
+      if (moreBtn && moreBtn.contains(e.target)) return;
+      setMore(false);
+    });
 
     // prompts and context
     on($("pe-mode-edit"), "click", () => setMode("edit"));
@@ -2064,7 +2386,9 @@
     sizeComposer();
     bind();
     setMode("edit");
-    selectTab(storeGet(TAB_KEY) || "notebook", true);
+    const hashPage = pageFromHash();
+    selectTab(PAGES.includes(hashPage) ? hashPage : storeGet(TAB_KEY) || "live", true);
+    if (location.hash !== "#/" + currentTab) history.replaceState(null, "", "#/" + currentTab);
     loadModels("load").catch(report);
     run("loaded", true);
     loadGames(false);
