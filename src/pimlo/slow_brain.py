@@ -18,7 +18,8 @@ from pimlo.screens import Visit, prompt_line
 from pimlo.motion import MotionSummary, prompt_line as motion_line
 from pimlo.affordances import ActionStats, prompt_line as affordance_line
 from pimlo.brief import (player_brief, without_affordances, without_button_labels_note, without_game_facts,
-                         without_memory_diffs, without_movement_summary, without_repeat, without_show_removed)
+                         without_memory_diffs, without_movement_summary, without_press_outcomes, without_repeat,
+                         without_show_removed)
 from pimlo.buttons import Press
 from pimlo.game_facts import DwellSummary
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
@@ -117,6 +118,7 @@ class Turn:
     notebook: list[str]  # describe_op strings of the ops sent that turn
     goal: str = ""  # the notebook goal after this turn's ops
     repeats: tuple[str, ...] = ()  # repeat outcomes of this turn's presses (buttons.repeat_note), filled in at the next turn
+    press_outcomes: tuple[bool, ...] | None = None  # per press, in buttons order: did the screen change over it (GameLoop.outcome_log)? None = not known; filled in at the next turn
 
 
 @dataclass
@@ -166,12 +168,16 @@ class SlowDecision:
     finish_reason: str | None = None  # the server's finish_reason; "length" on a cut-off reply, None on other failures
 
 
-def _turn_line(t: Turn, texts: dict[str, str]) -> str:
+def _turn_line(t: Turn, texts: dict[str, str], press_outcomes: bool = False) -> str:
     def clip(s: str, n: int) -> str:
         return " ".join(s.split())[:n]  # one line per turn, whatever the model wrote
 
     changed = {True: "yes", False: "no", None: "not yet"}[t.screen_changed]
-    pressed = ", ".join(t.buttons) or "-"
+    marks = t.press_outcomes if press_outcomes and t.press_outcomes is not None and len(t.press_outcomes) == len(t.buttons) else None
+    if marks is None:
+        pressed = ", ".join(t.buttons) or "-"
+    else:  # run setting press_outcomes: each press with what it did to the screen
+        pressed = ", ".join(f"{b} ({'changed' if c else 'no change'})" for b, c in zip(t.buttons, marks)) or "-"
     if t.repeats:
         pressed += " (" + "; ".join(t.repeats) + ")"
     # old thought left out: the model copied it instead of reading the screen (docs/measurements/2026-11-thought-lag.md)
@@ -207,13 +213,14 @@ def _press_counts(turns: list[Turn], buttons: tuple[str, ...]) -> str:
 def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_diffs: bool = True,
                    affordances: bool = True, goal_staleness: bool = True,
                    movement_summary: bool = False, facts_on: frozenset[str] = frozenset(),
-                   show_removed: bool = False, facts_names: bool = False) -> list[str]:
+                   show_removed: bool = False, facts_names: bool = False, press_outcomes: bool = False) -> list[str]:
     """The turn prompt as up to three groups (operator, notebook, the rest), each joined by a blank line.
     memory_diffs=False leaves out the memory bytes that changed (an admin-page switch).
     affordances=False leaves out the "on this screen before" line (an admin-page switch).
     goal_staleness=False leaves out the "goal has not changed" line (an admin-page switch).
     movement_summary=True adds the view movement line (an admin-page switch).
     show_removed=True lists the last 5 entries that left the notebook, under it (an admin-page switch).
+    press_outcomes=True marks each press in the recent turns with whether the screen changed over it (an admin-page switch).
     facts_on: the fact keys whose run setting facts_<key> is on; their game facts (and the time-here line for "dwell") are shown as one block.
     facts_names: show the names the game supplies instead of neutral ids."""
     texts = prompts.defaults() if texts is None else texts
@@ -245,7 +252,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     nb_end = len(parts)
     if inp.recent_turns:
         recent = inp.recent_turns[-MAX_RECENT_TURNS:]
-        parts.append(prompts.fill(texts["turn_recent"], {"turns": "\n".join(_turn_line(t, texts) for t in recent)}))
+        parts.append(prompts.fill(texts["turn_recent"], {"turns": "\n".join(_turn_line(t, texts, press_outcomes) for t in recent)}))
         goal, goal_turns = inp.notebook.goal or "", 0
         for t in reversed(inp.recent_turns):
             if t.goal != goal:
@@ -497,6 +504,7 @@ class SlowBrain:
         goal_staleness = settings["goal_staleness"]
         movement_summary = settings["movement_summary"]
         show_removed = settings["show_removed"]
+        press_outcomes = settings["press_outcomes"]
         facts_on = game_facts.enabled(settings)
         facts_names = game_facts.names_on(settings)
         if not memory_diffs:
@@ -513,11 +521,13 @@ class SlowBrain:
             system = without_game_facts(system)
         if not show_removed:
             system = without_show_removed(system)
+        if not press_outcomes:
+            system = without_press_outcomes(system)
         if self.system is None:
             system = player_brief(inp.platform, system)
         sections = build_sections(inp, texts, memory_diffs, affordances, goal_staleness,
                                   movement_summary=movement_summary, facts_on=facts_on, show_removed=show_removed,
-                                  facts_names=facts_names)
+                                  facts_names=facts_names, press_outcomes=press_outcomes)
         text = "\n\n".join(sections)
         prompt = {"t": time.time(), "system": system, "user": text}
         png = grid_png(inp.obs.frame, every=inp.platform.grid_px)

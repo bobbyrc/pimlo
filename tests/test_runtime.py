@@ -378,3 +378,67 @@ def test_platform_memory_and_fps():
     assert dict(g.latest().memory) == {0x7E0000: 0, 0x7E0001: 1, 0x7E0002: 2, 0x7E0003: 3}
     assert g.platform.fps == 50.0
 
+
+class ButtonEmu(FakeEmu):
+    """The screen changes only on frames where A is held."""
+
+    def __init__(self):
+        super().__init__()
+        self.count = 0
+
+    def step(self, pressed=frozenset()):
+        super().step(pressed)
+        if "A" in pressed:
+            self.count += 1
+
+    def frame(self):
+        self._touch()
+        f = np.zeros((2, 2, 3), dtype=np.uint8)
+        f[0, 0, 0] = self.count % 256
+        return f
+
+
+def test_each_press_records_whether_the_screen_changed():
+    g = GameLoop(ButtonEmu(), realtime=False)
+    batch = g.submit([Press(frozenset({"A"}), 2, 0), Press(frozenset({"B"}), 2, 0), Press(frozenset({"A"}), 1, 3)], "slow")
+    assert batch == 1
+    g.start()
+    wait_until(lambda: len(g.outcome_log()) >= 3)
+    g.stop()
+    assert g.outcome_log() == [(1, True), (1, False), (1, True)]
+
+
+def test_submit_returns_increasing_batch_ids():
+    g = GameLoop(ButtonEmu(), realtime=False)
+    assert g.submit([Press(frozenset({"A"}), 1, 0)], "slow") == 1
+    assert g.submit([Press(frozenset({"B"}), 1, 0)], "slow") == 2
+    g.start()
+    wait_until(lambda: len(g.outcome_log()) >= 2)
+    g.stop()
+    assert g.outcome_log() == [(1, True), (2, False)]
+
+
+def test_repeated_press_counts_as_one_outcome():
+    g = GameLoop(ButtonEmu(), realtime=False)
+    g.submit([Press(frozenset({"A"}), 1, 0, repeat=3), Press(frozenset({"B"}), 1, 0, repeat=3)], "slow")
+    g.start()
+    wait_until(lambda: g.latest().frame_no >= 200)
+    g.stop()
+    assert g.outcome_log() == [(1, True), (1, False)]
+
+
+def test_last_press_outcome_waits_for_idle_frames():
+    g = GameLoop(ButtonEmu(), realtime=False)
+    g.submit([Press(frozenset({"B"}), 1, 0)], "slow")
+    g.start()
+    wait_until(lambda: g.outcome_log())
+    wait_until(lambda: g.latest().frame_no >= 1 + g.platform.repeat_settle)  # the log is written before the frame is published
+    g.stop()
+    assert g.outcome_log() == [(1, False)]
+
+
+def test_empty_submit_still_counts_a_batch():
+    g = GameLoop(ButtonEmu(), realtime=False)
+    assert g.submit([], "slow") == 1
+    assert g.submit([Press(frozenset({"A"}), 1, 0)], "slow") == 2
+

@@ -60,6 +60,23 @@ class FakeEmu:
 SETTLE_FRAMES = FakeEmu.platform.settle_frames  # 30 at 60 fps
 
 
+class ButtonEmu(FakeEmu):
+    """The screen changes only on frames where A is held."""
+    def __init__(self):
+        super().__init__()
+        self.count = 0
+
+    def step(self, pressed=frozenset()):
+        super().step(pressed)
+        if "A" in pressed:
+            self.count += 1
+
+    def frame(self):
+        f = np.zeros((2, 2, 3), dtype=np.uint8)
+        f[0, 0, 0] = self.count % 256
+        return f
+
+
 class FakeBrain:
     def __init__(self, presses=(), delay=0.0):
         self.presses, self.delay = list(presses), delay
@@ -1908,3 +1925,26 @@ def test_repeat_setting_off_runs_each_press_once(tmp_path):
     assert "repeat" not in kinds(tmp_path)
     assert emu.steps.count(frozenset({"UP"})) == 2  # hold 2, once
     assert [press.repeat for _, _, press in bot.loop.pressed_log()] == [1]
+
+
+def test_turn_start_reports_each_press_outcome_of_the_previous_turn(tmp_path):
+    brain = RecordingBrain([Press(frozenset({"A"}), 2, 0), Press(frozenset({"B"}), 2, 0)])
+    bot = Bot(ButtonEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 3)
+    stop_join(bot, t)
+    starts = [e for e in events(tmp_path) if e["kind"] == "turn_start"]
+    assert starts[0]["press_outcomes"] is None
+    assert starts[1]["press_outcomes"] == [True, False]
+    assert starts[2]["press_outcomes"] == [True, False]
+    assert brain.inputs[1].recent_turns[-1].press_outcomes == (True, False)
+
+
+def test_turn_without_presses_has_no_press_outcomes(tmp_path):
+    brain = RecordingBrain([])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2)
+    stop_join(bot, t)
+    assert all(e["press_outcomes"] is None for e in events(tmp_path) if e["kind"] == "turn_start")
+    assert brain.inputs[1].recent_turns[-1].press_outcomes is None

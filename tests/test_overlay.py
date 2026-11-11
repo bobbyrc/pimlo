@@ -108,6 +108,14 @@ def test_discarded_turn_after_resume_clears_thinking(tmp_path):
     assert s.status == ""
 
 
+def test_turn_start_with_press_outcomes_is_read_like_any_turn_start(tmp_path):
+    ev = tmp_path / "events.jsonl"
+    _ev(ev, {"t": 100.0, "kind": "turn_start", "model": "m", "escalated": False, "press_outcomes": [True, False]})
+    assert EventFollower(tmp_path).poll(now=101.0).thinking_since == 100.0
+    _ev(ev, {"t": 200.0, "kind": "turn_start", "model": "m", "escalated": False, "press_outcomes": None})
+    assert EventFollower(tmp_path).poll(now=201.0).thinking_since == 200.0
+
+
 def test_resume_without_pause_events_keeps_thinking(tmp_path):
     ev = tmp_path / "events.jsonl"
     _ev(ev, {"t": 100.0, "kind": "turn_start"}, {"t": 101.0, "kind": "resumed_play"})

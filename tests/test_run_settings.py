@@ -7,7 +7,7 @@ from pimlo.run_settings import DEFAULTS, load, save
 
 DEFAULT = {"memory_diffs": True, "affordances": True, "goal_staleness": True,
            "repeat_presses": True,
-           "movement_summary": False, "button_labels_note": False,
+           "movement_summary": False, "press_outcomes": False, "button_labels_note": False,
            "show_removed": False, "halve_keeps_start": False,
            "facts_location": False, "facts_player_marker": False, "facts_entities": False,
            "facts_counters": False, "facts_dwell": False, "facts_names": False}
@@ -107,6 +107,14 @@ def test_movement_summary_defaults_off_and_round_trips(tmp_path):
     assert load(tmp_path) == {**DEFAULT, "movement_summary": True}
     assert json.loads((tmp_path / "settings.json").read_text()) == {**DEFAULT, "movement_summary": True}
     assert save(tmp_path, "movement_summary", False) == DEFAULT
+
+
+def test_press_outcomes_defaults_off_and_round_trips(tmp_path):
+    assert load(None)["press_outcomes"] is False
+    assert save(tmp_path, "press_outcomes", True) == {**DEFAULT, "press_outcomes": True}
+    assert load(tmp_path) == {**DEFAULT, "press_outcomes": True}
+    assert json.loads((tmp_path / "settings.json").read_text()) == {**DEFAULT, "press_outcomes": True}
+    assert save(tmp_path, "press_outcomes", False) == DEFAULT
 
 
 def test_show_removed_and_halve_keeps_start_default_off_and_round_trip(tmp_path):
