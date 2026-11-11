@@ -1,0 +1,5 @@
+{
+  "model": "qwen3.8-27b",
+  "notes": "Load settings only; no sampling, so requests get the server's defaults, as in the measured runs (docs/measurements/2026-11-model-scout.md, section 0.1: the new models had no sampling profile). Context 16384, as loaded for the measurements (`lms load qwen3.8-27b --context-length 16384 --gpu max -y`, section 0.3), like gemma: the largest escalated prompt plus reply across all runs was 6,098 tokens (docs/measurements/2026-11-aspen-memory.md, F4). Full GPU offload cannot be sent: LM Studio's load API has no offload field (HTTP 400 unrecognized_keys); it comes from the per-model default config on the server (deploy/aspen/README.md). The measurements ran with all layers on the GPU.",
+  "load": {"context_length": 16384}
+}
