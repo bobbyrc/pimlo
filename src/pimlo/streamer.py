@@ -238,7 +238,7 @@ class _Streamer:
 
                 if now - last_poll >= POLL_EVERY_S:
                     last_poll = now
-                    state = follower.poll(time.time())
+                    state = follower.poll(time.time(), frame)
                     # uptime_s moves every poll, so compare it at whole seconds only
                     key = replace(state, uptime_s=float(int(state.uptime_s)))
                     thinking_due = state.thinking_since is not None and now - last_render >= 1.0

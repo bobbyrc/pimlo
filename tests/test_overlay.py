@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from pimlo.overlay import (CX0, CX1, FONTS, GAME_BOX, H, PROG_Y0, SURFACE, W,
+from pimlo.overlay import (FONTS, GAME_BOX, H, SURFACE, W, X0, X1,
                            EventFollower, OverlayState, Toast, _rgb, _toast, _wrap, compose, render_panels)
 
 
@@ -180,13 +180,13 @@ def test_render_full_state_with_thumbnail():
     assert panels.shape == (H, W, 3)
 
 
-def test_compose_scales_frame_x7_into_box():
+def test_compose_scales_frame_x6_into_box():
     rng = np.random.default_rng(0)
     frame = rng.integers(0, 256, (144, 160, 3), dtype=np.uint8)
     panels = np.zeros((H, W, 3), np.uint8)
     out = compose(panels, frame)
     x, y, w, h = GAME_BOX
-    assert np.array_equal(out[y + 7 * 3, x + 7 * 3], frame[3, 3])
+    assert np.array_equal(out[y + 6 * 3, x + 6 * 3], frame[3, 3])
     assert np.array_equal(out[y + h - 1, x + w - 1], frame[143, 159])  # 160x144 fills the box exactly
     assert np.array_equal(out[y + h // 2, x + w // 2], frame[72, 80])
     assert not panels.any()  # the input is not modified
@@ -255,12 +255,11 @@ def test_run_json_missing_or_malformed_does_not_raise(tmp_path):
     assert f.poll(now=0.0).run_name is None
 
 
-def test_run_name_shows_in_progress_area_only():
+def test_run_name_is_not_drawn_in_the_stream_layout():
     base = OverlayState(uptime_s=5.0, decisions=2)
     named = render_panels(OverlayState(**{**base.__dict__, "run_name": "Red"}), 0.0, None)
     plain = render_panels(base, 0.0, None)
-    assert not np.array_equal(named[PROG_Y0:1020, CX0:CX1], plain[PROG_Y0:1020, CX0:CX1])
-    assert np.array_equal(named[:PROG_Y0, :], plain[:PROG_Y0, :])  # everything above the progress area unchanged
+    assert np.array_equal(named, plain)
 
 
 def test_long_run_name_and_status_render_without_error():
@@ -527,3 +526,29 @@ def test_turn_ttft_and_finish_reason_do_not_change_the_view(tmp_path):
     s = EventFollower(with_timing).poll(now=1100.0)
     assert s == EventFollower(plain).poll(now=1100.0)
     assert s.last_latency_s == 4.0
+
+
+def test_poll_keeps_a_thumbnail_of_a_new_screen_on_the_bus(tmp_path):
+    frame = np.random.default_rng(1).integers(0, 256, (144, 160, 3), dtype=np.uint8)
+    _ev(tmp_path / "events.jsonl",
+        {"t": 999.0, "kind": "turn_start", "model": "m", "escalated": False, "screen_new": True})
+    s = EventFollower(tmp_path).poll(now=1000.0, frame=frame)
+    assert len(s.journey) == 1
+    assert Path(s.journey[0]).parent == tmp_path / "journey" and Path(s.journey[0]).exists()
+
+
+def test_poll_skips_a_screen_new_replayed_from_long_ago(tmp_path):
+    frame = np.random.default_rng(1).integers(0, 256, (144, 160, 3), dtype=np.uint8)
+    _ev(tmp_path / "events.jsonl",
+        {"t": -2600.0, "kind": "turn_start", "model": "m", "escalated": False, "screen_new": True})
+    f = EventFollower(tmp_path)
+    assert f.poll(now=1000.0, frame=frame).journey == ()
+    assert not (tmp_path / "journey").exists()
+
+
+def test_poll_without_a_frame_or_with_a_bad_one_keeps_nothing(tmp_path):
+    _ev(tmp_path / "events.jsonl",
+        {"t": 999.0, "kind": "turn_start", "model": "m", "escalated": False, "screen_new": True})
+    f = EventFollower(tmp_path)
+    assert f.poll(now=1000.0).journey == ()
+    assert f.poll(now=1001.0, frame="not a frame").journey == ()
