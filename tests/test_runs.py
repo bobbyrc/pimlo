@@ -418,6 +418,18 @@ def test_find_game_uses_the_integration_roots(tmp_path, monkeypatch):
     assert find_game("Nope-Genesis", tmp_path / "roms") is None
 
 
+def test_find_game_falls_back_to_an_id_that_differs_only_in_case(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    monkeypatch.setattr(runs, "game_roots", lambda: [root])
+    make_integration(root / "x", "FooIi-Genesis", sha="ab" * 20)
+    make_integration(root / "y", "Bar-Genesis", sha="cd" * 20)
+    make_integration(root / "z", "BAR-Genesis", sha="ef" * 20)
+    assert find_game("FooII-Genesis", tmp_path / "roms").id == "FooIi-Genesis"
+    assert find_game("Bar-Genesis", tmp_path / "roms").integration_dir == root / "y" / "Bar-Genesis"  # exact wins
+    assert find_game("BAR-Genesis", tmp_path / "roms").integration_dir == root / "z" / "BAR-Genesis"
+    assert find_game("Baz-Genesis", tmp_path / "roms") is None
+
+
 def test_game_roots_include_bundled_data():
     assert game_roots()[1].name == "data"
     assert (game_roots()[1] / "stable" / "Airstriker-Genesis-v0" / "rom.sha").exists()

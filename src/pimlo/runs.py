@@ -11,6 +11,7 @@ import os
 import re
 import time
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -139,9 +140,19 @@ def game_roots() -> list[Path]:
     return [Path(__file__).parent / "games", Path(stable_retro.__file__).parent / "data", generated_root()]
 
 
+def match_game(games: Iterable[Game], game_id: str) -> Game | None:
+    """The game with this id, else the one whose id differs only in case. A generated integration's id comes from
+    the ROM file name, so a run made under an integration folder that was later deleted keeps its game when the
+    generated one differs only in case; run.json is never rewritten. The generator never makes two ids that differ
+    only in case, so the fallback is unambiguous among generated ones."""
+    games = list(games)
+    return (next((g for g in games if g.id == game_id), None)
+            or next((g for g in games if g.id.lower() == game_id.lower()), None))
+
+
 def find_game(game_id: str, roms_dir: Path) -> Game | None:
-    """The game with this id from the integration roots, or None when no integration folder has that name."""
-    return next((g for g in list_games(roms_dir, game_roots()) if g.id == game_id), None)
+    """The game with this id (else one whose id differs only in case, `match_game`) from the integration roots, or None."""
+    return match_game(list_games(roms_dir, game_roots()), game_id)
 
 
 def _check_name(name: str) -> None:
