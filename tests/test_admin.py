@@ -408,6 +408,16 @@ def test_say_forwards_text_and_rejects_bad_args(make_server, run_dir):
     assert ctl.commands == [("say", {"text": "hi"})]
 
 
+def test_command_the_controller_cannot_take_is_503_with_the_reason(make_server, run_dir):
+    class Stopping(FakeController):
+        def command(self, name, **args):
+            raise admin.Unavailable("pimlo is stopping")
+
+    base = make_server(Stopping(run_dir))
+    status, _, body = post_json(base, "/command", {"name": "pause", "args": {}})
+    assert status == 503 and json.loads(body)["error"] == "pimlo is stopping"
+
+
 def test_chat_endpoint_tails_operator_log(make_server, run_dir):
     base = make_server(FakeController(run_dir))
     assert json.loads(request(base + "/chat")[2]) == []  # no log yet

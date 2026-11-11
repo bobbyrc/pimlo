@@ -48,6 +48,10 @@ CHAT_MAX_CHARS = 1000
 MAX_PENDING, MAX_PER_TURN, MAX_CARRIES = 20, 5, 3  # operator queue: total, per turn, failed turns before history
 
 
+class BotStopped(Exception):
+    """A command sent after the bot stopped: nothing would apply it."""
+
+
 def _fmt(press, source: str) -> str:
     return f"{describe(press)} ({source})"
 
@@ -93,6 +97,7 @@ class Bot:
         self._turn_now = False
         self._started_t = time.time()
         self._stop = threading.Event()
+        self._cmd_lock = threading.Lock()  # a command is either queued before the stop, and applied, or refused
         self._started = False
         # turn state
         self._turn_future: Future | None = None
@@ -134,16 +139,21 @@ class Bot:
 
     # -- public ---------------------------------------------------------------------------
     def stop(self) -> None:
-        self._stop.set()
+        with self._cmd_lock:
+            self._stop.set()
 
     def command(self, name: str, **args) -> None:
-        """Thread-safe; applied at the top of the next tick."""
-        self._cmds.put((name, args))
+        """Thread-safe; applied at the top of the next tick. Raises BotStopped once the bot has stopped."""
+        with self._cmd_lock:
+            if self._stop.is_set():
+                raise BotStopped("pimlo is stopping (a restart or run switch is under way); try again in a few seconds")
+            self._cmds.put((name, args))
 
     def status(self) -> dict:
         s = getattr(self.slow_brain, "settings", None)
         return {
-            "frame_no": self._last_frame_no, "paused": self._paused, "turn_in_flight": self._turn_future is not None,
+            "frame_no": self._last_frame_no, "paused": self._paused, "stopping": self._stop.is_set(),
+            "turn_in_flight": self._turn_future is not None,
             "fails": self._fails, "slow_model": getattr(s, "slow_model", None),
             "escalation_model": getattr(s, "escalation_model", None),
             "fast_enabled": self.fast_loop is not None, "started_t": self._started_t,
@@ -184,7 +194,11 @@ class Bot:
             self._event_quiet("fatal", error=repr(e), traceback=traceback.format_exc())
             raise
         finally:
-            self._stop.set()
+            self.stop()
+            try:
+                self._apply_commands()  # accepted before the stop: apply them, so e.g. a pause survives the restart
+            except OSError:
+                pass  # must not replace the exception that is propagating
             if self._started and not died and self.loop.alive():
                 self._snapshot()
             try:

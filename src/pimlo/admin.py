@@ -31,7 +31,7 @@ from pimlo.progress import F_TURNS, event_kind, upgrade_progress, upgrade_sample
 
 
 class Controller(Protocol):
-    def command(self, name: str, **args) -> None: ...
+    def command(self, name: str, **args) -> None: ...  # raises Unavailable when it cannot take commands now
     def status(self) -> dict: ...
     def latest_frame(self) -> np.ndarray | None: ...
     def restart_stream(self) -> None: ...
@@ -175,6 +175,10 @@ def _progress_history(path: Path, n: int) -> list[dict]:
     if len(samples) > n:
         samples = [samples[round(i * (len(samples) - 1) / (n - 1))] for i in range(n)]
     return samples
+
+
+class Unavailable(Exception):
+    """The controller cannot take this request now; answered 503 with the message."""
 
 
 class _Reject(Exception):
@@ -462,10 +466,14 @@ class _Handler(BaseHTTPRequestHandler):
                 if ids and v not in ids:
                     self._json(400, {"error": f"unknown model {v}"})
                     return
-        if name == "restart_stream":
-            ctl.restart_stream()
-        else:
-            ctl.command(name, **args)
+        try:
+            if name == "restart_stream":
+                ctl.restart_stream()
+            else:
+                ctl.command(name, **args)
+        except Unavailable as e:
+            self._json(503, {"error": str(e)})
+            return
         self._json(200, {"ok": True})
 
     def _fields_ok(self, body: Any, fields: tuple[str, ...]) -> bool:

@@ -87,13 +87,18 @@ class Service:
 
     def command(self, name: str, **args) -> None:
         if name == "set_models" and self.models is not None:
+            if self.bot.status().get("stopping"):  # the process is exiting: the switch worker would never apply it
+                raise admin.Unavailable("pimlo is stopping (a restart or run switch is under way); try again in a few seconds")
             self._switches.put(dict(args))
             with self._switch_lock:
                 if self._switch_worker is None:
                     self._switch_worker = threading.Thread(target=self._switch_loop, daemon=True)
                     self._switch_worker.start()
             return
-        self.bot.command(name, **args)
+        try:
+            self.bot.command(name, **args)
+        except botmod.BotStopped as e:
+            raise admin.Unavailable(str(e)) from None
 
     def _switch_loop(self) -> None:
         while True:  # one switch at a time, in the order they arrived

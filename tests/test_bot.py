@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 from pimlo.affordances import Affordances
-from pimlo.bot import Bot, _fmt
+from pimlo.bot import Bot, BotStopped, _fmt
 from pimlo import run_settings
 from pimlo.buttons import Press, repeat_note
 from pimlo.fast_brain import FastQuestion
@@ -554,6 +554,27 @@ def test_pause_survives_a_restart(tmp_path):
     assert not (tmp_path / "paused").exists()
     stop_join(bot2, t2)
     assert kinds(tmp_path).count("paused") == 2  # the pause, and the restart that kept it
+
+
+def test_command_after_stop_is_refused_not_lost(tmp_path):
+    # The admin keeps answering while a stopping process shuts down; a command then must not vanish.
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False, turn_every_s=1e9)
+    t = run_bg(bot)
+    wait_until(lambda: bot.loop.latest().frame_no > 10)
+    stop_join(bot, t)
+    assert bot.status()["stopping"]
+    with pytest.raises(BotStopped):
+        bot.command("pause")
+    assert not (tmp_path / "paused").exists()
+
+
+def test_command_queued_before_stop_is_applied_on_the_way_out(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False, turn_every_s=1e9)
+    bot.command("pause")
+    bot.stop()  # stops before the loop's first tick could drain the queue
+    bot.run(None)
+    assert (tmp_path / "paused").exists()
+    assert "command" in kinds(tmp_path) and "paused" in kinds(tmp_path)
 
 
 def test_turn_now_triggers_turn(tmp_path):
