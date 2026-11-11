@@ -574,7 +574,8 @@ class Bot:
             t=p["t"], model=d.model or None, escalated=self._turn_escalated, system=p["system"],
             user=p["user"], frame=self._turn_frame, answer=getattr(d, "answer", None),
             latency_s=d.latency_s, prompt_tokens=d.prompt_tokens,
-            completion_tokens=d.completion_tokens, error=error)
+            completion_tokens=d.completion_tokens, error=error,
+            ttft_s=getattr(d, "ttft_s", None), finish_reason=getattr(d, "finish_reason", None))
         if err:
             self._event_quiet("history_failed", error=err)
 
@@ -634,7 +635,9 @@ class Bot:
             self._event("reply", text=reply)
         self._event("turn", thought=d.thought, presses=len(d.presses),
                     buttons=buttons, expect=d.expect, notebook_ops=notebook_ops, ops=len(d.ops), model=d.model,
-                    latency_s=d.latency_s, prompt_tokens=d.prompt_tokens, completion_tokens=d.completion_tokens,
+                    latency_s=d.latency_s, ttft_s=getattr(d, "ttft_s", None),
+                    finish_reason=getattr(d, "finish_reason", None),
+                    prompt_tokens=d.prompt_tokens, completion_tokens=d.completion_tokens,
                     problems=self._feedback, escalated=self._turn_escalated, goal=self.notebook.goal or None)
 
     def _fail(self, error: str) -> None:

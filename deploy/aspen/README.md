@@ -30,6 +30,8 @@ The `lms` CLI cannot create tokens.
 - Server: `http-server-config.json` has `autoStartOnLaunch: true`, port 1234, interface 0.0.0.0, JIT loading on.
 - NOT verified: that LM Studio itself launches at login (no LaunchAgent/Daemon exists for it; the login-items
   query timed out). Check in LM Studio settings that "Launch on login" is on. The owner will test a reboot.
+- pimlo reloads the models its roles use itself when it next starts or switches models; until then the first
+  request JIT-loads them.
 
 ## Measured (from hyperion over the LAN, image + JSON schema, 313 prompt tokens, 140-262 completion tokens)
 - Image round trips: 6.7 s, 5.9 s, 10.0 s.
@@ -78,7 +80,15 @@ Remove: `launchctl bootout gui/$(id -u)/com.bcraig.lmstudio-log-cleanup` and del
 
 # Slow and escalation models: keep both loaded (2026-11-10)
 
-pimlo never loads or unloads models. A request that names a model that is not loaded makes LM Studio load it
+pimlo now loads and unloads these models itself, through LM Studio's REST endpoints `GET /api/v1/models`,
+`POST /api/v1/models/load` and `POST /api/v1/models/unload`, at startup and on every model switch, with the
+context length from `src/pimlo/model_profiles/`. The `lms` commands below are the fallback, for when pimlo
+cannot reach the API or a model must be loaded by hand. pimlo leaves models it did not load alone unless
+`PIMLO_LMSTUDIO_UNLOAD_UNKNOWN=1` is set in pimlo's environment on apple. The REST load cannot set GPU offload,
+so keep the per-model default configs below; after the first pimlo load of Ornith, check `--n-gpu-layers`
+with the command given further down.
+
+Until 2026-11-10 pimlo never loaded or unloaded models. A request that names a model that is not loaded makes LM Studio load it
 "just in time" (JIT), and the setting `developer.unloadPreviousJITModelOnLoad` (on) then unloads the previously
 JIT-loaded model. With the slow and the escalation model both JIT-loaded, each of the two escalations measured unloaded one and reloaded the other (the next Ornith turn took 34.6 s and 31.9 s instead of 7.7 s), and a JIT load chose its own GPU offload: Ornith got 12 GPU layers while both Bonsai models were resident and 32 after they were unloaded (how LM Studio chooses is not known). Measurements:
 `docs/measurements/2026-11-aspen-memory.md`.
@@ -109,7 +119,8 @@ Per-model default configs (the files the LM Studio GUI writes), under
 NOT verified: that a JIT load honours the `offloadRatio` key (the explicit loads above pass `--gpu max`, which
 overrides it). After the next LM Studio restart, check the `--n-gpu-layers` flag before relying on it.
 
-When the owner switches the slow model, load the new one explicitly with the same pattern and unload the old one.
+When the owner switches the slow model, pimlo loads the new one and unloads the old one itself; load it by hand
+with the same pattern only as a fallback.
 
 # Memory pressure and swap alerts
 

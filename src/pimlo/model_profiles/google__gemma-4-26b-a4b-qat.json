@@ -1,0 +1,5 @@
+{
+  "model": "google/gemma-4-26b-a4b-qat",
+  "notes": "Load settings only; no sampling, so requests get the server's defaults (PR #45). Context 16384: the largest escalated prompt plus reply across all runs was 6,098 tokens (docs/measurements/2026-11-aspen-memory.md, F4).",
+  "load": {"context_length": 16384}
+}

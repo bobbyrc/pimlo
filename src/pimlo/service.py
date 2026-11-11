@@ -18,7 +18,7 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-from pimlo import admin, bot as botmod, prompts, run_settings
+from pimlo import admin, bot as botmod, lmstudio, prompts, run_settings
 from pimlo.audiobus import AudioBus
 from pimlo.config import load_settings
 from pimlo.framebus import FrameBus
@@ -35,6 +35,8 @@ STALL_CHECK_S, STALL_GRACE_S, STALL_AFTER_S = 5.0, 60.0, 30.0
 # BOT_STALL_AFTER_S (after BOT_STALL_GRACE_S from start), exit so the watchdog restarts the service.
 BOT_CHECK_S, BOT_STALL_GRACE_S, BOT_STALL_AFTER_S = 5.0, 120.0, 30.0
 TERMINATE_WAIT_S = 12  # longer than the streamer's own 5 s wait for ffmpeg, so ffmpeg is not orphaned
+MODELS_POLL_S = 60.0  # how often the loaded-models list is re-read from LM Studio
+SWITCH_APPLY_WAIT_S = 10.0  # how long a model switch waits for the bot to apply it
 _EXIT = os._exit
 
 
@@ -68,16 +70,64 @@ def _get_data(url: str, key: str | None) -> list[dict]:
 class Service:
     """Implements admin.Controller."""
 
-    def __init__(self, bot, settings, run_dir: Path, encoder: str, store: RunStore | None = None, run=None):
+    def __init__(self, bot, settings, run_dir: Path, encoder: str, store: RunStore | None = None, run=None,
+                 models: lmstudio.ModelManager | None = None):
         self.bot, self.settings, self.run_dir, self.encoder = bot, settings, run_dir, encoder
         self.store, self.run = store, run  # both None with --run-dir: runs are ignored
+        self.models = models  # None: LM Studio model management is off
         self.exit_code = 0
         self.stream_restarts = 0
         self._proc: subprocess.Popen | None = None
         self._stopping = threading.Event()
+        self._switch_lock = threading.Lock()
+        self._switch_thread: threading.Thread | None = None
 
     def command(self, name: str, **args) -> None:
+        if name == "set_models" and self.models is not None:
+            self._switch_thread = threading.Thread(target=self._switch_models, args=(dict(args),), daemon=True)
+            self._switch_thread.start()
+            return
         self.bot.command(name, **args)
+
+    def _switch_models(self, args: dict) -> None:
+        """Load the new models, hand them to the bot, then unload what no role uses once no turn runs on it."""
+        with self._switch_lock:
+            try:
+                st = self.bot.status()
+                slow = args.get("slow") or st.get("slow_model")
+                esc = args.get("escalation") or st.get("escalation_model")
+                wanted = [m for m in (slow, esc) if m]
+                self.models.ensure(wanted)  # a failure is logged as models_load_failed; the bot then uses JIT
+                self.bot.command("set_models", **args)
+                deadline = time.monotonic() + SWITCH_APPLY_WAIT_S
+                while time.monotonic() < deadline:  # the bot applies commands at its next tick
+                    st = self.bot.status()
+                    if st.get("slow_model") == slow and st.get("escalation_model") == esc:
+                        break
+                    time.sleep(0.05)
+                deadline = time.monotonic() + self.settings.planner_timeout_s + 10
+                while self.bot.status().get("turn_in_flight") and time.monotonic() < deadline:
+                    time.sleep(0.2)  # unloading a model under a running turn fails that turn
+                self.models.prune(wanted)
+            except Exception as e:  # a background thread: report it, never die silently
+                log.exception("model_switch_failed")
+                self.bot._event_quiet("models_load_failed", model=None, error=repr(e))
+
+    def model_state(self) -> dict:
+        if self.models is None:
+            return {"loaded": [], "last": None, "error": "model management is off", "checked_t": None,
+                    "unload_unknown": False}
+        return self.models.snapshot()
+
+    def start_model_watch(self) -> None:
+        if self.models is None:
+            return
+
+        def watch():
+            while not self._stopping.wait(MODELS_POLL_S):
+                self.models.refresh()
+
+        threading.Thread(target=watch, daemon=True).start()
 
     def status(self) -> dict:
         p = self._proc
@@ -309,8 +359,15 @@ def main(argv: list[str] | None = None, ready: Callable[[Service, object], None]
     abus = AudioBus(run_dir / "audio.bin", create=True, rate=int(emu.audio_rate))
     bot = botmod.Bot(emu, brain, fast_loop, run_dir, realtime=not args.fast, frame_sink=bus.write,
                      audio_sink=abus.write, progress_probe=probe)
-    svc = Service(bot, s, run_dir, args.encoder, store, run)
+    models = lmstudio.ModelManager(s.planner_url, s.bonsai_server_api_key, s.data_dir / "lmstudio_loaded.json",
+                                   unload_unknown=s.lmstudio_unload_unknown, on_event=bot._event_quiet)
+    # before the first turn, so no turn runs against a half-loaded model; on failure turns use LM Studio's JIT load
+    errors = models.reconcile([s.slow_model, s.escalation_model])
+    if errors:
+        log.warning("model loading: %s", "; ".join(errors))
+    svc = Service(bot, s, run_dir, args.encoder, store, run, models=models)
     server = admin.serve(svc, "0.0.0.0", args.port, s.admin_hosts)
+    svc.start_model_watch()
     if not args.no_stream:
         svc.start_monitor()
     watch_stop = threading.Event()

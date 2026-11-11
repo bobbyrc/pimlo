@@ -14,7 +14,7 @@
     operator: ["operator", "reply", "operator_dropped", "operator_undeliverable"],
     stuck: ["stuck", "notebook_drop"],
     lifecycle: ["start", "resume", "snapshot", "fatal", "command", "command_failed",
-      "paused", "resumed_play", "run_switch", "setting"],
+      "paused", "resumed_play", "run_switch", "setting", "models_loaded", "models_load_failed"],
   };
   const ROLE_BASE = {
     slow: "Every turn.",
@@ -698,7 +698,8 @@
         const buttons = Array.isArray(e.buttons) ? e.buttons.join(", ") : "";
         sum.textContent = buttons + " — “" + trunc(e.thought || "", 140) + "”";
         const latency = typeof e.latency_s === "number" ? e.latency_s.toFixed(1) + " s" : "";
-        const meta = [shortModel(e.model), latency].filter(Boolean).join(" · ");
+        const ttft = typeof e.ttft_s === "number" ? "first token " + e.ttft_s.toFixed(1) + " s" : "";
+        const meta = [shortModel(e.model), latency, ttft].filter(Boolean).join(" · ");
         if (meta) sum.appendChild(h("span", "muted", " " + meta));
         break;
       }
@@ -721,6 +722,21 @@
         break;
       case "notebook_drop":
         sum.textContent = "dropped " + (Array.isArray(e.ids) ? e.ids.join(", ") : "");
+        break;
+      case "models_loaded": {
+        const models = Array.isArray(e.models) ? e.models : [];
+        const loaded = Array.isArray(e.loaded) ? e.loaded : [];
+        const unloaded = Array.isArray(e.unloaded) ? e.unloaded : [];
+        let text = models.length
+          ? models.map((m) => shortModel(m.model) + " (" + (m.context_length ?? "?") + ")").join(", ")
+          : "none loaded";
+        if (loaded.length) text += " · loaded " + loaded.join(", ");
+        if (unloaded.length) text += " · unloaded " + unloaded.join(", ");
+        sum.textContent = text;
+        break;
+      }
+      case "models_load_failed":
+        sum.textContent = (e.model ? e.model + ": " : "") + (e.error || "");
         break;
       default: {
         const rest = Object.assign({}, e);
@@ -798,6 +814,7 @@
         }
       }
       updateModels();
+      run("loaded", true);
     } finally {
       if (mode === "refresh") {
         btn.disabled = false;
@@ -846,6 +863,50 @@
       }
     }
     if (changed) updateModels();
+  }
+
+  // ---------- loaded models on the server (GET /models/loaded) ----------
+  function renderLoaded(state) {
+    let box = $("models-loaded");
+    if (!box) {
+      box = h("div", "role");
+      box.id = "models-loaded";
+      $("run-settings").parentNode.insertBefore(box, $("run-settings"));
+    }
+    clear(box);
+    const head = h("div", "rl");
+    head.appendChild(h("span", null, "Loaded on the server"));
+    head.appendChild(h("span", "badge", state.unload_unknown ? "unloads any unused" : "unloads only its own"));
+    box.appendChild(head);
+    if (state.error) box.appendChild(h("span", "why", "LM Studio: " + state.error));
+    const loaded = Array.isArray(state.loaded) ? state.loaded : [];
+    if (!loaded.length) box.appendChild(h("span", "why", "No models loaded"));
+    for (const x of loaded) {
+      const row = h("div", "rl");
+      row.appendChild(h("span", null, shortModel(x.model)));
+      const right = h("span", null);
+      right.appendChild(h("span", "muted", "ctx " + (x.context_length ?? "?")));
+      right.appendChild(document.createTextNode(" "));
+      const badge = x.status === "loading" ? h("span", "badge amber", "loading")
+        : x.by_pimlo ? h("span", "badge teal", "loaded by pimlo")
+        : h("span", "badge", "loaded");
+      right.appendChild(badge);
+      row.appendChild(right);
+      box.appendChild(row);
+    }
+    const last = state.last;
+    if (last) {
+      let text;
+      if (!last.ok) text = "Last: " + last.action + " of " + last.model + " failed: " + trunc(last.error, 160);
+      else if (last.action === "load") {
+        text = "Last: loaded " + last.model + (typeof last.seconds === "number" ? " in " + last.seconds.toFixed(1) + " s" : "");
+      } else text = "Last: unloaded " + last.instance_id;
+      box.appendChild(h("span", "why", text + " · " + ago(last.t)));
+    }
+  }
+
+  async function pollLoaded() {
+    renderLoaded(await api("/models/loaded"));
   }
 
   // ---------- run settings ----------
@@ -1800,6 +1861,7 @@
     progresshist: pollProgressHistory,
     runs: pollRuns,
     lastturn: pollLastTurn,
+    loaded: pollLoaded,
   };
 
   function startTimers() {
@@ -1809,6 +1871,7 @@
     setInterval(() => run("notebook"), 5000);
     setInterval(() => run("progress"), 5000);
     setInterval(() => run("progresshist"), 60000);
+    setInterval(() => run("loaded"), 5000);
     let pgResize = null;
     window.addEventListener("resize", () => {
       clearTimeout(pgResize);
@@ -2003,6 +2066,7 @@
     setMode("edit");
     selectTab(storeGet(TAB_KEY) || "notebook", true);
     loadModels("load").catch(report);
+    run("loaded", true);
     loadGames(false);
     loadPrompts().catch(report);
     if (currentTab === "prompts") run("lastturn", true);

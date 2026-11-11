@@ -16,13 +16,15 @@ class PlannerError(Exception):
 
 
 class ReplyCutOff(PlannerError):
-    """The reply hit max_tokens: the JSON is incomplete. Carries the call's latency and token counts."""
+    """The reply hit max_tokens: the JSON is incomplete. Carries the call's latency, token counts and ttft_s."""
 
-    def __init__(self, message: str, latency_s: float, prompt_tokens: int | None, completion_tokens: int | None):
+    def __init__(self, message: str, latency_s: float, prompt_tokens: int | None, completion_tokens: int | None,
+                 ttft_s: float | None = None):
         super().__init__(message)
         self.latency_s = latency_s
         self.prompt_tokens = prompt_tokens
         self.completion_tokens = completion_tokens
+        self.ttft_s = ttft_s
 
 
 def _remaining(deadline: float) -> float:
@@ -58,9 +60,12 @@ class PlanResult:
     prompt_tokens: int | None
     completion_tokens: int | None
     tokens_per_s: float | None
+    ttft_s: float | None = None  # seconds to the first streamed token; None when not streaming
+    finish_reason: str | None = None  # the server's finish_reason, e.g. "stop" or "length"
 
 
-def _plan_result(content, reasoning, latency_s, usage: dict, timings: dict) -> PlanResult:
+def _plan_result(content, reasoning, latency_s, usage: dict, timings: dict, *,
+                 ttft_s: float | None = None, finish_reason: str | None = None) -> PlanResult:
     if not content:
         raise PlannerError("planner returned empty content")
     try:
@@ -76,6 +81,8 @@ def _plan_result(content, reasoning, latency_s, usage: dict, timings: dict) -> P
         prompt_tokens=usage.get("prompt_tokens"),
         completion_tokens=usage.get("completion_tokens"),
         tokens_per_s=timings.get("predicted_per_second"),
+        ttft_s=ttft_s,
+        finish_reason=finish_reason,
     )
 
 
@@ -186,7 +193,8 @@ class PlannerClient:
                 raise ReplyCutOff(f"reply hit the {max_tokens}-token limit", latency_s,
                                   usage.get("prompt_tokens"), usage.get("completion_tokens"))
             timings = msg.get("timings") or {}  # server extension, not in the OpenAI API
-            return _plan_result(content, message.get("reasoning_content"), latency_s, usage, timings)
+            return _plan_result(content, message.get("reasoning_content"), latency_s, usage, timings,
+                                finish_reason=finish_reason)
 
         body |= {"stream": True, "stream_options": {"include_usage": True}}
         pieces: list[str] = []
@@ -194,6 +202,7 @@ class PlannerClient:
         usage: dict = {}
         timings: dict = {}
         finish: list[str] = []
+        first: list[float] = []  # monotonic time of the first content or reasoning token
 
         def on_line(line: bytes) -> None:
             line = line.strip()
@@ -225,6 +234,9 @@ class PlannerClient:
                 delta = item.get("delta") or {}
                 if not isinstance(delta, dict):
                     raise PlannerError("malformed stream chunk")
+                if not first and any(isinstance(delta.get(k), str) and delta[k]
+                                     for k in ("content", "reasoning_content")):
+                    first.append(time.monotonic())
                 if isinstance(delta.get("content"), str) and delta["content"]:
                     pieces.append(delta["content"])
                     on_partial("".join(pieces))
@@ -234,9 +246,12 @@ class PlannerClient:
         start = time.monotonic()
         self._post(json.dumps(body).encode(), headers, start + self.timeout_s, on_line)
         latency_s = time.monotonic() - start
+        ttft_s = first[0] - start if first else None
+        finish_reason = finish[-1] if finish else None
         if "length" in finish:  # the server stopped at max_tokens: the JSON is incomplete
             raise ReplyCutOff(f"reply hit the {max_tokens}-token limit", latency_s,
-                              usage.get("prompt_tokens"), usage.get("completion_tokens"))
+                              usage.get("prompt_tokens"), usage.get("completion_tokens"), ttft_s=ttft_s)
         return _plan_result(
-            "".join(pieces), "".join(reasoning_pieces) or None, latency_s, usage, timings
+            "".join(pieces), "".join(reasoning_pieces) or None, latency_s, usage, timings,
+            ttft_s=ttft_s, finish_reason=finish_reason,
         )

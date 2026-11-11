@@ -2,6 +2,7 @@
 
 Product code never names a model. A model without a profile gets the server's defaults.
 The file name is the model id with "/" replaced by "__"; the "model" field holds the exact id.
+A profile's optional "load" object holds the fields pimlo sends when it loads the model on LM Studio.
 """
 import json
 from pathlib import Path
@@ -10,7 +11,10 @@ PROFILE_DIR = Path(__file__).resolve().parent
 # Fields the client sets itself; a profile may not replace them.
 RESERVED = {"model", "messages", "response_format", "max_tokens", "stream", "stream_options"}
 MODES = ("reasoning_off", "reasoning_on")
-KEYS = {"model", "notes", *MODES}
+# The fields LM Studio's POST /api/v1/models/load accepts besides "model" (it refuses any other key with HTTP 400).
+LOAD_KEYS = frozenset({"context_length", "eval_batch_size", "flash_attention", "num_experts",
+                           "offload_kv_cache_to_gpu"})
+KEYS = {"model", "notes", "load", *MODES}
 
 
 def load_profiles(directory: Path | None = None) -> dict[str, dict]:
@@ -35,6 +39,12 @@ def load_profiles(directory: Path | None = None) -> dict[str, dict]:
             reserved = set(fields) & RESERVED
             if reserved:
                 raise ValueError(f"{path.name}: {mode} may not set {sorted(reserved)}")
+        if "load" in data:
+            if not isinstance(data["load"], dict):
+                raise ValueError(f"{path.name}: load must be an object")
+            unknown_load = set(data["load"]) - LOAD_KEYS
+            if unknown_load:
+                raise ValueError(f"{path.name}: load may not set {sorted(unknown_load)}")
         model = data["model"]
         if model in files:
             raise ValueError(f"{path.name} and {files[model]} both describe {model!r}")
@@ -47,3 +57,9 @@ def request_settings(model: str, reasoning: str, directory: Path | None = None) 
     """Extra request fields for this exact model id and reasoning mode ("on" or "off"); {} without a profile."""
     profile = load_profiles(directory).get(model, {})
     return dict(profile.get(f"reasoning_{reasoning}", {}))
+
+
+def load_config(model: str, directory: Path | None = None) -> dict:
+    """LM Studio load fields for this exact model id; {} without a profile or without "load"."""
+    profile = load_profiles(directory).get(model, {})
+    return dict(profile.get("load", {}))

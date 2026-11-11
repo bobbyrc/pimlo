@@ -2,5 +2,6 @@
   "model": "ternary-bonsai-2-9b",
   "notes": "PrismML's recommended sampling for Bonsai 2, per thinking mode; moved out of planner_client.py on 2026-11-10. LM Studio honours reasoning_effort \"none\" for this model: empty reasoning_content, 0 reasoning_tokens (docs/measurements/2026-11-model-profiles.md).",
   "reasoning_off": {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0, "presence_penalty": 1.5},
-  "reasoning_on": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0}
+  "reasoning_on": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0},
+  "load": {"context_length": 32768}
 }

@@ -20,7 +20,7 @@ T0 = calendar.timegm((2026, 11, 9, 10, 20, 0))  # 10:20 UTC
 HOUR = 3600
 DAY = 86400
 KEYS = ["v", "t", "model", "escalated", "system", "user", "frame", "answer",
-        "latency_s", "prompt_tokens", "completion_tokens", "error"]
+        "latency_s", "ttft_s", "finish_reason", "prompt_tokens", "completion_tokens", "error"]
 
 
 def seg(t):
@@ -126,6 +126,7 @@ def test_two_turns_same_hour_store_system_and_frame_once(tmp_path):
     assert np.array_equal(np.asarray(png.convert("RGB")), f)
     assert r1["user"] == "hi" and r1["answer"] == {"buttons": ["A"]}
     assert r1["latency_s"] is None and r1["error"] is None
+    assert r1["ttft_s"] is None and r1["finish_reason"] is None
     assert r1["prompt_tokens"] is None and r1["completion_tokens"] is None
 
     assert r2["system"] == {"sha": sys_sha("sys")}
@@ -548,3 +549,15 @@ def test_worker_is_a_named_daemon_thread(tmp_path):
     turn(a)
     assert a.flush()
     assert a._worker.daemon and a._worker.name == "history-archive"
+
+
+def test_turn_record_carries_ttft_and_finish_reason(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    a = HistoryArchive(run)
+    a.append_turn(t=T0, model="m", escalated=True, system="sys", user="hi", frame=None, answer=None,
+                  latency_s=3.5, prompt_tokens=10, completion_tokens=20, error=None,
+                  ttft_s=1.25, finish_reason="length")
+    assert a.flush()
+    rec = json.loads((run / "history" / seg(T0)).read_bytes().splitlines()[0])
+    assert rec["ttft_s"] == 1.25 and rec["finish_reason"] == "length"

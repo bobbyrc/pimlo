@@ -95,3 +95,13 @@ def test_repr_hides_secrets(tmp_path):
         secrets_path=tmp_path / "x",
     )
     assert "sekret" not in repr(s)
+
+
+def test_lmstudio_unload_unknown_is_off_by_default(tmp_path):
+    assert load_settings(env={}, secrets_path=tmp_path / "x").lmstudio_unload_unknown is False
+
+
+def test_lmstudio_unload_unknown_opt_in_values(tmp_path):
+    for value, expected in [("1", True), ("TRUE", True), ("0", False)]:
+        s = load_settings(env={"PIMLO_LMSTUDIO_UNLOAD_UNKNOWN": value}, secrets_path=tmp_path / "x")
+        assert s.lmstudio_unload_unknown is expected, value

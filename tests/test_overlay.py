@@ -407,3 +407,23 @@ def test_repeat_events_are_ignored(tmp_path):
     _ev(plain / "events.jsonl", *normal)
     _ev(with_repeat / "events.jsonl", *normal, repeat)
     assert EventFollower(with_repeat).poll(now=1100.0) == EventFollower(plain).poll(now=1100.0)
+
+
+def test_turn_ttft_and_finish_reason_do_not_change_the_view(tmp_path):
+    normal = [
+        {"t": 1000.0, "kind": "start", "resumed": False, "fast": True},
+        {"t": 1010.0, "kind": "turn_start", "model": "big-1", "escalated": True},
+        {"t": 1015.0, "kind": "turn", "thought": "go left", "presses": 2, "ops": 1,
+         "buttons": ["A", "B+UP"], "model": "big-1", "latency_s": 4.0, "prompt_tokens": 900,
+         "completion_tokens": 200, "problems": [], "escalated": True, "goal": "reach the door"},
+    ]
+    timed = [dict(e) for e in normal]
+    timed[2].update(ttft_s=0.8, finish_reason="stop")
+    plain, with_timing = tmp_path / "plain", tmp_path / "timed"
+    plain.mkdir()
+    with_timing.mkdir()
+    _ev(plain / "events.jsonl", *normal)
+    _ev(with_timing / "events.jsonl", *timed)
+    s = EventFollower(with_timing).poll(now=1100.0)
+    assert s == EventFollower(plain).poll(now=1100.0)
+    assert s.last_latency_s == 4.0

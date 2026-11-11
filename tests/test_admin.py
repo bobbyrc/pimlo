@@ -52,6 +52,11 @@ class FakeController:
     def list_models(self):
         return self.models
 
+    def model_state(self):
+        return {"loaded": [{"model": "m-small", "instance_id": "m-small", "context_length": 4096,
+                            "by_pimlo": True, "status": "loaded"}],
+                "last": None, "error": None, "checked_t": 1.0, "unload_unknown": False}
+
     def _record(self, *call):
         self.calls.append(call)
         if self.fail is not None:
@@ -1123,3 +1128,10 @@ def test_settings_post_bad_host_is_403(make_server, run_dir):
     status, _ = with_host(base, "POST", "/settings", f"evil.example:{port}", body)
     assert status == 403
     assert ctl.calls == []
+
+
+def test_loaded_models_route_returns_the_model_state(make_server, run_dir):
+    base = make_server(FakeController(run_dir))
+    status, _, resp = request(base + "/models/loaded")
+    state = json.loads(resp)
+    assert status == 200 and state["loaded"][0]["model"] == "m-small" and state["unload_unknown"] is False
