@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin redesign: direction A</title>
+<link rel="stylesheet" href="../../../src/pimlo/admin_static/app.css">
+<link rel="stylesheet" href="mock.css">
+<style>
+.stage{padding:0}
+.stage img.frame{width:100%;max-width:560px;aspect-ratio:160/144;image-rendering:pixelated;display:block}
+main.a{grid-template-columns:minmax(0,1fr) 400px;max-width:1440px}
+main.a .left{display:grid;gap:20px;min-width:0;align-content:start}
+main.a .rail{position:sticky;top:84px;align-self:start;height:calc(100vh - 108px);display:flex}
+main.a .rail .chat{flex:1;min-height:0}
+main.a .setup{display:grid;grid-template-columns:380px minmax(0,1fr);gap:20px;align-items:start}
+main.a .watch{display:grid;grid-template-columns:minmax(0,560px) minmax(0,1fr);gap:20px;align-items:start}
+@media (max-width:760px){
+  main.a{display:flex;flex-direction:column;align-items:stretch}
+  main.a .left{display:contents}
+  main.a .rail{position:static;height:auto;order:2}
+  main.a .watch,main.a .setup{display:contents}
+  #feed{order:1} #turn{order:3} #trail{order:3} .sl-setup{order:4} #models{order:5} #experiment{order:6} #progress{order:7} #bench{order:8}
+  .sl-watch{display:none}
+  .trail li{grid-template-columns:60px 34px auto minmax(0,1fr);gap:8px}
+  .trail li .lat{display:none}
+  .topbar .runchip{flex:1 1 auto}
+  .xgroups{grid-template-columns:minmax(0,1fr) !important}
+}
+</style></head>
+<body><svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m22 9-6 6M16 9l6 6"/></symbol>
+  <symbol id="i-vol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+  <symbol id="i-check2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 13 4 4L16 7M10 15l2 2L22 7"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7 7 7-7"/></symbol>
+  <symbol id="i-cast" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><path d="M2 12a9 9 0 0 1 8 8M2 16a5 5 0 0 1 4 4M2 20h.01"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+  <symbol id="i-gamepad" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="6"/><path d="M7 10v4M5 12h4M15 11h.01M18 13h.01"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-6.4A8 8 0 1 1 21 12z"/></symbol>
+
+  <symbol id="i-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-flask" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7.5 15h9"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5"/></symbol>
+  <symbol id="i-tv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="13" rx="2"/><path d="M8 21h8"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-stuck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+</svg>
+
+<header class="topbar">
+  <div class="brand"><div class="mark">p</div><span class="only-desk">pimlo</span></div>
+  <button class="runchip" title="Switch or manage runs"><span class="name">pure ornith 2h bench</span><span class="game only-desk">PokemonRed-GameBoy</span><span class="chev"><svg aria-hidden="true"><use href="#i-chev"/></svg></span></button>
+  <div class="status">
+    <span class="pill live keep"><span class="dot"></span>Playing<span class="sub only-desk">&nbsp;· turn 1,857</span></span>
+    <span class="pill think only-desk"><svg width="12" height="12" class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg><span class="mtag slow" style="height:18px">35B</span>thinking · 4 s</span>
+    <span class="pill only-desk"><svg aria-hidden="true"><use href="#i-cast"/></svg>On air</span>
+    <span class="pill off only-desk">service up 1 h 56 m</span>
+  </div>
+  <div class="spacer"></div>
+  <div class="actions">
+    <button class="btn" id="btn-pause"><svg aria-hidden="true"><use href="#i-pause"/></svg><span class="lbl">Pause</span></button>
+    <button class="btn only-desk"><svg aria-hidden="true"><use href="#i-eye"/></svg>Take a turn now</button>
+    <span class="sep only-desk"></span>
+    <button class="icon-btn" aria-label="Stream and emulator actions"><svg aria-hidden="true"><use href="#i-more"/></svg></button>
+  </div>
+</header>
+<main id="main" class="a">
+  <div class="left">
+    <div class="section-label sl-watch"><h2>Watch</h2><span>what pimlo sees and does</span></div>
+    <div class="watch">
+<section class="card " id="feed">
+  <div class="card-h">
+    <h2>Live</h2><span class="meta mono">4.0 fps</span>
+    <div class="spacer"></div>
+    <div class="seg"><button class="on">Game</button><button>On-air preview</button></div>
+  </div>
+  <div class="stage"><img class="frame" src="frame.png" alt="">
+    <div class="ov tl"><span class="ovpill"><span class="dot"></span>LIVE</span></div></div>
+  <div class="feedbar">
+    <button class="icon-btn" title="Unmute (M) · sound starts muted, remembered on this browser"><svg aria-hidden="true"><use href="#i-mute"/></svg></button>
+    <div class="vol"><input type="range" value="60" style="--v:60%"><span class="muted mono vol-label">muted</span></div>
+  </div>
+</section>
+<section class="card " id="turn">
+  <div class="card-h"><h2>Latest turn</h2><span class="meta">#1,857 · 10 s ago</span><div class="spacer"></div>
+    <span class="pill think"><svg width="12" height="12" class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg>Next turn · <span class="mtag slow" style="height:18px">35B</span> 4 s</span></div>
+  <div class="latest" style="border-bottom:0">
+    <div class="ft" style="margin:0 0 8px"><span class="mtag slow">ornith-1.5-35b-a3b</span><span class="mono">4.4 s</span><span>first token 1.0 s</span></div>
+    <p class="thought">“The boy moved right into a pellet (score C00B went 104→105) and C0D7 went 3→4, so C0D7 appears to count pellets eaten — likely the pellets counter. I'll keep moving RIGHT to confirm.”</p>
+    <dl class="kv">
+      <dt>Pressed</dt><dd class="presses"><span class="kbd">RIGHT</span></dd>
+      <dt>Expects</dt><dd>The boy eats another pellet and C0D7 goes 4→5.</dd>
+      <dt>Goal</dt><dd>Figure out what C0D6/C0D7 counters mean and how they relate to game progress</dd>
+      <dt>Notebook</dt><dd class="mono">edit b20: C00B is a score counter that increases by 1 when I eat a pellet</dd>
+    </dl>
+  </div>
+</section></div>
+    
+<section class="card" id="trail">
+  <div class="card-h"><h2>Recent turns</h2><span class="meta">what pimlo pressed, and where it got stuck</span></div>
+  <ol class="trail"><li><span class="tm">22:07:23</span><span class="mtag slow">35B</span><span class="keys"><span class="kbd">RIGHT</span></span><span class="th">The boy moved right into a pellet (score C00B went 104→105) and C0D7 went 3→4, so C0D7 appears to count pellets eaten</span><span class="lat">4.4 s</span></li><li><span class="tm">22:07:18</span><span class="mtag slow">35B</span><span class="keys"><span class="x">wait 30</span></span><span class="th">The boy is now right up against the pellet column, so moving RIGHT again won't eat more pellets; I'll wait to observe</span><span class="lat">5.3 s</span></li><li><span class="tm">22:07:13</span><span class="mtag slow">35B</span><span class="keys"><span class="kbd">RIGHT</span></span><span class="th">I'm back in the arena near the house, and memory shows I moved left (C301 x went 80→72) with score C00B increasing</span><span class="lat">5.2 s</span></li><li><span class="tm">22:07:07</span><span class="mtag slow">35B</span><span class="keys"><span class="kbd">LEFT</span></span><span class="th">Nothing changed and C0DF dropped from 211 to 179 (ghost position tracking), so the ghost is still moving on its own</span><span class="lat">2.6 s</span></li><li class="mark stuck"><svg aria-hidden="true"><use href="#i-stuck"/></svg><span>Stuck · 20 presses without a new screen or a named-byte change</span></li><li><span class="tm">22:07:01</span><span class="mtag esc">26B</span><span class="keys"><span class="kbd">DOWN</span><span class="x">×4</span></span><span class="th">Same screen for a long stretch. Pressing DOWN four times to leave the house instead of testing the pellets</span><span class="lat">9.1 s</span></li><li class="mark esc"><svg aria-hidden="true"><use href="#i-up"/></svg><span>Escalated to gemma-4-26b · stuck twice in a row</span></li><li><span class="tm">22:06:57</span><span class="mtag slow">35B</span><span class="keys"><span class="kbd">RIGHT</span></span><span class="th">The boy is right next to the pellet column but hasn't eaten yet (screen unchanged, C0D6 still 5)</span><span class="lat">2.5 s</span></li><li><span class="tm">22:06:54</span><span class="mtag slow">35B</span><span class="keys"><span class="kbd">RIGHT</span></span><span class="th">Pressing RIGHT to step into the column</span><span class="lat">3.1 s</span></li></ol>
+  <div class="trail-foot"><span>Newest first · 40 escalated · 110 stuck so far</span><a class="link" href="#">All events <svg width="11" height="11" aria-hidden="true"><use href="#i-right"/></svg></a></div>
+</section>
+    <div class="section-label sl-setup"><h2>Run setup</h2><span>models and experiment aids for <b style="color:var(--text-2)">pure ornith 2h bench</b></span></div>
+    <div class="setup">
+<section class="card " id="models">
+  <div class="card-h"><h2>Models</h2><span class="meta">LM Studio · 7 available</span><div class="spacer"></div><button class="icon-btn" title="Refresh model list"><svg aria-hidden="true"><use href="#i-refresh"/></svg></button></div>
+  <div class="card-b">
+    <div class="mrole"><div class="rl"><span class="mtag slow">SLOW</span><b>Every turn</b></div>
+      <select><option>ornith-1.5-35b-a3b</option></select></div>
+    <div class="mrole"><div class="rl"><span class="mtag esc">ESCALATION</span><b>Stuck twice, or an operator message</b></div>
+      <select><option>google/gemma-4-26b-a4b-qat</option></select></div>
+    <div class="card-actions" style="padding:0 0 12px"><span class="dirty-note">No unsaved change</span><button class="btn ghost sm" disabled>Revert</button><button class="btn primary sm" disabled>Apply from next call</button></div>
+    <div class="server">
+      <div class="hd"><span>Loaded on aspen</span><span>2 instances</span></div>
+      <div class="row"><span class="id">ornith-1.5-35b-a3b</span><span><span class="ctx">ctx 8,192</span> <span class="badge teal">slow</span></span></div>
+      <div class="row"><span class="id">google/gemma-4-26b-a4b-qat</span><span><span class="ctx">ctx 16,384</span> <span class="badge amber">escalation</span></span></div>
+      <div class="last">Last change: unloaded ternary-bonsai-2-9b · 1 h ago<br>pimlo unloads only the models it loaded itself.</div>
+    </div>
+  </div>
+</section>
+<section class="card " id="experiment">
+  <div class="card-h"><h2>Experiment</h2><span class="meta">aids for this run</span><div class="spacer"></div>
+    <span class="xsum"><span class="badge violet">7 of 14 on</span><span class="badge">2 changed from default</span></span></div>
+  <div class="card-b">
+    <div class="xgroups" style="grid-template-columns:repeat(2,minmax(0,1fr))"><div class="xgroup"><h3>Shown to pimlo each turn<span class="cnt"><b>3</b> / 4 on</span></h3><p class="gdesc">Lines added to the turn prompt.</p><div class="xrow"><div class="nm">Memory changes</div><div class="hp">The memory bytes that changed since the last turn.</div><span class="sw sw-on"></span></div><div class="xrow"><div class="nm">Button effects</div><div class="hp">What each press did on this screen before, and the buttons not tried there yet.</div><span class="sw sw-on"></span></div><div class="xrow"><div class="nm">Stale goal line<span class="tag review">awaiting review</span></div><div class="hp">After 3 stuck trips under one goal: how long it has held and how often it was stuck.</div><span class="sw sw-on"></span></div><div class="xrow"><div class="nm">Movement summary<span class="tag review">awaiting review</span></div><div class="hp">How far the view scrolled, in grid cells, over the last 10 turns and since the goal was set.</div><span class="sw sw-off"></span></div></div><div class="xgroup">
+  <div class="only-desk" style="display:block"><h3>Controls and brief<span class="cnt"><b>1</b> / 2 on</span></h3><p class="gdesc">How presses work and what the brief says.</p><div class="xrow"><div class="nm">Repeat presses</div><div class="hp">A press may repeat up to 16 times; it stops when the screen stops changing.</div><span class="sw sw-on"></span></div><div class="xrow"><div class="nm">Button names are labels<span class="tag review">awaiting review</span></div><div class="hp">The brief says button names are only labels, so each button should be tested.</div><span class="sw sw-off"></span></div></div>
+  <div class="xcollapsed only-phone"><svg aria-hidden="true"><use href="#i-right"/></svg><b>Controls and brief</b><span class="on-list">Repeat presses</span><span class="cnt"><b>1</b> / 2 on</span></div>
+</div><div class="xgroup">
+  <div class="only-desk" style="display:block"><h3>Notebook rules<span class="cnt"><b>1</b> / 2 on</span></h3><p class="gdesc">How pimlo's notebook keeps and drops entries.</p><div class="xrow"><div class="nm">Recently removed entries<span class="tag diff">changed</span></div><div class="hp">Under the notebook: the last 5 entries that left it, how and when.</div><span class="sw sw-on"></span></div><div class="xrow"><div class="nm">Halving keeps 2 votes</div><div class="hp">A stuck halving never lowers an entry below the 2 votes it started with.</div><span class="sw sw-off"></span></div></div>
+  <div class="xcollapsed only-phone"><svg aria-hidden="true"><use href="#i-right"/></svg><b>Notebook rules</b><span class="on-list">Recently removed entries</span><span class="cnt"><b>1</b> / 2 on</span></div>
+</div><div class="xgroup">
+  <div class="only-desk" style="display:block"><h3>Game facts<span class="cnt"><b>1</b> / 6 on</span></h3><p class="gdesc">Plain facts the game integration reads from memory. All off by default: the aim is to need none.</p><div class="xrow"><div class="nm">Location<span class="tag diff">changed</span></div><div class="hp">Area id and position.</div><span class="sw sw-on"></span></div><div class="xrow"><div class="nm">Which figure is pimlo</div><div class="hp">Grid cell of the figure pimlo controls, and which way it faces.</div><span class="sw sw-off"></span></div><div class="xrow"><div class="nm">Entities</div><div class="hp">The entities the game lists, with their stats.</div><span class="sw sw-off"></span></div><div class="xrow"><div class="nm">Counters</div><div class="hp">Counters the game keeps, such as a flag or an amount.</div><span class="sw sw-off"></span></div><div class="xrow"><div class="nm">Time in this area</div><div class="hp">Turns in this area and the positions stood on over the last 200 turns.</div><span class="sw sw-off"></span></div><div class="xrow child"><div class="nm">Use the game's names</div><div class="hp">Names instead of neutral ids such as “area 38”, in the facts above.</div><span class="sw sw-off"></span></div></div>
+  <div class="xcollapsed only-phone"><svg aria-hidden="true"><use href="#i-right"/></svg><b>Game facts</b><span class="on-list">Location</span><span class="cnt"><b>1</b> / 6 on</span></div>
+</div></div>
+    <div class="xfoot" style="margin-top:12px"><svg aria-hidden="true"><use href="#i-clock"/></svg>Each switch applies from the next turn. Flips are logged, never shown on stream.</div>
+  </div>
+</section></div>
+    
+<section class="card " id="progress">
+  <div class="card-h"><h2>Progress</h2><span class="meta">updated 9 s ago</span><div class="spacer"></div><span class="badge violet">0 / 56 milestones</span></div>
+  <div class="card-b">
+    <div class="stats"><div class="stat"><div class="label">Play time</div><div class="v">1:56:47</div><div class="s">emulated 1:56:47</div></div><div class="stat"><div class="label">Turns</div><div class="v">1,857</div><div class="s">40 escalated</div></div><div class="stat"><div class="label">Presses</div><div class="v">2,942</div><div class="s">0 fast</div></div><div class="stat"><div class="label">Steps</div><div class="v">1,123</div><div class="s">in-game moves</div></div><div class="stat"><div class="label">Stuck</div><div class="v">110</div><div class="s">1 turn failure</div></div><div class="stat"><div class="label">Sessions</div><div class="v">1</div><div class="s">service starts</div></div></div>
+    <div class="pgrid">
+      <div class="pcol"><h3>Now</h3><dl class="kv">
+        <dt>Location</dt><dd>Pallet Town (18, 11)</dd><dt>Badges</dt><dd>0/8</dd><dt>Party</dt><dd>none</dd>
+        <dt>Pokédex</dt><dd>0 owned · 0 seen</dd><dt>Money</dt><dd>₽3000</dd><dt>Trainers</dt><dd>0 beaten</dd></dl>
+        <div class="pnote"><svg width="14" height="14" aria-hidden="true"><use href="#i-eye"/></svg>Milestones-by-turn chart appears after the first milestone.</div>
+      </div>
+      <div class="pcol"><h3>Milestones <span class="link" style="font-weight:500">Show all 56</span></h3>
+        <div class="mgroup">Next in the game</div>
+        <ul class="ms"><li class="todo"><span class="ic"></span><span class="nm">Chose a first Pokémon <span class="badge">story</span></span><span class="when"></span></li>
+        <li class="todo"><span class="ic"></span><span class="nm">Fought the rival in Oak's lab <span class="badge">story</span></span><span class="when"></span></li>
+        <li class="todo"><span class="ic"></span><span class="nm">Route 1 <span class="badge">area</span></span><span class="when"></span></li></ul>
+        <div class="mgroup">Areas visited · 3</div>
+        <div class="areas"><span class="area">Reds House 2F</span><span class="area">Reds House 1F</span><span class="area">Pallet Town</span></div>
+      </div>
+    </div>
+    <div class="pnote"><svg width="14" height="14" aria-hidden="true"><use href="#i-eye"/></svg>Operator view only. pimlo never sees this panel or its data.</div>
+  </div>
+</section>
+    <section class="card " id="bench"><div class="tabs"><button class="tab on">Notebook <span class="badge">16</span></button><button class="tab">Events</button><button class="tab">Runs &amp; games</button><button class="tab">Prompts &amp; context</button></div><div class="pane on">
+<div class="goal"><span class="label">Goal</span><span class="t">Figure out what C0D6/C0D7 counters mean and how they relate to game progress</span><span class="spacer"></span><span class="capacity">4,812 / 6,000 chars <span class="meter"><i style="width:80%"></i></span></span></div>
+<div class="nbgrid">
+  <div class="nbcol"><h3>Lessons <span class="badge">1</span></h3><div class="entry">The character moves in four directions (UP, DOWN, LEFT, RIGHT), but movement might be blocked by pellets or obstacles.<div class="ft"><span class="votes">▲ 1</span>l5 · confirmed 3 min ago</div></div></div>
+  <div class="nbcol"><h3>Beliefs <span class="badge">10</span></h3><div class="entry">C0D6 and C0D7 both increase by 1 when I move/eat pellets in the arena — they are score/pellet counters tracking progress.<div class="ft"><span class="votes">▲ 2</span>b20 · confirmed 10 s ago</div></div><div class="entry">This arena has four life-indicator pills bottom-left (currently full at 4) — likely a lives counter.<div class="ft"><span class="votes">▲ 2</span>b19 · new</div></div><button class="link">Show 8 more</button></div>
+  <div class="nbcol"><h3>Places <span class="badge">5</span></h3><div class="entry">Overworld map: outdoor area with a house (top-center, has door on bottom-center facade).<div class="ft"><span class="votes">▲ 1</span>p6 · confirmed 1 min ago</div></div><div class="entry">Living room: large TV/screen (left wall), chair + small stool/table near top-left.<div class="ft"><span class="votes">▲ 1</span>p5 · new</div></div><button class="link">Show 3 more</button></div>
+</div>
+<div class="nbgrid"><div class="nbcol"><h3>Routines <span class="badge">0 / 8</span></h3><span class="muted">None yet</span></div><div class="nbcol"><h3>Named bytes <span class="badge">0 / 24</span></h3><span class="muted">None yet</span></div><div class="nbcol"><h3>Fast question</h3><span class="muted">None</span></div></div></div></section>
+  </div>
+  <aside class="rail">
+<section class="card chat " id="chat">
+  <div class="card-h"><h2>Steer pimlo</h2><span class="badge amber">1 queued</span><div class="spacer"></div><span class="meta"><svg width="13" height="13" aria-hidden="true"><use href="#i-cast"/></svg> Shown on stream</span></div>
+  <div class="msgs">
+    <div class="day">Today</div>
+    <div class="m op"><div class="b">That's not your rival, that character in the center of the screen is you</div><div class="who">20:16 <span class="st delivered"><svg aria-hidden="true"><use href="#i-check2"/></svg>Delivered</span></div></div>
+    <div class="m pi"><div class="who"><b>pimlo</b> 20:16</div><div class="b">Understood, I am the character in the center.</div></div>
+    <div class="m op pending"><div class="b">Try walking down out of the house before testing the counters.</div><div class="who">22:07 <span class="st queued"><svg aria-hidden="true"><use href="#i-clock"/></svg>Queued · goes with the next turn</span></div></div>
+  </div>
+  <div class="composer">
+    <div class="box"><textarea rows="1" placeholder="Message pimlo…"></textarea><button class="send"><svg aria-hidden="true"><use href="#i-send"/></svg></button></div>
+    <div class="hint"><span><span class="kbd">Enter</span> send · <span class="kbd">Shift</span>+<span class="kbd">Enter</span> new line</span><span class="mono">0 / 1000</span></div>
+  </div>
+</section></aside>
+</main>
+</body></html>
