@@ -3,13 +3,14 @@ import itertools
 import json
 import os
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
 
-from pimlo.overlay import (CX0, CX1, FONTS, GAME_BOX, H, MIND_Y0, MIND_Y1, PROG_Y0, SURFACE, VIOLET, W,
-                           EventFollower, OverlayState, _rgb, _wrap, compose, render_panels)
+from pimlo.overlay import (CX0, CX1, FONTS, GAME_BOX, H, PROG_Y0, SURFACE, W,
+                           EventFollower, OverlayState, Toast, _rgb, _toast, _wrap, compose, render_panels)
 
 
 def _ev(path, *events, mode="a"):
@@ -123,7 +124,8 @@ def test_follower_tolerates_screen_and_stuck_reason_fields(tmp_path):
         run_dir.mkdir()
         _ev(run_dir / "events.jsonl", *events)
         states.append(EventFollower(run_dir).poll(now=20.0))
-    assert states[0] == states[1]
+    assert states[1].screens_found == 1  # the screen_new turn counts; everything else matches
+    assert replace(states[1], screens_found=0) == states[0]
     assert states[1].stuck_recent == 1
     assert states[1].slow_model == "big-1"
 
@@ -266,32 +268,130 @@ def test_long_run_name_and_status_render_without_error():
     assert render_panels(s, 0.0, None).shape == (H, W, 3)
 
 
-def test_follower_tracks_latest_operator_message_and_recent_reply(tmp_path):
-    ev = tmp_path / "events.jsonl"
-    _ev(ev, {"t": 100.0, "kind": "operator", "text": "go left"},
-        {"t": 105.0, "kind": "reply", "text": "on it"},
-        {"t": 106.0, "kind": "operator", "text": "stop"})
+def _ex(msg, op_t, reply=None, reply_t=None):
+    return [msg, op_t, reply, reply_t]
+
+
+def test_toast_none_before_a_message_and_thirty_seconds_after_it():
+    assert _toast([], 0.0) is None
+    ex = [_ex("go", 100.0)]
+    assert _toast(ex, 99.0) is None
+    assert _toast(ex, 100.0) == Toast("go", 100.0, None, 130.0, 0)
+    assert _toast(ex, 129.9) is not None
+    assert _toast(ex, 130.0) is None
+
+
+def test_toast_reply_at_ten_seconds_extends_end_to_reply_plus_thirty():
+    ex = [_ex("go", 100.0, "on it", 110.0)]
+    assert _toast(ex, 130.0) == Toast("go", 100.0, "on it", 140.0, 0)
+    assert _toast(ex, 140.0) is None
+
+
+def test_toast_second_message_waits_then_shows_for_thirty_seconds():
+    ex = [_ex("first", 0.0), _ex("second", 5.0)]
+    assert _toast(ex, 10.0) == Toast("first", 0.0, None, 30.0, 1)
+    assert _toast(ex, 35.0) == Toast("second", 5.0, None, 60.0, 0)
+    assert _toast(ex, 60.0) is None
+
+
+def test_toast_three_queued_messages_count_two_waiting():
+    ex = [_ex("a", 0.0), _ex("b", 1.0), _ex("c", 2.0)]
+    assert _toast(ex, 5.0).waiting == 2
+
+
+def test_toast_from_long_ago_is_none():
+    assert _toast([_ex("old", 1000.0 - 3600)], 1000.0) is None
+
+
+def test_follower_toast_reply_is_attached_only_when_not_older_than_message(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 95.0, "kind": "reply", "text": "old"},
+        {"t": 100.0, "kind": "operator", "text": "go"})
+    t = EventFollower(tmp_path).poll(now=110.0).toast
+    assert t.msg == "go" and t.reply is None and t.op_t == 100.0
+
+
+def test_follower_reply_without_any_message_changes_nothing(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 95.0, "kind": "reply", "text": "orphan"})
+    assert EventFollower(tmp_path).poll(now=110.0).toast is None
+
+
+def test_follower_toast_reply_and_queue(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "operator", "text": "go"},
+        {"t": 105.0, "kind": "operator", "text": "stop"}, {"t": 110.0, "kind": "reply", "text": "on it"})
     f = EventFollower(tmp_path)
-    s = f.poll(110.0)
-    assert s.operator_msg == "stop" and s.pimlo_reply == "on it"
-    assert f.poll(124.0).pimlo_reply == "on it"  # 19 s after the reply
-    s = f.poll(126.0)  # 21 s after: back to the thought
-    assert s.pimlo_reply is None and s.operator_msg == "stop"
+    t = f.poll(now=111.0).toast
+    assert t.msg == "go" and t.reply == "on it" and t.waiting == 1
+    # "go" ends 30 s after its reply (140); "stop" starts then. The one reply answers both messages sent before it.
+    t = f.poll(now=141.0).toast
+    assert t.msg == "stop" and t.reply == "on it" and t.waiting == 0
+    assert f.poll(now=170.0).toast is None
+
+
+def test_goal_history_merges_similar_topics_and_keeps_last_three(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 1.0, "kind": "turn", "goal": "Find the exit"},
+        {"t": 2.0, "kind": "turn", "goal": "Find the exit now"},
+        {"t": 3.0, "kind": "turn", "goal": "Talk to the figure"})
+    s = EventFollower(tmp_path).poll(now=4.0)
+    assert s.goals == (("Find the exit now", 2), ("Talk to the figure", 1))
+    assert s.goals_total == 2
+
+
+def test_goal_history_keeps_last_three_topics_and_counts_all(tmp_path):
+    _ev(tmp_path / "events.jsonl", *[{"t": float(i), "kind": "turn", "goal": g} for i, g in enumerate(
+        ["Open the chest", "Swim across lake", "Buy bread", "Sing loudly"], 1)])
+    s = EventFollower(tmp_path).poll(now=10.0)
+    assert [g for g, _ in s.goals] == ["Swim across lake", "Buy bread", "Sing loudly"]
+    assert s.goals_total == 4
+
+
+def test_stuck_and_escalate_events_count_totals(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 1.0, "kind": "stuck"}, {"t": 2.0, "kind": "stuck"},
+        {"t": 3.0, "kind": "escalate", "reason": "stuck"}, {"t": 4.0, "kind": "escalate"})
+    s = EventFollower(tmp_path).poll(now=5.0)
+    assert s.stuck_total == 2 and s.escalations_total == 2
+
+
+def test_notebook_notes_newest_first_with_int_votes_and_gone(tmp_path):
+    _notebook(tmp_path, entries=[
+        {"kind": "lesson", "text": "old lesson", "votes": 1, "created": 1.0},
+        {"kind": "belief", "text": "door is north", "votes": 3.7, "created": 5.0},
+        {"kind": "place", "text": "shop", "votes": 2, "created": 9.0},
+        {"kind": "belief", "text": "bad fields", "votes": "x", "created": "soon"},
+    ], tombstones=["junk", {"how": "voted_out"}, {"text": "first gone", "how": "voted out"},
+                   {"text": "last gone", "how": "voted_out"}])
+    s = EventFollower(tmp_path).poll(now=1.0)
+    assert s.notes == (("place", "shop", 2), ("belief", "door is north", 3))
+    assert s.gone == ("last gone", "voted_out")
+
+
+def test_notebook_without_tombstones_has_no_gone(tmp_path):
+    _notebook(tmp_path, entries=[{"kind": "lesson", "text": "x", "votes": 1, "created": 1.0}])
+    s = EventFollower(tmp_path).poll(now=1.0)
+    assert s.gone is None and s.notes == (("lesson", "x", 1),)
+
+
+def test_gone_how_defaults_to_removed(tmp_path):
+    _notebook(tmp_path, tombstones=[{"text": "x"}])
+    assert EventFollower(tmp_path).poll(now=1.0).gone == ("x", "removed")
+
+
+def test_screens_found_from_screens_file(tmp_path):
+    (tmp_path / "screens.json").write_text(json.dumps({"screens": [["a", 1, 0, 0], ["b", 1, 1, 1], ["c", 1, 2, 2]]}))
+    assert EventFollower(tmp_path).poll(now=1.0).screens_found == 3
+
+
+def test_screens_found_falls_back_to_new_screen_turns(tmp_path):
+    _ev(tmp_path / "events.jsonl",
+        {"t": 1.0, "kind": "turn_start", "model": "m", "escalated": False, "screen_new": True},
+        {"t": 2.0, "kind": "turn_start", "model": "m", "escalated": False, "screen_new": False},
+        {"t": 3.0, "kind": "turn_start", "model": "m", "escalated": False, "screen_new": True})
+    assert EventFollower(tmp_path).poll(now=4.0).screens_found == 2
 
 
 def test_wrap_caps_operator_line_at_two_lines_with_ellipsis():
     d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
     lines = _wrap(d, "word " * 200, FONTS[20], 476, max_lines=2)
     assert len(lines) == 2 and lines[-1].endswith("…")
-
-
-def test_operator_exchange_is_violet_in_mind():
-    violet = np.array(_rgb(VIOLET), np.uint8)
-    chat = render_panels(OverlayState(chat_active=True, operator_msg="please go up", operator_t=0.0),
-                         now=1.0, turn_png=None)
-    assert np.any(np.all(chat[MIND_Y0:MIND_Y1, CX0:CX1] == violet, axis=-1))
-    plain = render_panels(OverlayState(), now=1.0, turn_png=None)
-    assert not np.any(np.all(plain[MIND_Y0:MIND_Y1, CX0:CX1] == violet, axis=-1))
 
 
 def test_prompt_edit_events_are_ignored(tmp_path):

@@ -8,7 +8,7 @@ import pytest
 from PIL import Image, ImageDraw
 
 from pimlo import overlay as ov
-from pimlo.overlay import EventFollower, OverlayState, ProgressView
+from pimlo.overlay import EventFollower, OverlayState, ProgressView, Toast
 
 
 def _ev(path, *events, mode="a"):
@@ -80,29 +80,37 @@ def test_stuck_since_shows_for_sixty_seconds(tmp_path):
     assert f.poll(now=161.0).stuck_since is None
 
 
-def test_chat_active_for_ninety_seconds_after_operator(tmp_path):
-    ev = tmp_path / "events.jsonl"
-    _ev(ev, {"t": 100.0, "kind": "operator", "text": "go up"})
+def test_toast_shows_thirty_seconds_after_operator_message(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "operator", "text": "go up"})
     f = EventFollower(tmp_path)
-    s = f.poll(now=110.0)
-    assert s.chat_active is True and s.chat_reply is None and s.reply_t is None
+    assert f.poll(now=110.0).toast == Toast("go up", 100.0, None, 130.0, 0)
+    assert f.poll(now=131.0).toast is None
 
 
-def test_chat_ignores_reply_older_than_latest_operator(tmp_path):
-    _ev(tmp_path / "events.jsonl", {"t": 95.0, "kind": "reply", "text": "old"},
-        {"t": 100.0, "kind": "operator", "text": "go"})
-    s = EventFollower(tmp_path).poll(now=110.0)
-    assert s.chat_reply is None and s.reply_t is None and s.chat_active is True
-
-
-def test_chat_reply_and_expiry_after_reply(tmp_path):
-    ev = tmp_path / "events.jsonl"
-    _ev(ev, {"t": 100.0, "kind": "operator", "text": "go"}, {"t": 120.0, "kind": "reply", "text": "on it"})
+def test_toast_reply_extends_end_and_is_shown_until_then(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "operator", "text": "go"},
+        {"t": 120.0, "kind": "reply", "text": "on it"})
     f = EventFollower(tmp_path)
-    s = f.poll(now=121.0)
-    assert s.chat_reply == "on it" and s.reply_t == 120.0 and s.chat_active is True
-    assert f.poll(now=209.0).chat_active is True
-    assert f.poll(now=211.0).chat_active is False
+    t = f.poll(now=121.0).toast
+    assert t.reply == "on it" and t.op_t == 100.0 and t.end == 150.0
+    assert f.poll(now=149.0).toast is not None
+    assert f.poll(now=150.0).toast is None
+
+
+def test_toast_counts_queued_messages_as_waiting(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "operator", "text": "go"},
+        {"t": 105.0, "kind": "operator", "text": "stop"})
+    t = EventFollower(tmp_path).poll(now=110.0).toast
+    assert t.msg == "go" and t.waiting == 1
+
+
+def test_progress_totals_give_stuck_and_escalations(tmp_path):
+    _progress(tmp_path, {**_doc(), "totals": {"wall_s": 50.0, "turns": 3, "presses": 7, "stuck": 4,
+                                              "escalations": 2}})
+    p = EventFollower(tmp_path).poll(now=1010.0).progress
+    assert p.stuck == 4 and p.escalations == 2
+    _progress(tmp_path, _doc())
+    assert EventFollower(tmp_path).poll(now=1010.0).progress.stuck == 0
 
 
 def test_progress_missing_or_bad_or_wrong_version_is_none(tmp_path):
@@ -214,9 +222,8 @@ def _states(now=NOW):
         "full": _full(now),
         "stuck": OverlayState(goal=goal, thought="Pressing A again.", stuck_since=now - 5, stuck_recent=3,
                               turn_t=now - 30),
-        "chat": OverlayState(goal=goal, thought="Heading left.", chat_active=True,
-                             operator_msg="Go up the stairs and talk to the old man", operator_t=now - 120,
-                             chat_reply="On it. Going up the stairs now.", reply_t=now, turn_t=now - 60),
+        "chat": OverlayState(goal=goal, thought="Heading left.",
+                             toast=Toast("Go up the stairs", now - 5, "On it.", now + 25, 1)),
         "milestone": OverlayState(goal=goal, milestone=("Reached somewhere", 3600.0, now)),
         "turn_error": OverlayState(goal=goal, thought="Heading left.", turn_error="timeout after 60 s"),
         "escalated": OverlayState(goal=goal, thought="Heading left.", escalated=True, escalate_reason="stuck",
@@ -607,7 +614,7 @@ def test_unbroken_long_text_does_not_stall_poll_or_render(tmp_path):
     ov.render_layer(s, 15.0)
     assert time.perf_counter() - t0 < 0.5
     assert len(s.thought) == ov.TEXT_CAP and len(s.goal) == ov.TEXT_CAP and len(s.expect) == ov.TEXT_CAP
-    assert s.turn_error and s.chat_reply and s.operator_msg
+    assert s.turn_error and s.toast.reply and s.toast.msg
     assert len(s.slow_model) == 200
 
 
@@ -642,7 +649,7 @@ def test_wrong_types_never_raise(tmp_path):
     assert s.slow_model == "11" and s.goal == "5" and s.expect == "7"
     assert s.last_latency_s is None and s.prompt_tokens is None and s.tok_per_s is None
     assert s.buttons == ["1", "2"] and s.notebook_ops == ["a"]  # non-string notebook ops are dropped
-    assert s.operator_msg == "9" and s.chat_reply == "10"
+    assert s.toast.msg == "9" and s.toast.reply == "10"
     assert s.fast_probs == {} and s.fast_latency_ms == []
 
 

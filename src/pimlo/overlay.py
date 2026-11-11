@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from pimlo.notebook import TOPIC, _topic_similarity
 from pimlo.progress import EV_TURN, EV_TURN_FAILED, EV_TURN_START, F_TURNS, event_kind, upgrade_progress
 
 W, H = 1920, 1080
@@ -35,8 +36,8 @@ AMBER, AMBER_BG, AMBER_LINE = "#f5b84a", "#2a2318", "#6a5128"
 RED, RED_BG, RED_LINE = "#f87171", "#2b1a1e", "#6b3238"
 ON_TEAL, TEAL_KEY_LINE, BANNER_KICKER, MARK_INK = "#0b1f1d", "#3fa89a", "#1f4c47", "#14102a"
 FAST_WINDOW_S, STUCK_WINDOW_S, RESET_S = 60, 600, 10
-REPLY_SHOW_S = 20  # how long pimlo's reply replaces its thought on stream
-STUCK_SHOW_S, CHAT_SHOW_S, MILESTONE_SHOW_S = 60, 90, 8
+TOAST_S = 30  # an operator toast disappears this long after its last update (message, or pimlo's reply)
+STUCK_SHOW_S, MILESTONE_SHOW_S = 60, 8
 PROGRESS_POLL_S, PROGRESS_STALE_S = 2.0, 30  # progress.json: re-check, stale
 REVEAL_S, KEY_STEP_S, KEY_HOLD_S = 1.5, 0.25, 0.4                     # per-frame motion, see animate()
 SWEEP_PERIOD_S, BANNER_S, RUN_S, RUN_LEN = 1.6, 0.3, 1.2, 320
@@ -105,6 +106,17 @@ class ProgressView:
     display: list[tuple[str, str]]             # (label, value) from `display`, file order
     turns: int
     presses: int
+    stuck: int = 0
+    escalations: int = 0
+
+
+@dataclass(frozen=True)
+class Toast:
+    msg: str                 # the operator's message
+    op_t: float              # when it was sent (event t)
+    reply: str | None        # pimlo's reply, None until it arrives
+    end: float               # wall time the toast disappears
+    waiting: int             # later messages already sent and queued behind this one
 
 
 @dataclass
@@ -123,8 +135,6 @@ class OverlayState:
     notebook_entries: int = 0; stuck_recent: int = 0               # stuck events in last 10 min
     status: str = ""                                               # e.g. "paused", "resetting", "" normally
     run_name: str | None = None                                    # from run.json; None when absent
-    operator_msg: str | None = None                                # latest operator chat message
-    pimlo_reply: str | None = None                                 # pimlo's reply, while it is recent
     turns: int = 0                                                 # turn events seen
     expect: str = ""                                               # latest turn's "expect"
     buttons: list[str] = field(default_factory=list)               # latest turn's "buttons"
@@ -134,12 +144,17 @@ class OverlayState:
     escalate_reason: str | None = None                             # "operator" | "stuck" while escalated
     turn_error: str | None = None                                  # latest turn_failed error, until next turn
     stuck_since: float | None = None                               # t of the latest stuck, while recent
-    operator_t: float | None = None                                # t of the latest operator message
-    chat_active: bool = False                                      # operator exchange should be on screen
-    chat_reply: str | None = None                                  # pimlo's reply to the latest operator message
-    reply_t: float | None = None                                   # t of that reply (None with chat_reply)
     progress: ProgressView | None = None                           # None = no progress data yet
     milestone: tuple[str, float, float] | None = None              # (label, reached.wall_s, seen_at) while new
+    screens_found: int = 0
+    journey: tuple[str, ...] = ()                     # thumbnail paths, oldest first, newest last
+    goals: tuple[tuple[str, int], ...] = ()           # (goal text, turns held), oldest first, current last, at most 3
+    goals_total: int = 0                              # goal topics seen in the events file
+    notes: tuple[tuple[str, str, int], ...] = ()      # (kind, text, votes) of the 2 newest notebook entries, newest first
+    gone: tuple[str, str] | None = None               # (text, how) of the newest notebook tombstone
+    stuck_total: int = 0                              # stuck events seen
+    escalations_total: int = 0                        # escalate events seen
+    toast: Toast | None = None
 
 
 def _reached(doc: dict) -> list[tuple[str, str, float, float]]:
@@ -174,7 +189,26 @@ def _progress_view(doc: dict, reached: list, now: float) -> ProgressView:
                  if isinstance(d, dict) and "label" in d and "value" in d][:24],
         turns=int(_bounded(totals.get(F_TURNS) or 0, 1e12)),
         presses=int(_bounded(totals.get("presses") or 0, 1e12)),
+        stuck=int(_bounded(totals.get("stuck") or 0, 1e12)),
+        escalations=int(_bounded(totals.get("escalations") or 0, 1e12)),
     )
+
+
+def _toast(exchanges, now: float) -> Toast | None:
+    """One exchange at a time: each starts when it arrives or when the one before it ends, whichever is
+    later, and ends TOAST_S after its last update (its start, or pimlo's reply if that came later)."""
+    prev_end = float("-inf")
+    timeline = []
+    for msg, op_t, reply, reply_t in exchanges:
+        start = max(op_t, prev_end)
+        last = max(start, reply_t) if reply_t is not None else start
+        prev_end = last + TOAST_S
+        timeline.append((msg, op_t, reply, start, prev_end))
+    for i, (msg, op_t, reply, start, end) in enumerate(timeline):
+        if start <= now < end:
+            waiting = sum(1 for m in timeline[i + 1:] if m[1] <= now)
+            return Toast(msg, op_t, reply, end, waiting)
+    return None
 
 
 class EventFollower:
@@ -211,9 +245,16 @@ class EventFollower:
         self._nb_entries = 0
         self._run_mtime = None
         self._run_name: str | None = None
-        self._operator_msg: str | None = None
-        self._reply: str | None = None
-        self._reply_t = 0.0
+        self._exchanges: deque[list] = deque(maxlen=20)  # [msg, op_t, reply, reply_t] per operator message
+        self._goals: deque[list] = deque(maxlen=3)       # [goal text, turns held], oldest first
+        self._goals_total = 0
+        self._stuck_total = 0
+        self._esc_total = 0
+        self._notes: tuple[tuple[str, str, int], ...] = ()
+        self._gone: tuple[str, str] | None = None
+        self._screens_mtime: int | None = None
+        self._screens_count: int | None = None
+        self._new_screens = 0
         self._expect = ""
         self._buttons: list[str] = []
         self._notebook_ops: list[str] = []
@@ -223,7 +264,6 @@ class EventFollower:
         self._esc_reason: str | None = None
         self._turn_error: str | None = None
         self._last_stuck: float | None = None
-        self._operator_t: float | None = None
         self._prog_checked: float | None = None
         self._prog_mtime: int | None = None
         self._prog_doc: dict | None = None
@@ -247,12 +287,6 @@ class EventFollower:
             status = "resetting"
         else:
             status = ""
-        # chat: pimlo's reply counts only when it answers the latest operator message
-        replied = self._operator_t is not None and bool(self._reply) and self._reply_t >= self._operator_t
-        chat_reply = self._reply if replied else None
-        reply_t = self._reply_t if replied else None
-        last = max(self._operator_t, reply_t) if replied else self._operator_t
-        chat_active = last is not None and now - last < CHAT_SHOW_S
         return OverlayState(
             slow_model=self._slow_model,
             goal=self._goal if self._goal is not None else self._nb_goal,
@@ -276,8 +310,6 @@ class EventFollower:
             stuck_recent=len(self._stuck_t),
             status=status,
             run_name=self._run_name,
-            operator_msg=self._operator_msg,
-            pimlo_reply=self._reply if self._reply and now - self._reply_t < REPLY_SHOW_S else None,
             turns=self._turns,
             expect=self._expect,
             buttons=list(self._buttons),
@@ -288,14 +320,18 @@ class EventFollower:
             turn_error=self._turn_error,
             stuck_since=(self._last_stuck
                          if self._last_stuck is not None and now - self._last_stuck < STUCK_SHOW_S else None),
-            operator_t=self._operator_t,
-            chat_active=chat_active,
-            chat_reply=chat_reply,
-            reply_t=reply_t,
             progress=(_progress_view(self._prog_doc, self._prog_reached, now)
                       if self._prog_doc is not None else None),
             milestone=(self._milestone
                        if self._milestone is not None and now - self._milestone[2] < MILESTONE_SHOW_S else None),
+            screens_found=self._screens_count if self._screens_count is not None else self._new_screens,
+            goals=tuple((g, n) for g, n in self._goals),
+            goals_total=self._goals_total,
+            notes=self._notes,
+            gone=self._gone,
+            stuck_total=self._stuck_total,
+            escalations_total=self._esc_total,
+            toast=_toast(self._exchanges, now),
         )
 
     def _check_progress(self, now: float) -> None:
@@ -303,6 +339,7 @@ class EventFollower:
         if self._prog_checked is not None and now - self._prog_checked < PROGRESS_POLL_S:
             return
         self._prog_checked = now
+        self._reload_screens()
         path = self.run_dir / "progress.json"
         try:
             mtime = path.stat().st_mtime_ns
@@ -322,6 +359,19 @@ class EventFollower:
             return
         self._prog_doc, self._prog_reached = doc, reached
         self._note_milestones(reached, now)
+
+    def _reload_screens(self) -> None:
+        path = self.run_dir / "screens.json"
+        try:
+            mtime = path.stat().st_mtime_ns
+            if mtime == self._screens_mtime:
+                return
+            screens = json.loads(path.read_text()).get("screens")
+        except (OSError, ValueError, AttributeError):
+            return
+        self._screens_mtime = mtime
+        if isinstance(screens, list):
+            self._screens_count = len(screens)
 
     def _note_milestones(self, reached: list, now: float) -> None:
         ids = {r[0] for r in reached}
@@ -372,6 +422,8 @@ class EventFollower:
             self._thinking_since = t
             self._slow_model = _text(ev.get("model"), 200) or None
             self._escalated = bool(ev.get("escalated"))
+            if ev.get("screen_new") is True:
+                self._new_screens += 1
             if not self._escalated:
                 self._esc_reason = None
             elif self._esc_reason is None:  # the bot emits "escalate" before every escalated turn
@@ -399,7 +451,16 @@ class EventFollower:
             self._turn_t = t
             self._turns += 1
             self._turn_error = None
+            g = self._goal
+            if g:
+                if self._goals and (g == self._goals[-1][0] or _topic_similarity(g, self._goals[-1][0]) >= TOPIC):
+                    self._goals[-1][0] = g
+                    self._goals[-1][1] += 1
+                else:
+                    self._goals.append([g, 1])
+                    self._goals_total += 1
         elif kind == "escalate":
+            self._esc_total += 1
             self._esc_reason = "operator" if ev.get("reason") == "operator" else "stuck"
         elif kind == EV_TURN_FAILED:
             self._thinking_since = None
@@ -414,13 +475,17 @@ class EventFollower:
                 self._lat.append(lat)
             self._actions.append(f"{'+'.join(_buttons(ev))} (fast)")
         elif kind == "operator":
-            self._operator_msg = _text(ev.get("text")) or None
-            self._operator_t = t
+            self._exchanges.append([_text(ev.get("text")) or "", t, None, None])
         elif kind == "reply":
-            self._reply, self._reply_t = _text(ev.get("text")) or None, t
+            text = _text(ev.get("text")) or None
+            if text:
+                for ex in self._exchanges:
+                    if ex[2] is None and ex[1] <= t:
+                        ex[2], ex[3] = text, t
         elif kind == "stuck":
             self._stuck_t.append(t)
             self._last_stuck = t
+            self._stuck_total += 1
         elif kind == "paused":
             self._paused = True
         elif kind == "resumed_play":
@@ -444,11 +509,18 @@ class EventFollower:
             lessons = [_text(e["text"]) for e in entries if e.get("kind") == "lesson"][-3:]
             goal, named = _text(d.get("goal")) or None, d.get("named") or {}
             question = _text(fast.get("question")) or None
+            newest = sorted((e for e in entries if isinstance(e, dict)),
+                            key=lambda e: -(_num(e.get("created")) or 0.0))[:2]
+            notes = tuple((_text(e.get("kind"), 20) or "note", _text(e.get("text"), 500),
+                           int(_num(e.get("votes")) or 0)) for e in newest)
+            tombs = [x for x in (d.get("tombstones") or []) if isinstance(x, dict) and x.get("text")]
+            gone = (_text(tombs[-1]["text"], 500), _text(tombs[-1].get("how"), 40) or "removed") if tombs else None
         except (OSError, ValueError, AttributeError, KeyError, TypeError):
             return  # missing or unreadable: keep the last good copy
         self._nb_mtime = mtime
         self._nb_goal, self._fast_q, self._named = goal, question, named
         self._lessons, self._nb_entries = lessons, len(entries)
+        self._notes, self._gone = notes, gone
 
     def _reload_run(self) -> None:
         path = self.run_dir / "run.json"
@@ -825,34 +897,33 @@ def _chat(img, y: int, s: OverlayState, now: float, layer: Layer) -> None:
     d = ImageDraw.Draw(img)
     f_body, f_mono, f_who = font("regular", 28), font("mono", 22), font("semibold", 22)
     y += 14
-    op_lines = _wrap_head(d, s.operator_msg or "", f_body, 604, 2)
+    op_lines = _wrap_head(d, s.toast.msg, f_body, 604, 2)
     hh = 14 + 28 + 6 + 38 * len(op_lines) + 14
     d.rounded_rectangle((CX0, y, CX1 - 1, y + hh - 1), 10, fill=VIOLET_BG, outline=VIOLET_LINE)
     who_end = _spaced(d, (CX0 + 18, y + 28), "OPERATOR", f_who, VIOLET, 1.5)
-    if s.operator_t is not None:
-        d.text((who_end + 12, y + 28), _ago(now - s.operator_t), font=f_mono, fill=MUTED, anchor="lm")
+    d.text((who_end + 12, y + 28), _ago(now - s.toast.op_t), font=f_mono, fill=MUTED, anchor="lm")
     for i, line in enumerate(op_lines):
         d.text((CX0 + 18, y + 48 + i * 38), line, font=f_body, fill=TEXT, anchor="la")
     y += hh + 14
-    replied = s.chat_reply is not None and s.reply_t is not None
+    replied = s.toast.reply is not None
     if replied:
-        lines = _wrap_head(d, s.chat_reply, f_body, 604, max(1, min(4, (MIND_Y1 - y - 62) // 38)))
+        lines = _wrap_head(d, s.toast.reply, f_body, 604, max(1, min(4, (MIND_Y1 - y - 62) // 38)))
     else:
         lines = ["Reading it…"]
     hh = 14 + 28 + 6 + 38 * len(lines) + 14
     d.rounded_rectangle((CX0, y, CX1 - 1, y + hh - 1), 10, fill=TEAL_BG, outline=TEAL_LINE)
     who_end = _spaced(d, (CX0 + 18, y + 28), "PIMLO", f_who, TEAL, 1.5)
     if replied:
-        d.text((who_end + 12, y + 28), _ago(now - s.reply_t), font=f_mono, fill=MUTED, anchor="lm")
+        d.text((who_end + 12, y + 28), _ago(now - s.toast.op_t), font=f_mono, fill=MUTED, anchor="lm")
     for i, line in enumerate(lines):
         d.text((CX0 + 18, y + 48 + i * 38), line, font=f_body, fill=TEXT if replied else MUTED, anchor="la")
-    if replied and 0 <= now - s.reply_t < 3:
+    if replied and 0 <= now - s.toast.op_t < 3:
         for i, line in enumerate(lines):
             ly = y + 48 + i * 38
             layer.reveal_lines.append(
                 (CX0 + 18, ly, CX0 + 18 + math.ceil(d.textlength(line, font=f_body)) + 2, ly + 38))
         layer.reveal_bg = _rgb(TEAL_BG)
-        layer.reveal_t0 = s.reply_t
+        layer.reveal_t0 = s.toast.op_t
 
 
 def _draw_mind(img, s: OverlayState, now: float, layer: Layer) -> None:
@@ -900,7 +971,7 @@ def _draw_mind(img, s: OverlayState, now: float, layer: Layer) -> None:
     if s.turn_error:
         y = _notice(img, y, RED, RED_BG, RED_LINE, "x", "Turn failed", s.turn_error)
         _previous(img, y, s, now, layer)
-    elif s.chat_active:
+    elif s.toast is not None:
         _chat(img, y, s, now, layer)
     elif s.stuck_since is not None:
         n = s.stuck_recent
