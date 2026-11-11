@@ -88,3 +88,50 @@ cost is a smaller game picture (6× instead of 7×), still the largest thing on 
 - Compose budget: `render_layer` runs about once a second (49 ms on hyperion in PR #13); the tape adds
   at most 150 rectangles. The shrinking toast bar is a per-frame numpy slice in `animate`. Measured
   before and after at 30 fps on apple in phase 2.
+
+## Round 2 (owner: keep B's frame, replace the turn graph with panels viewers find interesting)
+
+The owner kept B's frame: the game at 6×, the bigger type, the goal with its age, and the lower-third
+toast (30 s, one at a time, "+N waiting"). The 150-turn graph is dropped. Two mockups fill the space
+with run data only (the notebook, `screens.json`-style first-seen screens, goal history), from the
+live run at about turn 2,090:
+
+| | normal | operator toast |
+|---|---|---|
+| C1: What it's learning | `2026-11-stream-redesign/C1-main.png` | `C1-toast.png` |
+| C2: Story so far | `2026-11-stream-redesign/C2-main.png` | `C2-toast.png` |
+
+Phone comparison (today, C1, C2 at 640 px): `2026-11-stream-redesign/phone-compare-2.png`.
+
+- **C1 "What it's learning".** The right panel runs the full height. Under the thought: **What it
+  believes**, the 3 newest notebook entries with their kind (belief, lesson, place), the text and
+  votes as dots; the newest is highlighted, and the latest entry that left the notebook is shown
+  struck through with how it left ("voted out"). Under the game: **Journey**, the number of screens
+  found and 7 first-seen screens spread over the whole run, the newest with a teal edge. The toast
+  replaces the journey strip.
+- **C2 "Story so far".** A full-width band along the bottom: the last 4 goals with how many turns
+  each held, the current one in teal, over a thin bar of all 19 goals in proportion. In the panel: a
+  controller drawn from the platform's button list (directions as a cross, the rest as caps), lit for
+  the turn's presses, and a **World found** strip of 7 first-seen screens. The toast replaces the
+  story band, full width.
+
+Recommendation: **C1.** The notebook is what is unique about pimlo: viewers watch it form beliefs
+(often wrong: "the central dark blob is an enemy, NOT me") and vote them out, which is the learning
+and the struggle together. The story band in C2 is the strongest runner-up; it can replace C1's
+journey strip under the game if the owner prefers it.
+
+Phase 2 notes for these panels:
+- The journey and world strips need frames of first-seen screens. The bot records only fingerprints,
+  so the streamer would keep a thumbnail when a `turn_start` says `screen_new` (it holds the frame),
+  in memory and in a small folder in the run dir so a restart keeps them. That needs a small change
+  to `streamer.py` (pass the frame to the layer renderer). Selection: drop near-blank screens (at
+  most 4 fingerprint bits set, the rule `screens.nearest` uses), keep a screen at least 20 bits from
+  every kept one, show 7 spread evenly with the newest last. The mockup's 244 first-seen screens gave
+  53 such screens.
+- Goal history (C2) comes from `turn` events; after a restart the follower re-reads only the current
+  events file, so the story would start from that file unless the archived segments are read too.
+- Every word shown is the bot's own text or a neutral label; no game words in product code.
+
+Rerun: `docs/measurements/stream_mockups.py` builds round 1. Round 2 was built from the same helpers
+with the notebook, first-seen screens (from the history archive's per-turn frames, fingerprinted with
+`pimlo.screens`) and goal topics (`turn` events merged with the notebook's topic test).
