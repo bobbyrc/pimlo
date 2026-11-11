@@ -1135,3 +1135,38 @@ def test_loaded_models_route_returns_the_model_state(make_server, run_dir):
     status, _, resp = request(base + "/models/loaded")
     state = json.loads(resp)
     assert status == 200 and state["loaded"][0]["model"] == "m-small" and state["unload_unknown"] is False
+
+
+def test_real_page_has_workspace_pages_and_keeps_every_control():
+    page = (admin.STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    js = (admin.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    KEPT = [  # every id of the page before the workspace redesign, except the old tab card "bench"
+        "btn-menu", "btn-mute", "btn-pause", "btn-turn", "chat", "chat-count", "chat-input",
+        "chat-msgs", "chat-newer", "chat-queued", "chat-send", "ev-list", "feed", "feed-air",
+        "feed-canvas", "feed-live", "feed-meta", "feed-overlay", "feed-overlay-text", "games-empty",
+        "games-help", "lt-body", "lt-copy-system", "lt-copy-user", "lt-empty", "lt-img", "lt-model",
+        "lt-sys", "lt-system", "lt-system-len", "lt-time", "lt-user", "lt-user-blk", "lt-user-len",
+        "main", "menu", "menu-reset", "menu-restart", "menu-turn", "model-esc", "model-esc-badge",
+        "model-esc-why", "model-slow", "model-slow-badge", "model-slow-why", "models", "models-apply",
+        "models-error", "models-error-text", "models-meta", "models-refresh", "models-revert", "nb-body",
+        "nb-count", "newrun", "p-events", "p-notebook", "p-prompts", "p-runs", "pe-broken",
+        "pe-broken-text", "pe-compare", "pe-desc", "pe-diff-default", "pe-diff-edit", "pe-error",
+        "pe-error-text", "pe-mode-compare", "pe-mode-edit", "pe-phs", "pe-reset", "pe-save", "pe-text",
+        "pe-title", "pg-age", "pg-body", "pg-count", "pill-fails", "pill-state", "pill-stream",
+        "pill-turn", "pill-uptime", "progress", "prompt-editor", "prompt-list", "prompts-broken",
+        "prompts-count", "rescan", "rgame", "rname", "rswitch", "run-game", "run-name", "run-settings",
+        "runs-body", "src-air", "src-game", "stage", "toasts", "turn", "turn-age", "turn-body",
+        "turn-flight", "turn-latency", "turn-model", "vol", "vol-label",
+    ]
+    for i in KEPT:
+        assert f'id="{i}"' in page, i
+    assert 'id="bench"' not in page
+    for name in ("live", "notebook", "experiment", "runs", "prompts", "events", "steer", "progress"):
+        assert f'href="#/{name}" data-tab="{name}"' in page, name
+    for i in ("subnav", "tabbar", "more-menu", "tab-more", "tab-queued", "runchip", "pmini", "pmini-meta",
+              "pmini-stats", "trail", "trail-foot", "turn-count", "models-loaded", "models-dirty", "x-run",
+              "x-on", "x-changed", "x-count", "p-live", "p-experiment", "p-progress"):
+        assert f'id="{i}"' in page, i
+    assert "Sound starts muted" in page  # owner ruling: the sound hint stays
+    assert js.count("review: true") == 3  # goal_staleness, movement_summary, button_labels_note
+    assert '"awaiting review"' in js

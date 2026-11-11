@@ -27,12 +27,20 @@
   <symbol id="i-gamepad" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="6"/><path d="M7 10v4M5 12h4M15 11h.01M18 13h.01"/></symbol>
   <symbol id="i-plug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/></symbol>
   <symbol id="i-chat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-6.4A8 8 0 1 1 21 12z"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-flask" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7.5 15h9"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5"/></symbol>
+  <symbol id="i-tv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="13" rx="2"/><path d="M8 21h8"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-stuck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
 </svg>
 
 <!-- ============ TOP BAR ============ -->
 <header class="topbar">
   <div class="brand"><div class="mark">p</div><span class="only-desk">pimlo</span></div>
-  <button class="runchip" title="Runs"><span class="name" id="run-name">—</span><span class="game only-desk" id="run-game"></span></button>
+  <a class="runchip" id="runchip" href="#/runs" title="Switch or manage runs"><span class="name" id="run-name">—</span><span class="game only-desk" id="run-game"></span><span class="chev"><svg><use href="#i-chev"/></svg></span></a>
   <div class="status-pills">
     <span class="pill off keep" id="pill-state">Connecting…</span>
     <span class="pill think" id="pill-turn" hidden><svg width="12" height="12" class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg>Taking a turn</span>
@@ -57,129 +65,135 @@
   </div>
 </header>
 
+<!-- ============ SUB-NAVIGATION (desktop) ============ -->
+<nav class="subnav" id="subnav" aria-label="Pages">
+  <a href="#/live" data-tab="live">Live</a>
+  <a href="#/notebook" data-tab="notebook">Notebook <span class="badge" id="nb-count"></span></a>
+  <a href="#/experiment" data-tab="experiment">Experiment <span class="badge violet" id="x-count"></span></a>
+  <a href="#/runs" data-tab="runs">Runs</a>
+  <a href="#/prompts" data-tab="prompts">Prompts <span class="badge violet" id="prompts-count" hidden></span><span class="badge red" id="prompts-broken" hidden></span></a>
+  <a href="#/events" data-tab="events">Events</a>
+  <span class="spacer"></span><span class="hint">Steer pimlo stays open on Live</span>
+</nav>
+
 <main id="main">
-  <!-- ============ FEED ============ -->
-  <section class="card" id="feed" aria-label="Live feed">
-    <div class="card-h">
-      <h2>Live</h2>
-      <span class="meta mono" id="feed-meta"></span>
-      <div class="spacer"></div>
-      <div class="seg" role="group" aria-label="Feed source">
-        <button id="src-game" class="on">Game</button><button id="src-air">On-air preview</button>
+  <!-- ============ LIVE (also the Steer page on phone) ============ -->
+  <div class="page page-live" id="p-live">
+    <div class="col col-watch">
+      <!-- ============ FEED ============ -->
+      <section class="card" id="feed" aria-label="Live feed">
+        <div class="card-h">
+          <h2>Live</h2>
+          <span class="meta mono" id="feed-meta"></span>
+          <div class="spacer"></div>
+          <div class="seg" role="group" aria-label="Feed source">
+            <button id="src-game" class="on">Game</button><button id="src-air">On-air preview</button>
+          </div>
+        </div>
+        <div class="stage" id="stage">
+          <canvas id="feed-canvas" width="160" height="144"></canvas>
+          <img id="feed-air" hidden alt="On-air preview">
+          <div class="ov tl"><span class="ovpill" id="feed-live" hidden><span class="dot"></span>LIVE</span></div>
+          <div class="feed-overlay" id="feed-overlay"><svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg><span id="feed-overlay-text">Connecting to the live feed…</span></div>
+        </div>
+        <div class="feedbar">
+          <button class="icon-btn" id="btn-mute" aria-label="Unmute" title="Unmute (M)"><svg><use href="#i-mute"/></svg></button>
+          <div class="vol"><input type="range" id="vol" min="0" max="100" aria-label="Volume"><span class="muted mono vol-label" id="vol-label"></span></div>
+          <div class="spacer"></div>
+          <span class="muted hint-desk">Sound starts muted · remembered on this browser</span>
+        </div>
+      </section>
+
+      <!-- ============ PROGRESS SUMMARY ============ -->
+      <section class="card" id="pmini" aria-label="Progress summary">
+        <div class="card-h"><h2>Progress</h2><span class="meta" id="pmini-meta"></span><div class="spacer"></div><a class="link" href="#/progress" data-tab="progress">Details <svg width="11" height="11"><use href="#i-right"/></svg></a></div>
+        <div class="mini-stats" id="pmini-stats"></div>
+      </section>
+    </div>
+
+    <div class="col col-turns">
+      <!-- ============ TURNS ============ -->
+      <section class="card" id="turn" aria-label="Turns">
+        <div class="card-h"><h2>Turns</h2><span class="meta" id="turn-count"></span><div class="spacer"></div>
+          <span class="pill think" id="turn-flight" hidden><svg width="11" height="11" class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg>Taking a turn…</span></div>
+        <div class="latest">
+          <div class="ft latest-meta"><span class="label">Latest</span><span class="mtag slow" id="turn-model" hidden></span><span class="mono" id="turn-latency" hidden></span><span id="turn-age"></span></div>
+          <div id="turn-body"><div class="empty"><svg><use href="#i-eye"/></svg><b>No turn yet</b></div></div>
+        </div>
+        <ol class="trail" id="trail" aria-label="Recent turns"></ol>
+        <div class="trail-foot"><span id="trail-foot">Newest first</span><a class="link" href="#/events" data-tab="events">All events <svg width="11" height="11"><use href="#i-right"/></svg></a></div>
+      </section>
+    </div>
+
+    <div class="col col-chat">
+      <!-- ============ CHAT ============ -->
+      <section class="card chat" id="chat" aria-label="Steer pimlo">
+        <div class="card-h">
+          <h2>Steer pimlo</h2>
+          <span class="badge amber" id="chat-queued" hidden></span>
+          <div class="spacer"></div>
+          <span class="meta"><svg width="13" height="13" aria-hidden="true"><use href="#i-cast"/></svg> Shown on stream</span>
+        </div>
+        <div class="msgs" id="chat-msgs" role="log" aria-live="polite"></div>
+        <button class="newer" id="chat-newer" hidden><svg><use href="#i-down"/></svg>New messages</button>
+        <div class="composer">
+          <div class="box">
+            <textarea id="chat-input" maxlength="1000" rows="1" placeholder="Message pimlo…" aria-label="Message pimlo"></textarea>
+            <button class="send" id="chat-send" aria-label="Send"><svg><use href="#i-send"/></svg></button>
+          </div>
+          <div class="hint"><span><span class="kbd">Enter</span> send · <span class="kbd">Shift</span>+<span class="kbd">Enter</span> new line</span><span class="mono" id="chat-count">0 / 1000</span></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- ============ EXPERIMENT ============ -->
+  <div class="page page-experiment" id="p-experiment">
+    <div class="page-h"><h1>Experiment</h1><span>Models and aids for <b id="x-run">this run</b>. Every change applies from the next turn.</span></div>
+    <div class="x-side">
+      <!-- ============ MODELS ============ -->
+      <section class="card" id="models" aria-label="Models">
+        <div class="card-h">
+          <h2>Models</h2>
+          <span class="meta" id="models-meta"></span>
+          <div class="spacer"></div>
+          <button class="icon-btn" id="models-refresh" aria-label="Refresh model list" title="Refresh model list"><svg><use href="#i-refresh"/></svg></button>
+        </div>
+        <div class="card-b">
+          <div class="err" id="models-error" hidden><svg width="15" height="15" aria-hidden="true"><use href="#i-warn"/></svg><span id="models-error-text"></span></div>
+          <div class="mrole"><div class="rl"><span class="mtag slow">SLOW</span><b id="model-slow-why">Every turn</b><span class="badge teal" id="model-slow-badge" hidden></span></div>
+            <select id="model-slow" aria-label="Slow brain model"></select></div>
+          <div class="mrole"><div class="rl"><span class="mtag esc">ESCALATION</span><b id="model-esc-why">Stuck twice, or an operator message</b><span class="badge amber" id="model-esc-badge" hidden></span></div>
+            <select id="model-esc" aria-label="Escalation model"></select></div>
+          <div class="card-actions"><span class="dirty-note" id="models-dirty">No unsaved change</span>
+            <button class="btn ghost sm" id="models-revert" disabled>Revert</button>
+            <button class="btn primary sm" id="models-apply" disabled>Apply from next call</button></div>
+          <div class="server" id="models-loaded"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ============ RUN SETTINGS (built by app.js) ============ -->
+    <section class="card" id="experiment" aria-label="Experiment">
+      <div class="card-h"><h2>Experiment</h2><span class="meta">aids for this run</span><div class="spacer"></div>
+        <span class="xsum"><span class="badge violet" id="x-on"></span><span class="badge" id="x-changed"></span></span></div>
+      <div class="card-b">
+        <div class="xgroups" id="run-settings"></div>
+        <div class="xfoot"><svg><use href="#i-clock"/></svg>Each switch applies from the next turn. Flips are logged, never shown on stream.</div>
       </div>
-    </div>
-    <div class="stage" id="stage">
-      <canvas id="feed-canvas" width="160" height="144"></canvas>
-      <img id="feed-air" hidden alt="On-air preview">
-      <div class="ov tl"><span class="ovpill" id="feed-live" hidden><span class="dot"></span>LIVE</span></div>
-      <div class="feed-overlay" id="feed-overlay"><svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg><span id="feed-overlay-text">Connecting to the live feed…</span></div>
-    </div>
-    <div class="feedbar">
-      <button class="icon-btn" id="btn-mute" aria-label="Unmute" title="Unmute (M)"><svg><use href="#i-mute"/></svg></button>
-      <div class="vol"><input type="range" id="vol" min="0" max="100" aria-label="Volume"><span class="muted mono vol-label" id="vol-label"></span></div>
-      <div class="spacer"></div>
-      <span class="muted hint-desk">Sound starts muted · remembered on this browser</span>
-    </div>
-  </section>
+    </section>
+  </div>
 
-  <!-- ============ CHAT ============ -->
-  <section class="card chat" id="chat" aria-label="Steer pimlo">
-    <div class="card-h">
-      <h2>Steer pimlo</h2>
-      <span class="badge amber" id="chat-queued" hidden></span>
-      <div class="spacer"></div>
-      <span class="meta">Shown on stream</span>
-    </div>
-    <div class="msgs" id="chat-msgs" role="log" aria-live="polite"></div>
-    <button class="newer" id="chat-newer" hidden><svg><use href="#i-down"/></svg>New messages</button>
-    <div class="composer">
-      <div class="box">
-        <textarea id="chat-input" maxlength="1000" rows="1" placeholder="Message pimlo…" aria-label="Message pimlo"></textarea>
-        <button class="send" id="chat-send" aria-label="Send"><svg><use href="#i-send"/></svg></button>
-      </div>
-      <div class="hint"><span><span class="kbd">Enter</span> send · <span class="kbd">Shift</span>+<span class="kbd">Enter</span> new line</span><span class="mono" id="chat-count">0 / 1000</span></div>
-    </div>
-  </section>
+  <!-- ============ NOTEBOOK ============ -->
+  <div class="page page-notebook" id="p-notebook">
+    <div class="page-h"><h1>Notebook</h1><span>pimlo's own notes: goal, lessons, beliefs, places, routines.</span></div>
+    <section class="card"><div class="page-b"><div id="nb-body"></div></div></section>
+  </div>
 
-  <!-- ============ LATEST TURN ============ -->
-  <section class="card" id="turn" aria-label="Latest turn">
-    <div class="card-h">
-      <h2>Latest turn</h2>
-      <span class="meta" id="turn-age"></span>
-      <div class="spacer"></div>
-      <span class="pill think" id="turn-flight" hidden><svg width="11" height="11" class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9"/></svg>Taking a turn…</span>
-      <span class="badge" id="turn-model"></span>
-      <span class="badge" id="turn-latency"></span>
-    </div>
-    <div class="card-b" id="turn-body">
-      <div class="empty"><svg><use href="#i-eye"/></svg><b>No turn yet</b></div>
-    </div>
-  </section>
-
-  <!-- ============ MODELS ============ -->
-  <section class="card" id="models" aria-label="Models">
-    <div class="card-h">
-      <h2>Models</h2>
-      <span class="meta" id="models-meta"></span>
-      <div class="spacer"></div>
-      <button class="icon-btn" id="models-refresh" aria-label="Refresh model list" title="Refresh model list"><svg><use href="#i-refresh"/></svg></button>
-    </div>
-    <div class="card-b">
-      <div class="err" id="models-error" hidden><svg width="15" height="15" aria-hidden="true"><use href="#i-warn"/></svg><span id="models-error-text"></span></div>
-      <div class="role">
-        <div class="rl"><span>Slow brain</span><span class="badge teal" id="model-slow-badge" hidden></span></div>
-        <select id="model-slow" aria-label="Slow brain model"></select>
-        <span class="why" id="model-slow-why">Every turn.</span>
-      </div>
-      <div class="role">
-        <div class="rl"><span>Escalation</span><span class="badge amber" id="model-esc-badge" hidden></span></div>
-        <select id="model-esc" aria-label="Escalation model"></select>
-        <span class="why" id="model-esc-why">Stuck twice in a row, and every operator message.</span>
-      </div>
-      <div class="card-actions">
-        <button class="btn ghost sm" id="models-revert" disabled>Revert</button>
-        <button class="btn primary sm" id="models-apply" disabled>Apply · next call</button>
-      </div>
-      <div id="run-settings"></div>
-    </div>
-  </section>
-
-  <!-- ============ PROGRESS ============ -->
-  <section class="card full" id="progress" aria-label="Progress">
-    <div class="card-h">
-      <h2>Progress</h2>
-      <span class="meta" id="pg-age"></span>
-      <div class="spacer"></div>
-      <span class="badge violet" id="pg-count" hidden></span>
-    </div>
-    <div class="card-b" id="pg-body"></div>
-  </section>
-
-  <!-- ============ WORKBENCH TABS ============ -->
-  <section class="card full" id="bench" aria-label="Workbench">
-    <div class="tabs" role="tablist">
-      <button class="tab on" data-tab="notebook" role="tab">Notebook <span class="badge" id="nb-count"></span></button>
-      <button class="tab" data-tab="events" role="tab">Events</button>
-      <button class="tab" data-tab="runs" role="tab">Runs &amp; games</button>
-      <button class="tab" data-tab="prompts" role="tab">Prompts &amp; context <span class="badge violet" id="prompts-count" hidden></span><span class="badge red" id="prompts-broken" hidden></span></button>
-    </div>
-
-    <!-- notebook -->
-    <div class="pane on" id="p-notebook">
-      <div id="nb-body"></div>
-    </div>
-
-    <!-- events -->
-    <div class="pane" id="p-events">
-      <div class="evtools" role="group" aria-label="Event filter">
-        <button class="chip on" data-filter="all">All</button><button class="chip" data-filter="turns">Turns</button><button class="chip" data-filter="operator">Operator</button><button class="chip" data-filter="stuck">Stuck &amp; notebook</button><button class="chip" data-filter="problems">Problems</button><button class="chip" data-filter="lifecycle">Lifecycle</button>
-        <div class="spacer"></div><span class="muted">Newest first · live</span>
-      </div>
-      <div class="evlist" id="ev-list"></div>
-    </div>
-
-    <!-- runs -->
-    <div class="pane" id="p-runs">
+  <!-- ============ RUNS ============ -->
+  <div class="page page-runs" id="p-runs">
+    <div class="page-h"><h1>Runs</h1><span>Each run keeps its own notebook, settings and history. Switching takes pimlo off air for about a minute.</span></div>
+    <section class="card"><div class="page-b">
       <div class="table-wrap">
         <table class="runs">
           <thead><tr><th>Name</th><th>Game</th><th class="hide-sm">Created</th><th></th></tr></thead>
@@ -199,10 +213,13 @@
         <div class="help" id="games-help"></div>
         <div class="empty" id="games-empty" hidden><svg><use href="#i-gamepad"/></svg><b>No playable games</b><span>No ROM in <span class="mono">roms/</span> matches a known game. Add a ROM file there, then rescan.</span></div>
       </form>
-    </div>
+    </div></section>
+  </div>
 
-    <!-- prompts and context -->
-    <div class="pane" id="p-prompts">
+  <!-- ============ PROMPTS ============ -->
+  <div class="page page-prompts" id="p-prompts">
+    <div class="page-h"><h1>Prompts</h1><span>Every prompt text the models get, and the last turn as the model saw it.</span></div>
+    <section class="card"><div class="page-b">
       <div class="prompts">
         <div class="plist" id="prompt-list" role="listbox" aria-label="Prompts"></div>
         <div class="editor" id="prompt-editor">
@@ -241,9 +258,50 @@
         </div>
         <div class="empty" id="lt-empty" hidden><svg><use href="#i-eye"/></svg><b>No turn recorded yet</b><span>The full prompt of the next turn shows up here.</span></div>
       </div>
-    </div>
-  </section>
+    </div></section>
+  </div>
+
+  <!-- ============ EVENTS ============ -->
+  <div class="page page-events" id="p-events">
+    <div class="page-h"><h1>Events</h1><span>Everything the bot logs, newest first.</span></div>
+    <section class="card"><div class="page-b">
+      <div class="evtools" role="group" aria-label="Event filter">
+        <button class="chip on" data-filter="all">All</button><button class="chip" data-filter="turns">Turns</button><button class="chip" data-filter="operator">Operator</button><button class="chip" data-filter="stuck">Stuck &amp; notebook</button><button class="chip" data-filter="problems">Problems</button><button class="chip" data-filter="lifecycle">Lifecycle</button>
+        <div class="spacer"></div><span class="muted">Newest first · live</span>
+      </div>
+      <div class="evlist" id="ev-list"></div>
+    </div></section>
+  </div>
+
+  <!-- ============ PROGRESS ============ -->
+  <div class="page page-progress" id="p-progress">
+    <div class="page-h"><h1>Progress</h1><span>Operator view only. pimlo never sees this page or its data.</span></div>
+    <section class="card full" id="progress" aria-label="Progress">
+      <div class="card-h">
+        <h2>Progress</h2>
+        <span class="meta" id="pg-age"></span>
+        <div class="spacer"></div>
+        <span class="badge violet" id="pg-count" hidden></span>
+      </div>
+      <div class="card-b" id="pg-body"></div>
+    </section>
+  </div>
 </main>
+
+<!-- ============ PHONE TAB BAR ============ -->
+<nav class="tabbar" id="tabbar" aria-label="Pages">
+  <a href="#/live" data-tab="live"><svg><use href="#i-tv"/></svg><span>Live</span></a>
+  <a href="#/steer" data-tab="steer"><svg><use href="#i-chat"/></svg><span class="dotn" id="tab-queued" hidden></span><span>Steer</span></a>
+  <a href="#/notebook" data-tab="notebook"><svg><use href="#i-book"/></svg><span>Notebook</span></a>
+  <a href="#/experiment" data-tab="experiment"><svg><use href="#i-flask"/></svg><span>Experiment</span></a>
+  <button type="button" id="tab-more" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu"><svg><use href="#i-menu"/></svg><span>More</span></button>
+</nav>
+<div class="menu more-menu" id="more-menu" role="menu" hidden>
+  <a href="#/runs" role="menuitem" data-tab="runs">Runs<small>Switch, rename, create runs</small></a>
+  <a href="#/prompts" role="menuitem" data-tab="prompts">Prompts<small>Edit prompt texts</small></a>
+  <a href="#/events" role="menuitem" data-tab="events">Events<small>Everything the bot logs</small></a>
+  <a href="#/progress" role="menuitem" data-tab="progress">Progress<small>Totals, milestones, areas</small></a>
+</div>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 

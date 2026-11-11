@@ -107,3 +107,30 @@ Possible removals or demotions:
 
 Bugs that phase 2 would fix as part of the redesign: the dead run chip, the clipped phone status
 pill, and disabled buttons that look pressed.
+
+## Phase 2: built (owner picked B; trail and review tags yes; chart and sound hint kept)
+
+Side by side, mockup left and build right: `compare-live-1440.png`, `compare-experiment-1440.png`,
+`compare-live-390.png`, `compare-experiment-390.png`. Every page as built: `after-*.png`
+(`after-live-marks-1440.png` shows stuck, escalation, operator and failure rows in the trail, from
+synthetic events appended to the local copy).
+
+How the screenshots were taken: a local admin against a copy of the `pure ornith 2h bench` run dir
+(no bot, no LM, apple untouched):
+
+```
+uv run python docs/measurements/2026-11-admin-redesign/preview.py /path/to/run-copy 8799 --turn-in-flight
+uv run --no-project --with playwright python docs/measurements/2026-11-admin-redesign/shoot_after.py
+```
+
+Differences from the mockup, on purpose:
+- The models card keeps today's "in use" / "changed" badges.
+- The loaded-models box says "Loaded in LM Studio": the page does not know the host's name.
+- The feed keeps its sound hint, on its own line under the volume control (owner ruling).
+
+Routes are `#/live`, `#/steer`, `#/notebook`, `#/experiment`, `#/runs`, `#/prompts`, `#/events`,
+`#/progress`. With a plain `#experiment` the browser jumped to the element of that id.
+`#/steer` is the phone's full-height chat; on a desktop it shows Live.
+
+Known trade-off: the mute and volume controls live in the feed card, so on other pages
+(and on the phone's Steer page) game sound keeps playing with no mute on screen. Sound starts muted.
