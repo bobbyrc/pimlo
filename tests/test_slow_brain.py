@@ -46,6 +46,14 @@ def test_prompt_sections_and_no_game_words():
     assert "Screen changed since your last turn: yes" in text2
 
 
+def test_memory_flood_is_summarised_in_the_turn_prompt():
+    prev = {a: 0 for a in range(0xC000, 0xC000 + 300)}
+    obs = SimpleNamespace(frame=np.zeros((144, 160, 3), np.uint8), memory={a: 1 for a in prev})
+    text, _ = build_prompt(inp(previous_memory=prev, obs=obs))
+    assert "300 bytes changed, too many to list one by one." in text
+    assert "0xC000-0xC12B (300)" in text and "0xC000: 0 → 1" not in text
+
+
 def test_parse_drops_invalid_items_and_reports_them():
     data = {"thought": "t", "presses": [
         {"buttons": ["A"], "hold": 4, "wait": 4},

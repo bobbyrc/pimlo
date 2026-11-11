@@ -34,6 +34,7 @@ PRESS_HISTORY_TURNS = 50  # recent turns kept for the press counts line
 GOAL_STALE_TRIPS = 3  # stuck trips under one goal topic before the turn prompt states how long the goal has held (docs: fires at turn 35-126 in every live fixation stretch, later in productive goals)
 MAX_OPERATOR_HISTORY = 8
 MAX_HISTORY_CHARS = 300
+MEMORY_LIST_CAP = 80  # changed bytes listed one per line; past it memory.format_changes summarises
 KEYS = ("thought", "presses", "expect", "notebook", "read", "reply")
 def _press_item(buttons: tuple[str, ...]) -> dict:
     return {"anyOf": [
@@ -276,7 +277,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
         noise.observe(inp.recent_memory)
         changes = [c for c in diff_memory(inp.previous_memory, inp.obs.memory) if not noise.is_noise(c.address)]
         if changes:
-            parts.append(prompts.fill(texts["turn_memory"], {"changes": format_changes(changes, cap=80, digits=inp.platform.address_digits)}))
+            parts.append(prompts.fill(texts["turn_memory"], {"changes": format_changes(changes, cap=MEMORY_LIST_CAP, digits=inp.platform.address_digits)}))
     if inp.read_results:
         parts.append(prompts.fill(texts["turn_reads"], {"reads": inp.read_results}))
     if inp.feedback:

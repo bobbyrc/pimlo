@@ -180,6 +180,23 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   ships there and is used in tests. There is no console reset that keeps cartridge RAM
   (`env.reset()` restores the initial state and wipes the save). The bundled `start.state` is
   gzip-compressed.
+- **Generated integrations** (2026-11-11, genesis-smoke F1): a ROM in the ROM folder that no integration
+  matches by SHA-1 gets a data-only integration from `runs.list_games` (the admin's Runs → Rescan and the
+  bot's `find_game` both go through it) in `<data_dir>/integrations/<Name>-<System>-v0/`: `rom.sha` plus
+  `data.json` `{"info": {}}`, `metadata.json` `{}` and `scenario.json` `{"reward": {}, "done": {}}`; no
+  state, labels or probe, so the game boots from power-on. The console comes from the file extension
+  (`emulator.rom_extensions`: stable-retro's `EMU_EXTENSIONS` narrowed to systems with a core). `<Name>` is
+  the file name with bracketed tags dropped and words joined ("Phantasy Star II (USA, Europe) (Rev A).md"
+  → `PhantasyStarII`); it is only the admin's game id and never reaches the model. An integration in
+  `src/pimlo/games/` or stable-retro's data with the same hash always wins: the generated root is searched
+  last and no folder is written for a known hash. An id already taken by a different ROM, ignoring case (macOS
+  folder names ignore it), gets the first 7 hash digits appended; names are cut at 64 characters; copies of
+  one ROM give one integration. A ROM whose folder cannot be written (read-only or full data dir) is refused;
+  it never hides the other games. Refused, with a reason from
+  `runs.make_integrations` (not shown in the admin yet): extensions with no core here, including `.bin`
+  (several consoles share it: rename the file to its console's extension), and archives (`.zip`, `.7z`,
+  ...: never unpacked; extract the ROM yourself). Tests point `runs.generated_root` at a temp dir (autouse
+  fixture in `tests/conftest.py`).
 - **Laya:** the ANE bundle has a 96-token budget per call; the client raises `LayaBudgetError` on
   truncation. Batched yes/no per option works (18–19/20); multiple-choice styles are near chance.
   The bot's fast question needs ≥ 2 non-empty options and at least one `{named_byte}` slot.
@@ -394,6 +411,19 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   again. ssh sessions are exempt, so testing over ssh lies (like the Local Network gotcha). The
   archive therefore writes on its own thread: a held call becomes one `history_failed` ("stalled"),
   never a hung turn. Check with `log show --predicate 'subsystem == "com.apple.TCC"' --last 30m`.
+- **Screenshot scale** (`screen.scale_for`, 2026-11-11): the model's image is the screen at the integer
+  scale nearest the one giving 480×432 (a 160×144 screen at ×3), at most ×3: 160×144 stays ×3, 320×224 is
+  ×2 (640×448). A fixed ×3 made a 320×224 screen 960×672, about 630 image tokens against 210. An integer
+  scale keeps every game pixel square and the grid on pixel edges; the grid is still every `grid_px` game
+  pixels (`docs/measurements/2026-11-genesis-fixes.md`).
+- **Memory-diff floods** (`memory.format_changes`, 2026-11-11): up to 80 changed bytes
+  (`slow_brain.MEMORY_LIST_CAP`) are listed one per line as before. Past 80 the prompt gives the count, the
+  3 largest blocks (8 or more changed bytes, at most 2 unchanged bytes between neighbours) as address
+  ranges, and the 40 most isolated other bytes. Buffers change in blocks and state bytes mostly alone. A
+  scene change on a 320×224 game changed 7,117 bytes, and the old list showed its 80 lowest addresses,
+  all graphics data.
+- **Archived frames** keep every game pixel up to 640×480 (`history.MAX_THUMB_W/H`); the old 256×240 cap
+  stored 320×224 screens at 160×112.
 
 ## Where to look
 

@@ -3,11 +3,16 @@
 import hashlib
 import json
 import os
+import shutil
+from pathlib import Path
 
 import pytest
+import stable_retro
 
 from pimlo import runs
-from pimlo.runs import RunStore, find_game, game_roots, list_games
+from pimlo.config import load_settings
+from pimlo.emulator import RetroEmulator, rom_extensions, rom_sha1
+from pimlo.runs import RunStore, clean_name, find_game, game_roots, list_games, make_integrations
 
 
 def make_integration(root, game_id, sha=None):
@@ -416,3 +421,168 @@ def test_find_game_uses_the_integration_roots(tmp_path, monkeypatch):
 def test_game_roots_include_bundled_data():
     assert game_roots()[1].name == "data"
     assert (game_roots()[1] / "stable" / "Airstriker-Genesis-v0" / "rom.sha").exists()
+
+
+# --- generated integrations ---------------------------------------------------
+
+AIRSTRIKER = Path(stable_retro.__file__).parent / "data" / "stable" / "Airstriker-Genesis-v0"
+
+
+def test_unmatched_rom_gets_a_generated_integration_that_boots(tmp_path):
+    gen = runs.generated_root()
+    roms = tmp_path / "roms"
+    roms.mkdir()
+    rom = roms / "Air Striker (World) [!].md"
+    shutil.copy(AIRSTRIKER / "rom.md", rom)
+    roots = [tmp_path / "empty-root", gen]
+
+    [g] = list_games(roms, roots)
+    system = rom_extensions()[".md"]
+    assert g.id == f"AirStriker-{system}-v0"
+    assert g.integration_dir == gen / g.id
+    assert g.rom_path == rom
+    assert g.supported
+    assert sorted(p.name for p in g.integration_dir.iterdir()) == ["data.json", "metadata.json", "rom.sha", "scenario.json"]
+    assert (g.integration_dir / "rom.sha").read_text().split() == [rom_sha1(rom)]
+    assert json.loads((g.integration_dir / "data.json").read_text()) == {"info": {}}
+    assert json.loads((g.integration_dir / "metadata.json").read_text()) == {}
+    assert json.loads((g.integration_dir / "scenario.json").read_text()) == {"reward": {}, "done": {}}
+
+    emu = RetroEmulator(g.id, g.integration_dir, g.rom_path, tmp_path / "work")
+    try:
+        for _ in range(10):
+            emu.step()
+        assert emu.frame().size > 0 and emu.buttons
+    finally:
+        emu.close()
+
+    assert list_games(roms, roots) == [g]
+    assert [p.name for p in gen.iterdir()] == [g.id]
+
+
+def test_existing_integration_wins_over_generation(tmp_path):
+    roms = tmp_path / "roms"
+    roms.mkdir()
+    shutil.copy(AIRSTRIKER / "rom.md", roms / "Air Striker.md")
+    root = tmp_path / "root"
+    make_integration(root, "Airstriker-Genesis-v0", rom_sha1(roms / "Air Striker.md"))
+
+    [g] = list_games(roms, [root, runs.generated_root()])
+    assert g.id == "Airstriker-Genesis-v0"
+    assert g.integration_dir.parent == root
+    assert g.rom_path == roms / "Air Striker.md"
+    assert not runs.generated_root().exists()
+
+
+def test_generated_id_taken_by_another_rom_gets_the_hash(tmp_path):
+    roms = tmp_path / "roms"
+    roms.mkdir()
+    rom = roms / "Air Striker.md"
+    shutil.copy(AIRSTRIKER / "rom.md", rom)
+    system = rom_extensions()[".md"]
+    root = tmp_path / "root"
+    make_integration(root, f"AirStriker-{system}-v0", "d" * 40)
+
+    games = list_games(roms, [root, runs.generated_root()])
+    [playable] = [g for g in games if g.rom_path is not None]
+    assert playable.id == f"AirStriker{rom_sha1(rom)[:7]}-{system}-v0"
+
+
+def test_copies_of_one_rom_give_one_integration(tmp_path):
+    roms = tmp_path / "roms"
+    roms.mkdir()
+    shutil.copy(AIRSTRIKER / "rom.md", roms / "A.md")
+    shutil.copy(AIRSTRIKER / "rom.md", roms / "B.md")
+    gen = runs.generated_root()
+
+    [g] = list_games(roms, [tmp_path / "empty-root", gen])
+    system = rom_extensions()[".md"]
+    assert g.id == f"A-{system}-v0"
+    assert g.rom_path == roms / "A.md"
+    assert [p.name for p in gen.iterdir()] == [g.id]
+
+
+def test_unsupported_files_are_refused_with_a_reason(tmp_path):
+    gen = runs.generated_root()
+    roms = tmp_path / "roms"
+    refused = make_integrations(
+        {"a" * 40: roms / "x.bin", "b" * 40: roms / "y.zip", "c" * 40: roms / "README", "e" * 40: roms / ".DS_Store"},
+        {}, gen)
+    assert set(refused) == {"x.bin", "y.zip", "README"}
+    assert ".bin" in refused["x.bin"] and "rename" in refused["x.bin"] and ".md" in refused["x.bin"]
+    assert "archive" in refused["y.zip"]
+    assert "no extension" in refused["README"]
+    assert not gen.exists()
+
+
+def test_a_rom_that_cannot_be_written_is_refused_and_hides_nothing(tmp_path, monkeypatch):
+    roms = tmp_path / "roms"
+    roms.mkdir()
+    shutil.copy(AIRSTRIKER / "rom.md", roms / "Air Striker.md")
+    (roms / "b.gb").write_bytes(b"two")
+    root = tmp_path / "root"
+    make_integration(root, "Known-GameBoy", rom_sha1(roms / "b.gb"))
+
+    def fail(path, text):
+        raise PermissionError("read-only file system")
+
+    monkeypatch.setattr(runs, "_write_atomic", fail)
+    games = list_games(roms, [root, runs.generated_root()])
+    assert [g.id for g in games if g.rom_path] == ["Known-GameBoy"]
+
+    refused = make_integrations({rom_sha1(roms / "Air Striker.md"): roms / "Air Striker.md"}, {}, runs.generated_root())
+    assert "could not write" in refused["Air Striker.md"]
+
+
+def test_clean_name():
+    assert clean_name("Phantasy Star II (USA, Europe) (Rev A)") == "PhantasyStarII"
+    assert clean_name("Pokémon - Blue Version [!]") == "PokemonBlueVersion"
+    assert clean_name("sonic the hedgehog") == "SonicTheHedgehog"
+    assert clean_name("(1)") == "Game"
+    assert len(clean_name("x" * 300)) == 64
+
+
+def test_long_rom_file_name_still_lists(tmp_path):
+    roms = tmp_path / "roms"
+    roms.mkdir()
+    shutil.copy(AIRSTRIKER / "rom.md", roms / ("A" * 240 + ".md"))
+    [g] = list_games(roms, [tmp_path / "empty-root", runs.generated_root()])
+    assert g.rom_path is not None
+    assert len(g.id) < 100
+
+
+def test_ids_differing_only_in_case_do_not_share_a_folder(tmp_path):
+    roms = tmp_path / "roms"
+    roms.mkdir()
+    (roms / "Foo (USA).md").write_bytes(b"one")
+    (roms / "FOO (Europe).md").write_bytes(b"two")
+    roots = [tmp_path / "empty-root", runs.generated_root()]
+    games = list_games(roms, roots)
+    assert len(games) == 2
+    assert all(g.rom_path is not None for g in games)
+    assert len({g.id.lower() for g in games}) == 2
+    assert len(list(runs.generated_root().iterdir())) == 2
+    assert [(g.id, g.rom_path) for g in list_games(roms, roots)] == [(g.id, g.rom_path) for g in games]
+
+
+def test_game_roots_search_generated_last():
+    assert game_roots()[-1] == runs.generated_root()
+
+
+@pytest.mark.rom
+def test_generated_integration_boots_the_local_rom(tmp_path):
+    src = load_settings().rom_path
+    if not src.exists():
+        pytest.skip(f"ROM not found at {src}")
+    roms = tmp_path / "roms"
+    roms.mkdir()
+    (roms / src.name).symlink_to(src.resolve())
+    [g] = list_games(roms, [runs.generated_root()])
+    assert g.integration_dir.parent == runs.generated_root() and g.supported
+    emu = RetroEmulator(g.id, g.integration_dir, g.rom_path, tmp_path / "work")
+    try:
+        for _ in range(10):
+            emu.step()
+        assert emu.frame().size > 0 and emu.buttons
+    finally:
+        emu.close()

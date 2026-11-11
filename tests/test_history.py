@@ -85,11 +85,18 @@ def test_png_many_colours_is_rgb_and_lossless():
     assert np.array_equal(np.asarray(im.convert("RGB")), f)
 
 
-def test_big_frame_is_thumbnailed_by_step_three():
-    f = rgb_frame(2, h=480, w=640)
+def test_320x224_frame_is_archived_at_full_size():
+    f = rgb_frame(2, h=224, w=320)
     im = Image.open(io.BytesIO(frame_png(f)))
-    assert im.size == (214, 160)
-    assert np.array_equal(np.asarray(im.convert("RGB")), f[::3, ::3])
+    assert im.size == (320, 224)
+    assert np.array_equal(np.asarray(im.convert("RGB")), f)
+
+
+def test_frame_over_the_cap_keeps_every_kth_pixel():
+    f = rgb_frame(2, h=960, w=1280)
+    im = Image.open(io.BytesIO(frame_png(f)))
+    assert im.size == (640, 480)
+    assert np.array_equal(np.asarray(im.convert("RGB")), f[::2, ::2])
 
 
 def test_frame_sha_is_stable_hex_and_content_based():
