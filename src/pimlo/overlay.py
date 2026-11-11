@@ -196,6 +196,8 @@ def _toast(exchanges, now: float) -> Toast | None:
     prev_end = float("-inf")
     timeline = []
     for msg, op_t, reply, reply_t in exchanges:
+        if not math.isfinite(op_t):
+            continue
         start = max(op_t, prev_end)
         last = max(start, reply_t) if reply_t is not None else start
         prev_end = last + TOAST_S
@@ -414,7 +416,9 @@ class EventFollower:
 
     def _apply(self, ev: dict) -> None:
         try:
-            self._fold(event_kind(ev.get("kind")), ev, float(ev.get("t")))
+            t = float(ev.get("t"))
+            if math.isfinite(t):  # an inf or NaN time would stick in the toast queue or the clock
+                self._fold(event_kind(ev.get("kind")), ev, t)
         except (TypeError, ValueError, AttributeError, ArithmeticError):
             pass  # a malformed event is skipped, never fatal
 
@@ -483,9 +487,14 @@ class EventFollower:
         elif kind == "reply":
             text = _text(ev.get("text")) or None
             if text:
-                for ex in self._exchanges:
-                    if ex[2] is None and ex[1] <= t:
-                        ex[2], ex[3] = text, t
+                # The bot answers the messages it took when the turn in flight started; one sent during
+                # that turn waits for the next one.
+                cutoff = self._thinking_since if self._thinking_since is not None else t
+                targets = [ex for ex in self._exchanges if ex[2] is None and ex[1] <= cutoff]
+                if not targets:  # odd ordering: answer the oldest open message sent before this reply
+                    targets = [ex for ex in self._exchanges if ex[2] is None and ex[1] <= t][:1]
+                for ex in targets:
+                    ex[2], ex[3] = text, t
         elif kind == "stuck":
             self._stuck_t.append(t)
             self._last_stuck = t
@@ -511,7 +520,8 @@ class EventFollower:
             fast = d.get("fast") or {}
             entries = d.get("entries") or []
             lessons = [_text(e["text"]) for e in entries if e.get("kind") == "lesson"][-3:]
-            goal, named = _text(d.get("goal")) or None, d.get("named") or {}
+            goal, named = _text(d.get("goal")) or None, d.get("named")
+            named = named if isinstance(named, dict) else {}
             question = _text(fast.get("question")) or None
             newest = sorted((e for e in entries if isinstance(e, dict)),
                             key=lambda e: -(_num(e.get("created")) or 0.0))[:2]
@@ -616,16 +626,19 @@ def _wrap_head(draw, text: str, font, width: int, max_lines: int) -> list[str]:
 @functools.lru_cache(maxsize=1024)
 def _wrap_cached(text: str, fnt, width: float, max_lines: int) -> tuple[str, ...]:
     """_wrap_head, memoised: the panel re-renders every second but its texts rarely change."""
+    text = " ".join(str(text).split())  # Pillow cannot measure a newline; one line keeps the wrap the same
     return tuple(_wrap_head(_MEASURE, text, fnt, width, max_lines))
 
 
 @functools.lru_cache(maxsize=1024)
 def _fit_cached(text: str, fnt, width: float) -> str:
+    text = " ".join(str(text).split())
     return _fit(_MEASURE, text, fnt, width)
 
 
 @functools.lru_cache(maxsize=256)
 def _fit_long_cached(text: str, fnt, width: float) -> str:
+    text = " ".join(str(text).split())
     return _fit_long(_MEASURE, text, fnt, width)
 
 
@@ -926,7 +939,8 @@ def _draw_notes(img, s: OverlayState) -> None:
 def _draw_journey(img, s: OverlayState) -> None:
     d = ImageDraw.Draw(img)
     _label(d, 48, 957, "Journey")
-    d.text((48, 1000), f"{s.screens_found:,}", font=font("mono-bold", 40), fill=TEXT, anchor="lm")
+    f_count = font("mono-bold", 40)
+    d.text((48, 1000), _fit_cached(f"{s.screens_found:,}", f_count, 150), font=f_count, fill=TEXT, anchor="lm")
     d.text((48, 1034), "screens found", font=font("regular", 20), fill=MUTED, anchor="lm")
     shown = s.journey[-7:]
     if not shown:

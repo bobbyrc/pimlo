@@ -2,6 +2,7 @@ import itertools
 import json
 import os
 import time
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -363,6 +364,36 @@ def test_journey_thumbnails_are_pasted_into_their_slots(tmp_path):
 def test_missing_thumbnail_path_does_not_raise():
     img = ov.render_layer(OverlayState(journey=("/nonexistent/a.png", "/nonexistent/b.png")), NOW).img
     assert _px(img, 945, 260) == ov._rgb(ov.LINE_STRONG)  # older slot, outline drawn without a picture
+
+
+def test_newlines_tabs_and_carriage_returns_in_texts_do_not_crash_the_render(tmp_path):
+    bad = "go left\nthen up\r\nnow\tfast"
+    _ev(tmp_path / "events.jsonl",
+        {"t": 990.0, "kind": "operator", "text": bad},
+        {"t": 991.0, "kind": "reply", "text": bad},
+        {"t": 995.0, "kind": "turn_start", "model": bad},
+        {"t": 996.0, "kind": "turn", "thought": bad, "goal": bad, "expect": bad})
+    (tmp_path / "notebook.json").write_text(json.dumps({
+        "goal": "", "named": {}, "fast": None,
+        "entries": [{"kind": bad, "text": bad, "votes": 1, "created": 5.0}],
+        "tombstones": [{"text": bad, "how": bad}],
+    }))
+    state = EventFollower(tmp_path).poll(now=1000.0)
+    assert state.toast is not None  # the operator message is on screen, so its text is drawn
+    ov.render_layer(replace(state, milestone=(bad, 3600.0, 1000.0)), 1000.0)
+
+
+def test_nan_start_time_does_not_break_poll_or_render(tmp_path):
+    with open(tmp_path / "events.jsonl", "a") as f:
+        f.write('{"t": NaN, "kind": "start"}\n')
+    state = EventFollower(tmp_path).poll(now=1000.0)
+    ov.render_layer(state, 1000.0)
+
+
+def test_huge_screens_found_is_fitted_and_stays_left_of_the_thumbnails():
+    big = ov.render_layer(OverlayState(screens_found=10**9), NOW).img
+    small = ov.render_layer(OverlayState(screens_found=0), NOW).img
+    assert (big[980:1020, 200:212] == small[980:1020, 200:212]).all()
 
 
 def test_no_thumbnails_says_so(monkeypatch):

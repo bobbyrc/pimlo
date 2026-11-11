@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
@@ -57,6 +58,32 @@ def test_missing_png_items_are_skipped(tmp_path):
     assert j.consider(_noise(1), 1.0)
     (tmp_path / JOURNEY_DIR / "000000.png").unlink()
     assert len(Journey(tmp_path)) == 0
+
+
+def test_huge_time_in_index_is_skipped_without_raising(tmp_path):
+    j = Journey(tmp_path)
+    assert j.consider(_noise(1), 1.0)
+    index = tmp_path / JOURNEY_DIR / "index.json"
+    item = json.loads(index.read_text())["items"][0]
+    index.write_text('{"version": 1, "items": [{"file": "%s", "fp": "%s", "t": %s}]}'
+                     % (item["file"], item["fp"], "9" * 400))
+    assert len(Journey(tmp_path)) == 0
+
+
+def test_huge_time_passed_to_consider_is_refused_and_leaves_no_file(tmp_path):
+    assert Journey(tmp_path).consider(_noise(1), 10**400) is False
+    assert not list((tmp_path / JOURNEY_DIR).glob("*.png"))
+
+
+def test_failed_save_leaves_no_tmp_and_returns_false(tmp_path, monkeypatch):
+    def partial_then_fail(self, fp, *args, **kwargs):
+        Path(fp).write_bytes(b"partial")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Image.Image, "save", partial_then_fail)
+    assert Journey(tmp_path).consider(_noise(1), 1.0) is False
+    assert not list((tmp_path / JOURNEY_DIR).glob("*.tmp"))
+    assert not list((tmp_path / JOURNEY_DIR).glob("*.png"))
 
 
 def test_large_frame_saved_within_thumb_bounds(tmp_path):

@@ -1,6 +1,7 @@
 import io
 import itertools
 import json
+import math
 import os
 import shutil
 from dataclasses import replace
@@ -273,6 +274,10 @@ def _ex(msg, op_t, reply=None, reply_t=None):
 
 def test_toast_none_before_a_message_and_thirty_seconds_after_it():
     assert _toast([], 0.0) is None
+
+
+def test_toast_ignores_an_exchange_with_a_non_finite_time():
+    assert _toast([["bad", math.inf, None, None], ["ok", 100.0, None, None]], 101.0).msg == "ok"
     ex = [_ex("go", 100.0)]
     assert _toast(ex, 99.0) is None
     assert _toast(ex, 100.0) == Toast("go", 100.0, None, 130.0, 0)
@@ -326,6 +331,31 @@ def test_follower_toast_reply_and_queue(tmp_path):
     assert f.poll(now=170.0).toast is None
 
 
+def test_reply_answers_only_messages_sent_before_the_turn_in_flight(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 0.0, "kind": "operator", "text": "A"},
+        {"t": 1.0, "kind": "turn_start"}, {"t": 5.0, "kind": "operator", "text": "B"},
+        {"t": 10.0, "kind": "reply", "text": "ra"}, {"t": 11.0, "kind": "turn"},
+        {"t": 12.0, "kind": "turn_start"}, {"t": 20.0, "kind": "reply", "text": "rb"})
+    f = EventFollower(tmp_path)
+    t = f.poll(now=21.0).toast
+    assert t.msg == "A" and t.reply == "ra"  # B arrived while the turn was in flight: not answered by it
+    t = f.poll(now=45.0).toast
+    assert t.msg == "B" and t.reply == "rb"
+
+
+def test_reply_with_no_message_before_its_turn_goes_to_oldest_unanswered(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 0.0, "kind": "turn_start"}, {"t": 5.0, "kind": "operator", "text": "A"},
+        {"t": 6.0, "kind": "reply", "text": "ra"})
+    assert EventFollower(tmp_path).poll(now=7.0).toast.reply == "ra"
+
+
+def test_operator_with_infinite_time_is_skipped(tmp_path):
+    with open(tmp_path / "events.jsonl", "a") as f:
+        f.write('{"t": 1e999, "kind": "operator", "text": "bad"}\n')
+        f.write('{"t": 100.0, "kind": "operator", "text": "good"}\n')
+    assert EventFollower(tmp_path).poll(now=101.0).toast.msg == "good"
+
+
 def test_goal_history_merges_similar_topics_and_keeps_last_three(tmp_path):
     _ev(tmp_path / "events.jsonl", {"t": 1.0, "kind": "turn", "goal": "Find the exit"},
         {"t": 2.0, "kind": "turn", "goal": "Find the exit now"},
@@ -348,6 +378,11 @@ def test_stuck_and_escalate_events_count_totals(tmp_path):
         {"t": 3.0, "kind": "escalate", "reason": "stuck"}, {"t": 4.0, "kind": "escalate"})
     s = EventFollower(tmp_path).poll(now=5.0)
     assert s.stuck_total == 2 and s.escalations_total == 2
+
+
+def test_notebook_named_that_is_not_a_dict_is_ignored(tmp_path):
+    _notebook(tmp_path, named=["abc"])
+    assert EventFollower(tmp_path).poll(now=1.0).named == {}
 
 
 def test_notebook_notes_newest_first_with_int_votes_and_gone(tmp_path):

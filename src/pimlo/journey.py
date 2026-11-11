@@ -43,10 +43,15 @@ class Journey:
             return []
         items = []
         for item in data["items"]:
-            if (isinstance(item, dict) and isinstance(item.get("file"), str) and _FILE.fullmatch(item["file"])
+            if not (isinstance(item, dict) and isinstance(item.get("file"), str) and _FILE.fullmatch(item["file"])
                     and isinstance(item.get("fp"), str) and _FP.fullmatch(item["fp"])
                     and isinstance(item.get("t"), (int, float)) and (self.dir / item["file"]).exists()):
-                items.append({"file": item["file"], "fp": item["fp"], "t": float(item["t"])})
+                continue
+            try:
+                t = float(item["t"])
+            except OverflowError:  # an int too big for a float: the item is invalid
+                continue
+            items.append({"file": item["file"], "fp": item["fp"], "t": t})
         return items
 
     def __len__(self) -> int:
@@ -80,8 +85,12 @@ class Journey:
                 dropped = [item for item in items if item not in keep]
                 items = keep
             self._write_index(items)
-        except (OSError, ValueError, TypeError):
-            (self.dir / name).unlink(missing_ok=True)
+        except (OSError, ValueError, TypeError, OverflowError):
+            for path in (self.dir / name, self.dir / (name + ".tmp")):
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
             return False
         self.items = items
         self._next += 1
