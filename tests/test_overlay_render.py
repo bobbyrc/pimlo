@@ -2,13 +2,14 @@ import itertools
 import json
 import os
 import time
+from dataclasses import replace
 
 import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
 from pimlo import overlay as ov
-from pimlo.overlay import EventFollower, OverlayState, ProgressView
+from pimlo.overlay import EventFollower, OverlayState, ProgressView, Toast
 
 
 def _ev(path, *events, mode="a"):
@@ -80,29 +81,37 @@ def test_stuck_since_shows_for_sixty_seconds(tmp_path):
     assert f.poll(now=161.0).stuck_since is None
 
 
-def test_chat_active_for_ninety_seconds_after_operator(tmp_path):
-    ev = tmp_path / "events.jsonl"
-    _ev(ev, {"t": 100.0, "kind": "operator", "text": "go up"})
+def test_toast_shows_thirty_seconds_after_operator_message(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "operator", "text": "go up"})
     f = EventFollower(tmp_path)
-    s = f.poll(now=110.0)
-    assert s.chat_active is True and s.chat_reply is None and s.reply_t is None
+    assert f.poll(now=110.0).toast == Toast("go up", 100.0, None, 130.0, 0)
+    assert f.poll(now=131.0).toast is None
 
 
-def test_chat_ignores_reply_older_than_latest_operator(tmp_path):
-    _ev(tmp_path / "events.jsonl", {"t": 95.0, "kind": "reply", "text": "old"},
-        {"t": 100.0, "kind": "operator", "text": "go"})
-    s = EventFollower(tmp_path).poll(now=110.0)
-    assert s.chat_reply is None and s.reply_t is None and s.chat_active is True
-
-
-def test_chat_reply_and_expiry_after_reply(tmp_path):
-    ev = tmp_path / "events.jsonl"
-    _ev(ev, {"t": 100.0, "kind": "operator", "text": "go"}, {"t": 120.0, "kind": "reply", "text": "on it"})
+def test_toast_reply_extends_end_and_is_shown_until_then(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "operator", "text": "go"},
+        {"t": 120.0, "kind": "reply", "text": "on it"})
     f = EventFollower(tmp_path)
-    s = f.poll(now=121.0)
-    assert s.chat_reply == "on it" and s.reply_t == 120.0 and s.chat_active is True
-    assert f.poll(now=209.0).chat_active is True
-    assert f.poll(now=211.0).chat_active is False
+    t = f.poll(now=121.0).toast
+    assert t.reply == "on it" and t.op_t == 100.0 and t.end == 150.0
+    assert f.poll(now=149.0).toast is not None
+    assert f.poll(now=150.0).toast is None
+
+
+def test_toast_counts_queued_messages_as_waiting(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "operator", "text": "go"},
+        {"t": 105.0, "kind": "operator", "text": "stop"})
+    t = EventFollower(tmp_path).poll(now=110.0).toast
+    assert t.msg == "go" and t.waiting == 1
+
+
+def test_progress_totals_give_stuck_and_escalations(tmp_path):
+    _progress(tmp_path, {**_doc(), "totals": {"wall_s": 50.0, "turns": 3, "presses": 7, "stuck": 4,
+                                              "escalations": 2}})
+    p = EventFollower(tmp_path).poll(now=1010.0).progress
+    assert p.stuck == 4 and p.escalations == 2
+    _progress(tmp_path, _doc())
+    assert EventFollower(tmp_path).poll(now=1010.0).progress.stuck == 0
 
 
 def test_progress_missing_or_bad_or_wrong_version_is_none(tmp_path):
@@ -184,7 +193,7 @@ def test_unknown_kinds_do_not_change_state(tmp_path):
     assert EventFollower(clean_dir).poll(now=10.0) == EventFollower(noisy_dir).poll(now=10.0)
 
 
-# -- render_layer (Unit D) ---------------------------------------------------------------------
+# -- render_layer (R1 layout) -------------------------------------------------------------------
 
 NOW = 10_000.0
 _LOREM = "lorem ipsum dolor sit amet "
@@ -204,6 +213,10 @@ def _full(now=NOW):
             clock_s=32684, as_of=None,
             splits=[(f"Reached a new area {i}", 3600.0 * i, now - 60 * i) for i in range(1, 6)],
             display=[(f"Label {i}", _long(60)) for i in range(20)], turns=1284, presses=12838),
+        goals=tuple((_long(300), i) for i in range(1, 4)), goals_total=19,
+        notes=(("belief", _long(500), 25), ("place", "Indoor barn: tiled floor", 3)),
+        gone=(_long(500), "voted_out"), notebook_entries=14, screens_found=244,
+        journey=tuple(f"/nonexistent/{i:03d}.png" for i in range(9)), stuck_total=114, escalations_total=41,
     )
 
 
@@ -214,9 +227,8 @@ def _states(now=NOW):
         "full": _full(now),
         "stuck": OverlayState(goal=goal, thought="Pressing A again.", stuck_since=now - 5, stuck_recent=3,
                               turn_t=now - 30),
-        "chat": OverlayState(goal=goal, thought="Heading left.", chat_active=True,
-                             operator_msg="Go up the stairs and talk to the old man", operator_t=now - 120,
-                             chat_reply="On it. Going up the stairs now.", reply_t=now, turn_t=now - 60),
+        "toast": OverlayState(goal=goal, thought="Heading left.",
+                              toast=Toast("Go up the stairs", now - 5, "On it.", now + 25, 1)),
         "milestone": OverlayState(goal=goal, milestone=("Reached somewhere", 3600.0, now)),
         "turn_error": OverlayState(goal=goal, thought="Heading left.", turn_error="timeout after 60 s"),
         "escalated": OverlayState(goal=goal, thought="Heading left.", escalated=True, escalate_reason="stuck",
@@ -233,6 +245,32 @@ def _px(img, y, x):
     return tuple(int(v) for v in img[y, x])
 
 
+def _spy_text(monkeypatch):
+    """(text, fill) of every ImageDraw.text call while the test runs."""
+    calls = []
+    real = ImageDraw.ImageDraw.text
+
+    def spy(self, xy, text, *a, **kw):
+        calls.append((text, kw.get("fill")))
+        return real(self, xy, text, *a, **kw)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", spy)
+    return calls
+
+
+def _spy_spaced(monkeypatch):
+    """The text of every _spaced call (labels and spaced words) while the test runs."""
+    texts = []
+    real = ov._spaced
+
+    def spy(d, xy, text, *a, **kw):
+        texts.append(text)
+        return real(d, xy, text, *a, **kw)
+
+    monkeypatch.setattr(ov, "_spaced", spy)
+    return texts
+
+
 @pytest.mark.parametrize("name", list(_states()))
 def test_render_layer_shape_and_render_panels_match(name):
     s = _states()[name]
@@ -244,44 +282,34 @@ def test_render_layer_shape_and_render_panels_match(name):
 @pytest.mark.parametrize("name", list(_states()))
 def test_game_area_is_never_covered(name):
     img = ov.render_layer(_states()[name], NOW).img
-    assert _is(img[36:1044, 32:1152], ov.SURFACE)
+    x, y, w, h = ov.GAME_BOX
+    assert _is(img[y:y + h, x:x + w], ov.SURFACE)
 
 
 @pytest.mark.parametrize("name", list(_states()))
-def test_margins_outside_bezel_and_panel_are_background(name):
+def test_margins_outside_bezel_panel_and_band_are_background(name):
     img = ov.render_layer(_states()[name], NOW).img
-    assert _is(img[:, 1160:1192], ov.BG)
+    assert _is(img[:, 1000:1024], ov.BG)
     assert _is(img[:, 1896:], ov.BG)
     assert _is(img[:28], ov.BG)
     assert _is(img[1052:], ov.BG)
+    assert _is(img[908:923, 24:1000], ov.BG)
 
 
 @pytest.mark.parametrize("name", list(_states()))
-def test_text_stays_inside_panel_padding_and_mind_stops_at_mind_y1(name):
-    # rows 29..40 and 1040..1050 are the panel's rounded corners (BG outside the radius), so the
-    # padding checks start 12 px inside the top and stop 12 px above the bottom
+def test_text_stays_inside_panel_padding(name):
+    # rows 29..40 and 1040..1050 are the panel's rounded corners (BG outside the radius)
     img = ov.render_layer(_states()[name], NOW).img
-    assert _is(img[41:1039, 1196:1222], ov.SURFACE)
-    assert _is(img[41:1039, 1866:1891], ov.SURFACE)
-    assert _is(img[ov.MIND_Y1 + 1:791, ov.CX0:ov.CX1], ov.SURFACE)
+    assert _is(img[41:1039, 1030:1052], ov.SURFACE)
+    assert _is(img[41:1039, 1868:1891], ov.SURFACE)
 
 
-def test_missing_progress_shows_uptime_and_differs_from_progress_view():
-    base = dict(goal="Find the way out", turns=12, decisions=34, run_name="run-7", uptime_s=2940.0)
-    no_p = ov.render_layer(OverlayState(**base), NOW).img
-    with_p = ov.render_layer(OverlayState(**base, progress=ProgressView(
-        clock_s=2940, as_of=None, splits=[], display=[], turns=12, presses=34)), NOW).img
-    region = (slice(ov.PROG_Y0, 1020), slice(ov.CX0, ov.CX1))
-    assert not np.array_equal(no_p[region], with_p[region])
-
-
-def test_milestone_banner_and_bezel_are_teal():
+def test_milestone_band_and_bezel_are_teal():
     layer = ov.render_layer(_states()["milestone"], NOW)
     img = layer.img
-    band = img[64:148, 1230:1860]
-    assert np.all(band == np.array(ov._rgb(ov.TEAL), np.uint8), axis=-1).mean() > 0.5
+    assert _is(img[930:945, 60:990], ov.TEAL)
     assert _px(img, 540, 24) == ov._rgb(ov.TEAL)
-    assert layer.banner == (1224, 60, 1864, 152)
+    assert layer.banner == (24, 924, 1000, 1052)
     assert layer.banner_t0 == NOW and layer.bezel_run_t0 == NOW
 
 
@@ -292,33 +320,210 @@ def test_bezel_is_amber_when_stuck_and_line_when_calm():
     assert _px(calm, 540, 24) == ov._rgb(ov.LINE)
 
 
-def test_keys_boxes_and_lit_copies_for_a_fresh_turn():
-    layer = ov.render_layer(OverlayState(buttons=["UP", "A"], turn_t=NOW), NOW)
-    assert len(layer.keys) == 2 and len(layer.keys_lit) == 2
-    for (x0, y0, x1, y1), lit in zip(layer.keys, layer.keys_lit):
-        assert lit.shape == (y1 - y0, x1 - x0, 3)
-    assert layer.keys_t0 == NOW
-    old = ov.render_layer(OverlayState(buttons=["UP", "A"], turn_t=NOW - 10), NOW)
-    assert old.keys_t0 is None
+def test_toast_replaces_the_journey_band():
+    toast = ov.render_layer(_states()["toast"], NOW).img
+    calm = ov.render_layer(OverlayState(), NOW).img
+    assert _is(toast[928:936, 60:900], ov.VIOLET_BG)
+    assert _is(calm[928:936, 60:900], ov.SURFACE)
 
 
-def test_reveal_lines_for_a_fresh_thought():
-    layer = ov.render_layer(OverlayState(thought="hello world", turn_t=NOW), NOW)
-    assert layer.reveal_lines
-    for x0, y0, x1, y1 in layer.reveal_lines:
-        assert ov.CX0 <= x0 and x1 <= ov.CX1 + 2 and ov.MIND_Y0 <= y0 and y1 <= ov.MIND_Y1
-    assert layer.reveal_t0 == NOW
+def test_waiting_chip_only_when_messages_are_queued():
+    queued = ov.render_layer(_states()["toast"], NOW).img  # one message waiting behind it
+    alone = ov.render_layer(OverlayState(toast=Toast("Go up", NOW - 5, None, NOW + 25, 0)), NOW).img
+    region = (slice(944, 979), slice(830, 976))
+    assert not _is(queued[region], ov.VIOLET_BG)  # chip text and outline
+    assert _is(alone[region], ov.VIOLET_BG)
 
 
-def test_sweep_only_while_a_slow_turn_is_in_flight():
-    slow = ov.render_layer(_states()["escalated"], NOW)
-    normal = ov.render_layer(OverlayState(thought="x"), NOW)
-    assert slow.sweep is not None
-    assert normal.sweep is None
+def test_countdown_bar_empties_as_the_toast_ends():
+    layer = ov.render_layer(_states()["toast"], NOW)  # the toast ends 25 s after NOW
+    assert layer.toast_bar == (26, 1046, 998, 1050) and layer.toast_end == NOW + 25
+    out = layer.img.copy()
+    ov.animate(out, layer, NOW + 15)  # half of the 30 s is left
+    assert _px(out, 1047, 300) == ov._rgb(ov.VIOLET)
+    assert _px(out, 1047, 900) == ov._rgb(ov.VIOLET_BG)
+    out = layer.img.copy()
+    ov.animate(out, layer, NOW + 30)  # ended: no bar left
+    assert _px(out, 1047, 300) == ov._rgb(ov.VIOLET_BG)
+
+
+def test_journey_thumbnails_are_pasted_into_their_slots(tmp_path):
+    paths = []
+    for i in range(2):
+        p = tmp_path / f"{i}.png"
+        Image.new("RGB", (160, 144), (255, 255, 255)).save(p)
+        paths.append(str(p))
+    img = ov.render_layer(OverlayState(journey=tuple(paths), screens_found=2), NOW).img
+    assert (img[950:1025, 216:300].max(axis=-1) > 0).any()  # first slot holds a white thumbnail
+    assert (img[950:1025, 324:408].max(axis=-1) > 0).any()  # second slot too
+    assert _px(img, 945, 260) == ov._rgb(ov.LINE_STRONG)  # older slot outline
+    assert _px(img, 945, 370) == ov._rgb(ov.TEAL)  # newest slot outline
+    assert _px(img, 960, 330) == ov._rgb(ov.TEAL)  # NEW tag on the newest slot
+
+
+def test_missing_thumbnail_path_does_not_raise():
+    img = ov.render_layer(OverlayState(journey=("/nonexistent/a.png", "/nonexistent/b.png")), NOW).img
+    assert _px(img, 945, 260) == ov._rgb(ov.LINE_STRONG)  # older slot, outline drawn without a picture
+
+
+def test_newlines_tabs_and_carriage_returns_in_texts_do_not_crash_the_render(tmp_path):
+    bad = "go left\nthen up\r\nnow\tfast"
+    _ev(tmp_path / "events.jsonl",
+        {"t": 990.0, "kind": "operator", "text": bad},
+        {"t": 991.0, "kind": "reply", "text": bad},
+        {"t": 995.0, "kind": "turn_start", "model": bad},
+        {"t": 996.0, "kind": "turn", "thought": bad, "goal": bad, "expect": bad})
+    (tmp_path / "notebook.json").write_text(json.dumps({
+        "goal": "", "named": {}, "fast": None,
+        "entries": [{"kind": bad, "text": bad, "votes": 1, "created": 5.0}],
+        "tombstones": [{"text": bad, "how": bad}],
+    }))
+    state = EventFollower(tmp_path).poll(now=1000.0)
+    assert state.toast is not None  # the operator message is on screen, so its text is drawn
+    ov.render_layer(replace(state, milestone=(bad, 3600.0, 1000.0)), 1000.0)
+
+
+def test_nan_start_time_does_not_break_poll_or_render(tmp_path):
+    with open(tmp_path / "events.jsonl", "a") as f:
+        f.write('{"t": NaN, "kind": "start"}\n')
+    state = EventFollower(tmp_path).poll(now=1000.0)
+    ov.render_layer(state, 1000.0)
+
+
+def test_huge_screens_found_is_fitted_and_stays_left_of_the_thumbnails():
+    big = ov.render_layer(OverlayState(screens_found=10**9), NOW).img
+    small = ov.render_layer(OverlayState(screens_found=0), NOW).img
+    assert (big[980:1020, 200:212] == small[980:1020, 200:212]).all()
+
+
+def test_no_thumbnails_says_so(monkeypatch):
+    calls = _spy_text(monkeypatch)
+    ov.render_layer(OverlayState(), NOW)
+    assert "No screens kept yet" in [t for t, _ in calls]
+
+
+def test_counters_use_progress_totals_when_present_else_follower_counts(monkeypatch):
+    calls = _spy_text(monkeypatch)
+    ov.render_layer(OverlayState(turns=5, uptime_s=65.0, stuck_total=2, escalations_total=3, screens_found=9), NOW)
+    texts = [t for t, _ in calls]
+    assert {"5", "9", "2", "3", "1:05"} <= set(texts)
+    calls.clear()
+    ov.render_layer(OverlayState(turns=5, progress=ProgressView(
+        clock_s=3725, as_of=None, splits=[], display=[], turns=1234, presses=0, stuck=114, escalations=41)), NOW)
+    texts = [t for t, _ in calls]
+    assert {"1,234", "114", "41", "1:02:05"} <= set(texts)
+
+
+def test_stuck_counter_is_drawn_in_amber(monkeypatch):
+    calls = _spy_text(monkeypatch)
+    ov.render_layer(OverlayState(stuck_total=114), NOW)
+    assert ("114", ov.AMBER) in calls
+    assert ("0", ov.TEXT) in calls  # the other counters stay in the text colour
+
+
+def test_goals_show_previous_goals_and_turns_held(monkeypatch):
+    calls = _spy_text(monkeypatch)
+    ov.render_layer(OverlayState(goal="Talk to the figure", goals=(("Walk to the door", 5),
+                                                                  ("Talk to the figure", 2)),
+                                 goals_total=2), NOW)
+    texts = [t for t, _ in calls]
+    assert "now · 2 turns" in texts and "2 so far" in texts
+    assert "Walk to the door" in texts and "5 turns" in texts
+    assert "Talk to the figure" in texts
+
+
+def test_no_goal_says_so(monkeypatch):
+    calls = _spy_text(monkeypatch)
+    ov.render_layer(OverlayState(), NOW)
+    assert "No goal yet" in [t for t, _ in calls]
+
+
+def test_notes_are_tagged_by_kind_and_gone_is_struck():
+    s = OverlayState(notes=(("belief", "Press A advances", 2), ("lesson", "Walls block", 3)),
+                     gone=("Overworld has houses", "voted_out"), notebook_entries=5)
+    img = ov.render_layer(s, NOW).img
+    assert _px(img, 849, 1058) == ov._rgb(ov.VIOLET_BG)  # belief tag box
+    assert _px(img, 927, 1058) == ov._rgb(ov.TEAL_BG)  # lesson tag box
+    assert _px(img, 1005, 1058) == ov._rgb(ov.RED_BG)  # gone tag box
+    assert _px(img, 1003, 1160) == ov._rgb(ov.MUTED)  # the strike line through the gone text
+    assert (img[990:1020, 1750:1866] == np.array(ov._rgb(ov.RED), np.uint8)).all(-1).any()  # "voted out"
+
+
+def test_no_notes_and_no_gone_says_nothing_yet(monkeypatch):
+    calls = _spy_text(monkeypatch)
+    ov.render_layer(OverlayState(), NOW)
+    assert "Nothing yet" in [t for t, _ in calls]
+
+
+def test_bubble_header_says_thinking_only_while_in_flight(monkeypatch):
+    texts = _spy_spaced(monkeypatch)
+    ov.render_layer(OverlayState(thought="x", thinking_since=NOW - 3), NOW)
+    assert "THINKING" in texts and "BIGGER MODEL" not in texts
+    texts.clear()
+    ov.render_layer(OverlayState(thought="x", last_latency_s=7.1), NOW)
+    assert "THOUGHT" in texts and "THINKING" not in texts
+
+
+def test_bubble_seconds_show_only_while_in_flight(monkeypatch):
+    calls = _spy_text(monkeypatch)
+    ov.render_layer(OverlayState(thought="x", thinking_since=NOW - 3), NOW)
+    assert "3 s" in [t for t, _ in calls]
+    calls.clear()
+    ov.render_layer(OverlayState(thought="x", last_latency_s=7.1), NOW)
+    assert "7.1 s" in [t for t, _ in calls] and "3 s" not in [t for t, _ in calls]
+
+
+def test_bubble_header_says_bigger_model_when_escalated(monkeypatch):
+    texts = _spy_spaced(monkeypatch)
+    ov.render_layer(OverlayState(thought="x", thinking_since=NOW - 3, escalated=True,
+                                 escalate_reason="stuck"), NOW)
+    assert "BIGGER MODEL" in texts and "THINKING" not in texts
+
+
+def test_turn_failure_is_red_in_the_bubble(monkeypatch):
+    calls = _spy_text(monkeypatch)
+    ov.render_layer(OverlayState(thought="x", turn_error="boom"), NOW)
+    assert ("Turn failed: boom", ov.RED) in calls
+
+
+def test_action_row_shows_keys_and_expectation(monkeypatch):
+    img = ov.render_layer(OverlayState(buttons=["DOWN"], expect="Moving down into the door"), NOW).img
+    assert _px(img, 490, 1240) == ov._rgb(ov.TEAL)  # the lit DOWN keycap
+    calls = _spy_text(monkeypatch)
+    ov.render_layer(OverlayState(buttons=["DOWN"], expect="Moving down into the door"), NOW)
+    texts = [t for t, _ in calls]
+    assert "pressed" in texts and "expects " in texts and "Moving down into the door" in texts
+
+
+def test_action_row_without_keys_starts_at_expects(monkeypatch):
+    calls = _spy_text(monkeypatch)
+    ov.render_layer(OverlayState(expect="Walk left"), NOW)
+    texts = [t for t, _ in calls]
+    assert "expects " in texts and "pressed" not in texts
+
+
+def test_action_row_marks_overflowing_keys_as_a_count(monkeypatch):
+    calls = _spy_text(monkeypatch)
+    ov.render_layer(OverlayState(buttons=[f"B{i}" for i in range(30)], expect="x"), NOW)
+    assert any(t.startswith("+") and t[1:].isdigit() for t, _ in calls)
+
+
+def test_model_meta_is_fitted_into_the_bubble(monkeypatch):
+    fitted = []
+    real_fit = ov._fit_cached
+
+    def spy(text, fnt, width):
+        out = real_fit(text, fnt, width)
+        fitted.append(out)
+        return out
+
+    monkeypatch.setattr(ov, "_fit_cached", spy)
+    ov.render_layer(OverlayState(slow_model="ternary-bonsai-2-9b", last_latency_s=7.1), NOW)
+    assert "ternary-bonsai-2-9b" in fitted
 
 
 def test_status_pill_colour_follows_state():
-    region = (slice(62, 106), slice(1600, 1864))
+    region = (slice(54, 98), slice(1600, 1864))
     err = ov.render_layer(OverlayState(turn_error="boom"), NOW).img[region]
     ok = ov.render_layer(OverlayState(), NOW).img[region]
     assert np.all(err == np.array(ov._rgb(ov.RED), np.uint8), axis=-1).any()
@@ -337,63 +542,11 @@ def test_clock_ordinal_and_ago_helpers():
     assert ov._ago(7200) == "2 h ago"
 
 
-def _spy_labels(monkeypatch):
-    texts = []
-    real = ov._label
-
-    def spy(d, x, y, text, *a, **kw):
-        texts.append(text)
-        return real(d, x, y, text, *a, **kw)
-
-    monkeypatch.setattr(ov, "_label", spy)
-    return texts
-
-
-def _spy_ages(monkeypatch):
-    ages = []
-    real = ov._age
-    monkeypatch.setattr(ov, "_age", lambda sec: ages.append(sec) or real(sec))
-    return ages
-
-
 def test_age_helper():
     assert ov._age(4.7) == "4 s ago"
     assert ov._age(0) == "0 s ago"
     assert ov._age(-3) == "0 s ago"
     assert ov._age(600) == "10 min ago"
-
-
-def test_header_says_thinking_only_while_a_turn_is_in_flight(monkeypatch):
-    texts = _spy_labels(monkeypatch)
-    ov.render_layer(OverlayState(thought="x", thinking_since=NOW - 3, turn_t=NOW - 4), NOW)
-    assert "Thinking" in texts and "Last thought" in texts and "Last turn" not in texts
-    texts.clear()
-    ov.render_layer(OverlayState(thought="x", turn_t=NOW - 4), NOW)
-    assert "Last turn" in texts and "Last thought" in texts and "Thinking" not in texts
-
-
-def test_last_thought_age_only_while_in_flight(monkeypatch):
-    ages = _spy_ages(monkeypatch)
-    ov.render_layer(OverlayState(thought="x", thinking_since=NOW - 3, turn_t=NOW - 4), NOW)
-    assert len(ages) == 1 and ages[0] == pytest.approx(4.0)
-    ages.clear()
-    ov.render_layer(OverlayState(thought="x", turn_t=NOW - 4), NOW)
-    assert ages == []
-
-
-def test_escalated_previous_thought_also_shows_age(monkeypatch):
-    texts = _spy_labels(monkeypatch)
-    ages = _spy_ages(monkeypatch)
-    ov.render_layer(OverlayState(thought="x", escalated=True, escalate_reason="stuck",
-                                 thinking_since=NOW - 23, turn_t=NOW - 60), NOW)
-    assert "Previous thought" in texts
-    assert len(ages) == 1 and ages[0] == pytest.approx(60.0)
-
-
-def test_no_caption_without_a_thought(monkeypatch):
-    texts = _spy_labels(monkeypatch)
-    ov.render_layer(OverlayState(thinking_since=NOW - 1), NOW)
-    assert "Last thought" not in texts
 
 
 def test_full_state_renders_under_120_ms():
@@ -404,40 +557,19 @@ def test_full_state_renders_under_120_ms():
     assert time.perf_counter() - t0 < 0.120
 
 
-# -- viewer wording and model meta (Unit E, owner decisions A and C) ----------------------------
-
 def test_viewer_words_say_turn_not_look(monkeypatch, tmp_path):
     assert ov._status(OverlayState(turn_error="boom"))[0] == "Turn failed"
     _ev(tmp_path / "events.jsonl", {"t": 1.0, "kind": "turn_failed"})
     assert EventFollower(tmp_path).poll(now=2.0).turn_error == "turn failed"
-    titles, items = [], []
-    real_notice, real_items = ov._notice, ov._draw_items
-    monkeypatch.setattr(ov, "_notice", lambda *a: titles.append(a[6]) or real_notice(*a))
-    monkeypatch.setattr(ov, "_draw_items", lambda d, its, y: items.append(its) or real_items(d, its, y))
+    texts = _spy_spaced(monkeypatch)
     ov.render_layer(OverlayState(turn_error="boom"), NOW)
     ov.render_layer(OverlayState(turns=2), NOW)
     ov.render_layer(OverlayState(progress=ProgressView(clock_s=1, as_of=None, splits=[], display=[],
                                                        turns=2, presses=3)), NOW)
-    assert titles == ["Turn failed"]
-    labels = [[label for label, _ in its] for its in items]
-    assert len(labels) == 3 and all("Turns" in ls and "Looks" not in ls for ls in labels)
+    assert "TURNS" in texts and not any("LOOK" in t for t in texts)
 
 
-def test_model_meta_shows_in_full_with_latency(monkeypatch):
-    fitted = []
-    real_fit = ov._fit
-
-    def spy(d, text, fnt, width):
-        out = real_fit(d, text, fnt, width)
-        fitted.append(out)
-        return out
-
-    monkeypatch.setattr(ov, "_fit", spy)
-    ov.render_layer(OverlayState(slow_model="ternary-bonsai-2-9b", last_latency_s=7.1), NOW)
-    assert "ternary-bonsai-2-9b" in fitted
-
-
-# -- animate (Unit E) ---------------------------------------------------------------------------
+# -- animate ------------------------------------------------------------------------------------
 
 def _white():
     return np.full((ov.H, ov.W, 3), 255, np.uint8)
@@ -471,28 +603,6 @@ def test_reveal_wipes_a_line_in_over_one_and_a_half_seconds():
     assert (out[outside] == 255).all()
 
 
-def test_keys_light_in_turn_and_the_last_one_holds():
-    lit = [np.full((10, 10, 3), 7, np.uint8), np.full((10, 10, 3), 7, np.uint8)]
-    layer = _blank_layer(keys=[(10, 10, 20, 20), (30, 10, 40, 20)], keys_lit=lit, keys_t0=0.0)
-    out = _white()
-    ov.animate(out, layer, 0.1)
-    assert (out[10:20, 10:20] == 7).all() and (out[10:20, 30:40] == 255).all()
-    out = _white()
-    ov.animate(out, layer, 0.3)
-    assert (out[10:20, 30:40] == 7).all() and (out[10:20, 10:20] == 255).all()
-    out = _white()
-    ov.animate(out, layer, 0.95)
-    assert (out[10:20, 10:40] == 255).all()
-
-
-def test_sweep_bar_stays_inside_its_track():
-    out = _white()
-    ov.animate(out, _blank_layer(sweep=(100, 50, 600, 54)), 10000.8)  # phase 0.5: bar is mid-track
-    painted = (out == np.array(ov._rgb(ov.VIOLET), np.uint8)).all(-1)
-    assert painted[50:54, 100:600].any()
-    assert painted.sum() == painted[50:54, 100:600].sum()
-
-
 def test_banner_wipe_covers_the_box_then_stops():
     layer = _blank_layer(banner=(1224, 60, 1864, 152), banner_t0=5.0)
     out = _white()
@@ -509,21 +619,19 @@ def test_banner_wipe_covers_the_box_then_stops():
 def test_motion_never_covers_the_game_and_the_bezel_run_paints_the_edge():
     t0 = 100.0
     layer = _blank_layer(
-        reveal_lines=[(1224, 300, 1500, 320)], reveal_t0=t0,
-        keys=[(1300, 400, 1340, 440), (1350, 400, 1390, 440)],
-        keys_lit=[np.full((40, 40, 3), 9, np.uint8)] * 2, keys_t0=t0,
-        sweep=(1224, 500, 1864, 504), banner=(1224, 60, 1864, 152), banner_t0=t0,
-        bezel_run_t0=t0)
+        reveal_lines=[(1144, 300, 1500, 320)], reveal_t0=t0,
+        banner=(24, 924, 1000, 1052), banner_t0=t0, bezel_run_t0=t0,
+        toast_bar=(26, 1046, 998, 1050), toast_end=t0 + 30)
     base = np.random.default_rng(1).integers(0, 256, (ov.H, ov.W, 3), dtype=np.uint8)
     for dt in np.arange(0.0, 1.55, 0.05):
         out = base.copy()
         ov.animate(out, layer, t0 + dt)
-        assert np.array_equal(out[36:1044, 32:1152], base[36:1044, 32:1152]), dt
+        assert np.array_equal(out[36:900, 32:992], base[36:900, 32:992]), dt
     out = _white()
     ov.animate(out, layer, t0 + 0.1)
     run = (out == np.array(ov._rgb(ov.RUN_COLOR), np.uint8)).all(-1)
     assert run[28:30].any()
-    assert not run[36:1044, 32:1152].any()
+    assert not run[36:900, 32:992].any()
 
 
 def test_animate_on_a_composed_frame_leaves_the_cached_layer_alone():
@@ -539,7 +647,7 @@ def test_animate_on_a_composed_frame_leaves_the_cached_layer_alone():
     assert np.array_equal(layer.img, cached)
 
 
-# -- review fixes (Unit R): compose speed, long text, odd numbers --------------------------------
+# -- review fixes: compose speed, long text, odd numbers ----------------------------------------
 
 LONG_N = 20_000  # the planned size; the red run used 3 000 to show the stall without a long wait
 
@@ -551,7 +659,7 @@ def _time_mean(fn, calls):
     return (time.perf_counter() - t0) / calls
 
 
-@pytest.mark.parametrize("fh, fw, k", [(144, 160, 7), (224, 256, 4)])
+@pytest.mark.parametrize("fh, fw, k", [(144, 160, 6), (224, 320, 3)])
 def test_compose_integer_scale_is_pixel_identical_to_repeat(fh, fw, k):
     frame = np.random.default_rng(fh).integers(0, 256, (fh, fw, 3), dtype=np.uint8)
     out = ov.compose(np.zeros((ov.H, ov.W, 3), np.uint8), frame)
@@ -607,7 +715,7 @@ def test_unbroken_long_text_does_not_stall_poll_or_render(tmp_path):
     ov.render_layer(s, 15.0)
     assert time.perf_counter() - t0 < 0.5
     assert len(s.thought) == ov.TEXT_CAP and len(s.goal) == ov.TEXT_CAP and len(s.expect) == ov.TEXT_CAP
-    assert s.turn_error and s.chat_reply and s.operator_msg
+    assert s.turn_error and s.toast.reply and s.toast.msg
     assert len(s.slow_model) == 200
 
 
@@ -642,7 +750,7 @@ def test_wrong_types_never_raise(tmp_path):
     assert s.slow_model == "11" and s.goal == "5" and s.expect == "7"
     assert s.last_latency_s is None and s.prompt_tokens is None and s.tok_per_s is None
     assert s.buttons == ["1", "2"] and s.notebook_ops == ["a"]  # non-string notebook ops are dropped
-    assert s.operator_msg == "9" and s.chat_reply == "10"
+    assert s.toast.msg == "9" and s.toast.reply == "10"
     assert s.fast_probs == {} and s.fast_latency_ms == []
 
 
@@ -676,10 +784,17 @@ def test_progress_display_is_capped_and_huge_label_renders_fast(tmp_path):
     assert all(len(lab) <= 80 and len(val) <= 200 for lab, val in s.progress.display)
 
 
-def test_long_progress_label_never_draws_past_the_panel():
+def test_long_progress_text_never_draws_past_the_panel():
     s = OverlayState(progress=ProgressView(clock_s=10, as_of=None, splits=[],
                                            display=[("L" * 80, "v" * 300), ("Badges", "0/8")],
-                                           turns=1, presses=2))
+                                           turns=1, presses=2),
+                     goals=(("g" * 400, 3),), goal="g" * 400, notes=(("lesson", "t" * 800, 9),))
     img = ov.render_layer(s, now=100.0).img
     # stops at 1039: rows 1040..1050 hold the panel's rounded bottom corner, which is BG
-    assert (img[ov.PROG_Y0:1039, 1866:1891] == np.array(ov._rgb(ov.SURFACE), np.uint8)).all()
+    assert (img[41:1039, 1868:1891] == np.array(ov._rgb(ov.SURFACE), np.uint8)).all()
+
+
+def test_render_twice_gives_identical_pixels():
+    # the layout caches must not change the picture: a second render (all cache hits) equals the first
+    s = _full()
+    assert np.array_equal(ov.render_layer(s, NOW).img, ov.render_layer(s, NOW).img)

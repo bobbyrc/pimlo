@@ -6,7 +6,6 @@ Knows nothing about any game: every value shown is something the bot itself know
 import functools
 import json
 import math
-import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,17 +13,16 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from pimlo.journey import Journey, load_thumb
+from pimlo.notebook import TOPIC, _topic_similarity
 from pimlo.progress import EV_TURN, EV_TURN_FAILED, EV_TURN_START, F_TURNS, event_kind, upgrade_progress
 
 W, H = 1920, 1080
-GAME_BOX = (32, 36, 1120, 1008)  # x, y, w, h: game scaled to the largest integer factor, centred
-BEZEL = (24, 28, 1159, 1051)     # inclusive box drawn around GAME_BOX
-PANEL = (1192, 28, 1895, 1051)   # inclusive box of the right-hand panel
-CX0, CX1 = 1224, 1864            # panel content x range
-VAL_X = 1352                     # value column of the Pressed / Expects / Noted rows
-MIND_Y0, MIND_Y1 = 338, 772      # the "mind" section: nothing is inked below MIND_Y1 by it
-PROG_Y0 = 812                    # top of the progress section
-RULE_YS = (172, 318, 792)        # 1 px separators from CX0 to CX1
+GAME_BOX = (32, 36, 960, 864)  # x, y, w, h: game scaled to the largest integer factor, centred
+BEZEL = (24, 28, 999, 907)     # inclusive box drawn around GAME_BOX
+PANEL = (1024, 28, 1895, 1051) # inclusive box of the right-hand panel
+BAND = (24, 924, 999, 1051)    # inclusive box of the bottom band: journey, toast or milestone
+X0, X1 = 1056, 1864            # panel content x range
 
 BG, SURFACE, SURFACE3 = "#0b0c10", "#13151c", "#222633"
 LINE, LINE_STRONG = "#262a37", "#343949"
@@ -35,11 +33,10 @@ AMBER, AMBER_BG, AMBER_LINE = "#f5b84a", "#2a2318", "#6a5128"
 RED, RED_BG, RED_LINE = "#f87171", "#2b1a1e", "#6b3238"
 ON_TEAL, TEAL_KEY_LINE, BANNER_KICKER, MARK_INK = "#0b1f1d", "#3fa89a", "#1f4c47", "#14102a"
 FAST_WINDOW_S, STUCK_WINDOW_S, RESET_S = 60, 600, 10
-REPLY_SHOW_S = 20  # how long pimlo's reply replaces its thought on stream
-STUCK_SHOW_S, CHAT_SHOW_S, MILESTONE_SHOW_S = 60, 90, 8
+TOAST_S = 30  # an operator toast disappears this long after its last update (message, or pimlo's reply)
+STUCK_SHOW_S, MILESTONE_SHOW_S = 60, 8
 PROGRESS_POLL_S, PROGRESS_STALE_S = 2.0, 30  # progress.json: re-check, stale
-REVEAL_S, KEY_STEP_S, KEY_HOLD_S = 1.5, 0.25, 0.4                     # per-frame motion, see animate()
-SWEEP_PERIOD_S, BANNER_S, RUN_S, RUN_LEN = 1.6, 0.3, 1.2, 320
+REVEAL_S, BANNER_S, RUN_S, RUN_LEN = 1.5, 0.3, 1.2, 320  # per-frame motion, see animate()
 RUN_COLOR = "#b4f0e8"
 
 
@@ -105,6 +102,17 @@ class ProgressView:
     display: list[tuple[str, str]]             # (label, value) from `display`, file order
     turns: int
     presses: int
+    stuck: int = 0
+    escalations: int = 0
+
+
+@dataclass(frozen=True)
+class Toast:
+    msg: str                 # the operator's message
+    op_t: float              # when it was sent (event t)
+    reply: str | None        # pimlo's reply, None until it arrives
+    end: float               # wall time the toast disappears
+    waiting: int             # later messages already sent and queued behind this one
 
 
 @dataclass
@@ -123,8 +131,6 @@ class OverlayState:
     notebook_entries: int = 0; stuck_recent: int = 0               # stuck events in last 10 min
     status: str = ""                                               # e.g. "paused", "resetting", "" normally
     run_name: str | None = None                                    # from run.json; None when absent
-    operator_msg: str | None = None                                # latest operator chat message
-    pimlo_reply: str | None = None                                 # pimlo's reply, while it is recent
     turns: int = 0                                                 # turn events seen
     expect: str = ""                                               # latest turn's "expect"
     buttons: list[str] = field(default_factory=list)               # latest turn's "buttons"
@@ -134,12 +140,17 @@ class OverlayState:
     escalate_reason: str | None = None                             # "operator" | "stuck" while escalated
     turn_error: str | None = None                                  # latest turn_failed error, until next turn
     stuck_since: float | None = None                               # t of the latest stuck, while recent
-    operator_t: float | None = None                                # t of the latest operator message
-    chat_active: bool = False                                      # operator exchange should be on screen
-    chat_reply: str | None = None                                  # pimlo's reply to the latest operator message
-    reply_t: float | None = None                                   # t of that reply (None with chat_reply)
     progress: ProgressView | None = None                           # None = no progress data yet
     milestone: tuple[str, float, float] | None = None              # (label, reached.wall_s, seen_at) while new
+    screens_found: int = 0
+    journey: tuple[str, ...] = ()                     # thumbnail paths, oldest first, newest last
+    goals: tuple[tuple[str, int], ...] = ()           # (goal text, turns held), oldest first, current last, at most 3
+    goals_total: int = 0                              # goal topics seen in the events file
+    notes: tuple[tuple[str, str, int], ...] = ()      # (kind, text, votes) of the 2 newest notebook entries, newest first
+    gone: tuple[str, str] | None = None               # (text, how) of the newest notebook tombstone
+    stuck_total: int = 0                              # stuck events seen
+    escalations_total: int = 0                        # escalate events seen
+    toast: Toast | None = None
 
 
 def _reached(doc: dict) -> list[tuple[str, str, float, float]]:
@@ -174,7 +185,28 @@ def _progress_view(doc: dict, reached: list, now: float) -> ProgressView:
                  if isinstance(d, dict) and "label" in d and "value" in d][:24],
         turns=int(_bounded(totals.get(F_TURNS) or 0, 1e12)),
         presses=int(_bounded(totals.get("presses") or 0, 1e12)),
+        stuck=int(_bounded(totals.get("stuck") or 0, 1e12)),
+        escalations=int(_bounded(totals.get("escalations") or 0, 1e12)),
     )
+
+
+def _toast(exchanges, now: float) -> Toast | None:
+    """One exchange at a time: each starts when it arrives or when the one before it ends, whichever is
+    later, and ends TOAST_S after its last update (its start, or pimlo's reply if that came later)."""
+    prev_end = float("-inf")
+    timeline = []
+    for msg, op_t, reply, reply_t in exchanges:
+        if not math.isfinite(op_t):
+            continue
+        start = max(op_t, prev_end)
+        last = max(start, reply_t) if reply_t is not None else start
+        prev_end = last + TOAST_S
+        timeline.append((msg, op_t, reply, start, prev_end))
+    for i, (msg, op_t, reply, start, end) in enumerate(timeline):
+        if start <= now < end:
+            waiting = sum(1 for m in timeline[i + 1:] if m[1] <= now)
+            return Toast(msg, op_t, reply, end, waiting)
+    return None
 
 
 class EventFollower:
@@ -211,9 +243,16 @@ class EventFollower:
         self._nb_entries = 0
         self._run_mtime = None
         self._run_name: str | None = None
-        self._operator_msg: str | None = None
-        self._reply: str | None = None
-        self._reply_t = 0.0
+        self._exchanges: deque[list] = deque(maxlen=20)  # [msg, op_t, reply, reply_t] per operator message
+        self._goals: deque[list] = deque(maxlen=3)       # [goal text, turns held], oldest first
+        self._goals_total = 0
+        self._stuck_total = 0
+        self._esc_total = 0
+        self._notes: tuple[tuple[str, str, int], ...] = ()
+        self._gone: tuple[str, str] | None = None
+        self._screens_mtime: int | None = None
+        self._screens_count: int | None = None
+        self._new_screens = 0
         self._expect = ""
         self._buttons: list[str] = []
         self._notebook_ops: list[str] = []
@@ -223,16 +262,21 @@ class EventFollower:
         self._esc_reason: str | None = None
         self._turn_error: str | None = None
         self._last_stuck: float | None = None
-        self._operator_t: float | None = None
         self._prog_checked: float | None = None
         self._prog_mtime: int | None = None
         self._prog_doc: dict | None = None
         self._prog_reached: list = []
         self._seen_ms: set[str] | None = None  # milestone ids seen; None until the first valid doc
         self._milestone: tuple[str, float, float] | None = None
+        self._journey = Journey(self.run_dir)
+        self._pending_screen_t: float | None = None  # t of a screen_new turn not yet matched to the bus frame
 
-    def poll(self, now: float) -> OverlayState:
+    def poll(self, now: float, frame: np.ndarray | None = None) -> OverlayState:
         self._read_events()
+        if self._pending_screen_t is not None and frame is not None:
+            if now - self._pending_screen_t < 10:  # an old screen_new replayed at startup is not on the bus now
+                self._journey.consider(frame, self._pending_screen_t)
+            self._pending_screen_t = None
         self._reload_notebook()
         self._reload_run()
         self._check_progress(now)
@@ -247,17 +291,11 @@ class EventFollower:
             status = "resetting"
         else:
             status = ""
-        # chat: pimlo's reply counts only when it answers the latest operator message
-        replied = self._operator_t is not None and bool(self._reply) and self._reply_t >= self._operator_t
-        chat_reply = self._reply if replied else None
-        reply_t = self._reply_t if replied else None
-        last = max(self._operator_t, reply_t) if replied else self._operator_t
-        chat_active = last is not None and now - last < CHAT_SHOW_S
         return OverlayState(
             slow_model=self._slow_model,
             goal=self._goal if self._goal is not None else self._nb_goal,
             thought=self._thought,
-            thinking_since=self._thinking_since,
+            thinking_since=None if self._paused else self._thinking_since,
             last_latency_s=self._latency_s,
             prompt_tokens=self._prompt_tokens,
             tok_per_s=self._tok_per_s,
@@ -276,8 +314,6 @@ class EventFollower:
             stuck_recent=len(self._stuck_t),
             status=status,
             run_name=self._run_name,
-            operator_msg=self._operator_msg,
-            pimlo_reply=self._reply if self._reply and now - self._reply_t < REPLY_SHOW_S else None,
             turns=self._turns,
             expect=self._expect,
             buttons=list(self._buttons),
@@ -288,14 +324,19 @@ class EventFollower:
             turn_error=self._turn_error,
             stuck_since=(self._last_stuck
                          if self._last_stuck is not None and now - self._last_stuck < STUCK_SHOW_S else None),
-            operator_t=self._operator_t,
-            chat_active=chat_active,
-            chat_reply=chat_reply,
-            reply_t=reply_t,
             progress=(_progress_view(self._prog_doc, self._prog_reached, now)
                       if self._prog_doc is not None else None),
             milestone=(self._milestone
                        if self._milestone is not None and now - self._milestone[2] < MILESTONE_SHOW_S else None),
+            screens_found=self._screens_count if self._screens_count is not None else self._new_screens,
+            goals=tuple((g, n) for g, n in self._goals),
+            goals_total=self._goals_total,
+            notes=self._notes,
+            gone=self._gone,
+            stuck_total=self._stuck_total,
+            escalations_total=self._esc_total,
+            toast=_toast(self._exchanges, now),
+            journey=self._journey.picks(),
         )
 
     def _check_progress(self, now: float) -> None:
@@ -303,6 +344,7 @@ class EventFollower:
         if self._prog_checked is not None and now - self._prog_checked < PROGRESS_POLL_S:
             return
         self._prog_checked = now
+        self._reload_screens()
         path = self.run_dir / "progress.json"
         try:
             mtime = path.stat().st_mtime_ns
@@ -322,6 +364,19 @@ class EventFollower:
             return
         self._prog_doc, self._prog_reached = doc, reached
         self._note_milestones(reached, now)
+
+    def _reload_screens(self) -> None:
+        path = self.run_dir / "screens.json"
+        try:
+            mtime = path.stat().st_mtime_ns
+            if mtime == self._screens_mtime:
+                return
+            screens = json.loads(path.read_text()).get("screens")
+        except (OSError, ValueError, AttributeError):
+            return
+        self._screens_mtime = mtime
+        if isinstance(screens, list):
+            self._screens_count = len(screens)
 
     def _note_milestones(self, reached: list, now: float) -> None:
         ids = {r[0] for r in reached}
@@ -361,7 +416,9 @@ class EventFollower:
 
     def _apply(self, ev: dict) -> None:
         try:
-            self._fold(event_kind(ev.get("kind")), ev, float(ev.get("t")))
+            t = float(ev.get("t"))
+            if math.isfinite(t):  # an inf or NaN time would stick in the toast queue or the clock
+                self._fold(event_kind(ev.get("kind")), ev, t)
         except (TypeError, ValueError, AttributeError, ArithmeticError):
             pass  # a malformed event is skipped, never fatal
 
@@ -372,6 +429,9 @@ class EventFollower:
             self._thinking_since = t
             self._slow_model = _text(ev.get("model"), 200) or None
             self._escalated = bool(ev.get("escalated"))
+            if ev.get("screen_new") is True:
+                self._new_screens += 1
+                self._pending_screen_t = t
             if not self._escalated:
                 self._esc_reason = None
             elif self._esc_reason is None:  # the bot emits "escalate" before every escalated turn
@@ -399,11 +459,22 @@ class EventFollower:
             self._turn_t = t
             self._turns += 1
             self._turn_error = None
+            g = self._goal
+            if g:
+                if self._goals and (g == self._goals[-1][0] or _topic_similarity(g, self._goals[-1][0]) >= TOPIC):
+                    self._goals[-1][0] = g
+                    self._goals[-1][1] += 1
+                else:
+                    self._goals.append([g, 1])
+                    self._goals_total += 1
         elif kind == "escalate":
+            self._esc_total += 1
             self._esc_reason = "operator" if ev.get("reason") == "operator" else "stuck"
         elif kind == EV_TURN_FAILED:
             self._thinking_since = None
             self._turn_error = _text(ev.get("error")) or "turn failed"
+        elif kind == "turn_discarded":
+            self._thinking_since = None
         elif kind == "fast":
             self._fast_total += 1
             self._fast_t.append(t)
@@ -414,13 +485,22 @@ class EventFollower:
                 self._lat.append(lat)
             self._actions.append(f"{'+'.join(_buttons(ev))} (fast)")
         elif kind == "operator":
-            self._operator_msg = _text(ev.get("text")) or None
-            self._operator_t = t
+            self._exchanges.append([_text(ev.get("text")) or "", t, None, None])
         elif kind == "reply":
-            self._reply, self._reply_t = _text(ev.get("text")) or None, t
+            text = _text(ev.get("text")) or None
+            if text:
+                # The bot answers the messages it took when the turn in flight started; one sent during
+                # that turn waits for the next one.
+                cutoff = self._thinking_since if self._thinking_since is not None else t
+                targets = [ex for ex in self._exchanges if ex[2] is None and ex[1] <= cutoff]
+                if not targets:  # odd ordering: answer the oldest open message sent before this reply
+                    targets = [ex for ex in self._exchanges if ex[2] is None and ex[1] <= t][:1]
+                for ex in targets:
+                    ex[2], ex[3] = text, t
         elif kind == "stuck":
             self._stuck_t.append(t)
             self._last_stuck = t
+            self._stuck_total += 1
         elif kind == "paused":
             self._paused = True
         elif kind == "resumed_play":
@@ -442,13 +522,21 @@ class EventFollower:
             fast = d.get("fast") or {}
             entries = d.get("entries") or []
             lessons = [_text(e["text"]) for e in entries if e.get("kind") == "lesson"][-3:]
-            goal, named = _text(d.get("goal")) or None, d.get("named") or {}
+            goal, named = _text(d.get("goal")) or None, d.get("named")
+            named = named if isinstance(named, dict) else {}
             question = _text(fast.get("question")) or None
+            newest = sorted((e for e in entries if isinstance(e, dict)),
+                            key=lambda e: -(_num(e.get("created")) or 0.0))[:2]
+            notes = tuple((_text(e.get("kind"), 20) or "note", _text(e.get("text"), 500),
+                           int(_num(e.get("votes")) or 0)) for e in newest)
+            tombs = [x for x in (d.get("tombstones") or []) if isinstance(x, dict) and x.get("text")]
+            gone = (_text(tombs[-1]["text"], 500), _text(tombs[-1].get("how"), 40) or "removed") if tombs else None
         except (OSError, ValueError, AttributeError, KeyError, TypeError):
             return  # missing or unreadable: keep the last good copy
         self._nb_mtime = mtime
         self._nb_goal, self._fast_q, self._named = goal, question, named
         self._lessons, self._nb_entries = lessons, len(entries)
+        self._notes, self._gone = notes, gone
 
     def _reload_run(self) -> None:
         path = self.run_dir / "run.json"
@@ -469,6 +557,8 @@ class EventFollower:
 
 
 # -- drawing helpers ---------------------------------------------------------------------------
+
+_MEASURE = ImageDraw.Draw(Image.new("RGB", (1, 1)))  # textlength depends only on the font, not the image
 
 def _ellipsize(draw, text: str, font, width: int) -> str:
     """The longest prefix of text that fits with an ellipsis, found by bisection (same answer as trimming)."""
@@ -533,6 +623,25 @@ def _wrap_head(draw, text: str, font, width: int, max_lines: int) -> list[str]:
             return lines
         k *= 2
     return _wrap(draw, text, font, width, max_lines)
+
+
+@functools.lru_cache(maxsize=1024)
+def _wrap_cached(text: str, fnt, width: float, max_lines: int) -> tuple[str, ...]:
+    """_wrap_head, memoised: the panel re-renders every second but its texts rarely change."""
+    text = " ".join(str(text).split())  # Pillow cannot measure a newline; one line keeps the wrap the same
+    return tuple(_wrap_head(_MEASURE, text, fnt, width, max_lines))
+
+
+@functools.lru_cache(maxsize=1024)
+def _fit_cached(text: str, fnt, width: float) -> str:
+    text = " ".join(str(text).split())
+    return _fit(_MEASURE, text, fnt, width)
+
+
+@functools.lru_cache(maxsize=256)
+def _fit_long_cached(text: str, fnt, width: float) -> str:
+    text = " ".join(str(text).split())
+    return _fit_long(_MEASURE, text, fnt, width)
 
 
 def _spaced_width(d, text: str, fnt, tracking: float = 2) -> float:
@@ -648,15 +757,13 @@ def _lit_key(text: str, w: int) -> np.ndarray:
 class Layer:
     img: np.ndarray                                           # H×W×3 uint8, everything fully drawn
     reveal_lines: list[tuple[int, int, int, int]] = field(default_factory=list)  # (x0, y0, x1, y1) per text line, reading order; x1 = end of the ink
-    reveal_bg: tuple[int, int, int] = (0x13, 0x15, 0x1c)      # colour behind those lines (SURFACE or TEAL_BG)
+    reveal_bg: tuple[int, int, int] = (0x13, 0x15, 0x1c)      # colour behind those lines (SURFACE or SURFACE3)
     reveal_t0: float | None = None                            # wall time the text arrived; None = no reveal
-    keys: list[tuple[int, int, int, int]] = field(default_factory=list)          # keycap boxes (x0, y0, x1, y1), x1/y1 exclusive, press order
-    keys_lit: list[np.ndarray] = field(default_factory=list)  # lit keycap pixels, shape (y1-y0, x1-x0, 3) per key
-    keys_t0: float | None = None
-    sweep: tuple[int, int, int, int] | None = None            # thinking bar track (x0, y0, x1, y1), exclusive
     banner: tuple[int, int, int, int] | None = None           # milestone banner box, exclusive
     banner_t0: float | None = None
     bezel_run_t0: float | None = None
+    toast_bar: tuple[int, int, int, int] | None = None        # toast countdown track (x0, y0, x1, y1), exclusive
+    toast_end: float | None = None                            # wall time the toast ends: the bar empties until then
 
 
 def _status(s: OverlayState) -> tuple[str, str, str, str]:
@@ -672,335 +779,229 @@ def _status(s: OverlayState) -> tuple[str, str, str, str]:
     return ("Playing", TEAL, TEAL_BG, TEAL_LINE)
 
 
-def _draw_header(img, s: OverlayState, now: float, layer: Layer) -> None:
+def _draw_header(img, s: OverlayState) -> None:
     d = ImageDraw.Draw(img)
-    if s.milestone is not None:
-        label, wall_s, seen_at = s.milestone
-        d.rounded_rectangle((1224, 60, 1863, 151), 12, fill=TEAL)
-        _paste_icon(img, "flag", 40, 1248, 86, ON_TEAL)
-        _spaced(d, (1304, 87), "MILESTONE · " + _clock(wall_s), font("bold", 22), BANNER_KICKER)
-        d.text((1304, 121), _fit(d, label, font("bold", 32), 536), font=font("bold", 32), fill=ON_TEAL, anchor="lm")
-        layer.banner = (1224, 60, 1864, 152)
-        layer.banner_t0 = layer.bezel_run_t0 = seen_at
-        return
-    img.paste(_mark(), (1224, 60), _mark())
-    d.text((1288, 84), "pimlo", font=font("bold", 44), fill=TEXT, anchor="lm")
+    d.text((X0, 76), "pimlo", font=font("bold", 40), fill=TEXT, anchor="lm")
+    d.text((1184, 80), "teaching itself to play · no hints, no rewinds", font=font("regular", 20), fill=TEXT2,
+           anchor="lm")
     label, fg, bg, line = _status(s)
     f_pill = font("semibold", 22)
-    x1 = CX1 - 1
+    x1 = X1 - 1
     x0 = x1 - (18 + 12 + 10 + _spaced_width(d, label.upper(), f_pill) + 18)
-    d.rounded_rectangle((x0, 62, x1, 105), 22, fill=bg, outline=line)
-    d.ellipse((x0 + 18, 78, x0 + 30, 90), fill=fg)
-    _spaced(d, (x0 + 40, 84), label.upper(), f_pill, fg)
-    d.text((CX0, 137), "An AI teaching itself to play. No hints, no rewinds.",
-           font=font("regular", 24), fill=TEXT2, anchor="lm")
+    d.rounded_rectangle((x0, 54, x1, 97), 22, fill=bg, outline=line)
+    d.ellipse((x0 + 18, 70, x0 + 30, 82), fill=fg)
+    _spaced(d, (x0 + 40, 76), label.upper(), f_pill, fg)
 
 
-def _draw_goal(img, s: OverlayState) -> None:
+def _draw_counters(img, s: OverlayState) -> None:
     d = ImageDraw.Draw(img)
-    _label(d, CX0, 206, "Goal")
-    if s.goal:
-        f = font("semibold", 30)
-        for i, line in enumerate(_wrap_head(d, s.goal, f, 640, 2)):
-            d.text((CX0, 226 + i * 38), line, font=f, fill=TEXT, anchor="la")
-    else:
-        d.text((CX0, 226), "No goal yet", font=font("regular", 28), fill=MUTED, anchor="la")
+    p = s.progress
+    cells = (
+        ("Play time", _clock(p.clock_s if p else s.uptime_s), MUTED if p and p.as_of else TEXT),
+        ("Turns", f"{p.turns if p else s.turns:,}", TEXT),
+        ("Screens", f"{s.screens_found:,}", TEXT),
+        ("Stuck", f"{p.stuck if p else s.stuck_total:,}", AMBER),
+        ("Big model", f"{p.escalations if p else s.escalations_total:,}", TEXT),
+    )
+    f_val = font("mono-bold", 30)
+    for i, (label, value, fill) in enumerate(cells):
+        x = X0 + round(i * 161.6)
+        _spaced(d, (x, 135), label.upper(), font("semibold", 18), MUTED, 1.5)
+        d.text((x, 168), _fit_cached(value, f_val, 150), font=f_val, fill=fill, anchor="lm")
 
 
-def _notice(img, y: int, fg: str, bg: str, line: str, icon: str, title: str, body: str) -> int:
+def _draw_bubble(img, s: OverlayState, now: float, layer: Layer) -> None:
     d = ImageDraw.Draw(img)
-    y += 16
-    lines = _wrap(d, body, font("regular", 24), 562, max_lines=2)
-    hh = 14 + 32 + 32 * len(lines) + 14
-    d.rounded_rectangle((CX0, y, CX1 - 1, y + hh - 1), 10, fill=bg, outline=line)
-    _paste_icon(img, icon, 28, CX0 + 18, y + 16, fg)
-    d.text((CX0 + 60, y + 14), _fit(d, title, font("semibold", 24), CX1 - CX0 - 60),
-           font=font("semibold", 24), fill=fg, anchor="la")
-    for i, ln in enumerate(lines):
-        d.text((CX0 + 60, y + 46 + i * 32), ln, font=font("regular", 24), fill=TEXT2, anchor="la")
-    return y + hh
-
-
-def _thought(img, y: int, s: OverlayState, now: float, layer: Layer, dim: bool) -> None:
-    """The thought (dim when it is the previous one) and the rows that follow it."""
-    d = ImageDraw.Draw(img)
-    f_body, f_small = font("regular", 28), font("regular", 24)
-    expect_lines = _wrap_head(d, s.expect, f_small, 512, 2) if s.expect else []
-    rows = ((56 if s.buttons else 0) + (16 + 32 * len(expect_lines) if expect_lines else 0)
-            + (48 if s.notebook_ops or s.problems else 0))
-    n = max(2, min(6, (MIND_Y1 - (y + 14) - rows) // 38))
-    text = f"“{s.thought}”" if s.thought else "No thoughts yet"
-    colour = TEXT if s.thought and not dim else MUTED
-    lines = _wrap_head(d, text, f_body, 640, n)
-    for i, line in enumerate(lines):
-        d.text((CX0, y + 14 + i * 38), line, font=f_body, fill=colour, anchor="la")
-    if s.thought:  # the quote marks are teal
-        d.text((CX0, y + 14), "“", font=f_body, fill=TEAL, anchor="la")
-        if lines[-1].endswith("”"):
-            end = CX0 + d.textlength(lines[-1], font=f_body) - d.textlength("”", font=f_body)
-            d.text((end, y + 14 + (len(lines) - 1) * 38), "”", font=f_body, fill=TEAL, anchor="la")
-    if not dim and s.turn_t is not None and 0 <= now - s.turn_t < 3:
-        for i, line in enumerate(lines):
-            ly = y + 14 + i * 38
-            layer.reveal_lines.append((CX0, ly, CX0 + math.ceil(d.textlength(line, font=f_body)) + 2, ly + 38))
-        layer.reveal_bg = _rgb(SURFACE)
-        layer.reveal_t0 = s.turn_t
-    y += 14 + len(lines) * 38
-    if s.buttons and y + 56 <= MIND_Y1:
-        y = _pressed(img, y, s, now, layer)
-    if expect_lines and y + 16 + 32 * len(expect_lines) <= MIND_Y1:
-        y += 16
-        d.text((CX0, y), "Expects", font=f_small, fill=MUTED, anchor="la")
-        for i, line in enumerate(expect_lines):
-            d.text((VAL_X, y + i * 32), line, font=f_small, fill=TEXT2, anchor="la")
-        y += 32 * len(expect_lines)
-    if (s.notebook_ops or s.problems) and y + 48 <= MIND_Y1:
-        _noted(img, y, s)
-
-
-def _pressed(img, y: int, s: OverlayState, now: float, layer: Layer) -> int:
-    d = ImageDraw.Draw(img)
-    f_key, f_mono = font("mono-bold", 22), font("mono", 22)
-    y += 16
-    d.text((CX0, y + 20), "Pressed", font=font("regular", 24), fill=MUTED, anchor="lm")
-    x = VAL_X
-    for i, b in enumerate(s.buttons):
-        w = math.ceil(d.textlength(b, font=f_key)) + 28
-        kx = x + 42 if i else x  # 10 px, 22 px arrow, 10 px before a key after the first
-        if kx + w > CX1:
-            marker = f"+{len(s.buttons) - i}"
-            mx = min(kx, CX1 - d.textlength(marker, font=f_mono))
-            d.text((mx, y + 20), marker, font=f_mono, fill=MUTED, anchor="lm")
-            break
-        if i > 0:
-            x += 10
-            _paste_icon(img, "arrow", 22, x, y + 9, MUTED)
-            x += 32
-        d.rounded_rectangle((x, y, x + w - 1, y + 39), 8, fill=LINE_STRONG)
-        d.rounded_rectangle((x + 1, y + 1, x + w - 2, y + 36), 7, fill=SURFACE3)
-        d.text((x + w / 2, y + 19), b, font=f_key, fill=TEXT, anchor="mm")
-        layer.keys.append((x, y, x + w, y + 40))
-        layer.keys_lit.append(_lit_key(b, w))
-        x += w
-    if layer.keys and s.turn_t is not None and 0 <= now - s.turn_t < 5:
-        layer.keys_t0 = s.turn_t
-    return y + 40
-
-
-def _noted(img, y: int, s: OverlayState) -> None:
-    d = ImageDraw.Draw(img)
+    img.paste(_mark(), (X0, 236), _mark())
+    d.rounded_rectangle((1122, 228, X1 - 1, 465), 16, fill=SURFACE3, outline=LINE_STRONG)
+    d.polygon([(1122, 250), (1110, 262), (1122, 274)], fill=LINE_STRONG)
+    d.polygon([(1123, 251), (1111.5, 262), (1123, 273)], fill=SURFACE3)
     f_mono = font("mono", 22)
-    y += 16
-    d.text((CX0, y), "Noted", font=font("regular", 24), fill=MUTED, anchor="la")
-    cw = 0.0
-    if s.problems:
-        txt = f"{s.problems} slip" + ("s" if s.problems > 1 else "")
-        f_slip = font("semibold", 22)
-        tw = d.textlength(txt, font=f_slip)
-        cw = 22 + 8 + tw
-        _paste_icon(img, "x", 22, round(CX1 - cw), y + 5, RED)
-        d.text((CX1 - tw, y + 16), txt, font=f_slip, fill=RED, anchor="lm")
-    if s.notebook_ops:
-        avail = (CX1 - VAL_X) - (cw + 16 if s.problems else 0)
-        value = _fit_long(d, "  ·  ".join(s.notebook_ops), f_mono, avail)
-        d.text((VAL_X, y + 16), value, font=f_mono, fill=TEXT2, anchor="lm")
+    if s.thinking_since is not None:
+        label = "BIGGER MODEL" if s.escalate_reason else "THINKING"
+        end = _spaced(d, (1144, 254), label, font("semibold", 20), VIOLET, 2)
+        d.text((end + 8, 254), f"{int(now - s.thinking_since)} s", font=f_mono, fill=VIOLET, anchor="lm")
     else:
-        d.text((VAL_X, y + 16), "—", font=f_mono, fill=MUTED, anchor="lm")
-
-
-def _previous(img, y: int, s: OverlayState, now: float, layer: Layer,
-              label: str = "Previous thought", dim: bool = True) -> None:
-    """A captioned thought. The age shows only while a turn is in flight: the streamer redraws every
-    second only then, so an age drawn while idle would freeze."""
-    d = ImageDraw.Draw(img)
-    y += 18
-    end = _label(d, CX0, y, label, anchor="la")
-    if s.thinking_since is not None and s.turn_t is not None:
-        d.text((end + 12, y), _age(now - s.turn_t), font=font("mono", 22), fill=MUTED, anchor="la")
-    _thought(img, y + 20, s, now, layer, dim=dim)
-
-
-def _chat(img, y: int, s: OverlayState, now: float, layer: Layer) -> None:
-    """The operator's message box and pimlo's reply box; replaces the thought while chat is active."""
-    d = ImageDraw.Draw(img)
-    f_body, f_mono, f_who = font("regular", 28), font("mono", 22), font("semibold", 22)
-    y += 14
-    op_lines = _wrap_head(d, s.operator_msg or "", f_body, 604, 2)
-    hh = 14 + 28 + 6 + 38 * len(op_lines) + 14
-    d.rounded_rectangle((CX0, y, CX1 - 1, y + hh - 1), 10, fill=VIOLET_BG, outline=VIOLET_LINE)
-    who_end = _spaced(d, (CX0 + 18, y + 28), "OPERATOR", f_who, VIOLET, 1.5)
-    if s.operator_t is not None:
-        d.text((who_end + 12, y + 28), _ago(now - s.operator_t), font=f_mono, fill=MUTED, anchor="lm")
-    for i, line in enumerate(op_lines):
-        d.text((CX0 + 18, y + 48 + i * 38), line, font=f_body, fill=TEXT, anchor="la")
-    y += hh + 14
-    replied = s.chat_reply is not None and s.reply_t is not None
-    if replied:
-        lines = _wrap_head(d, s.chat_reply, f_body, 604, max(1, min(4, (MIND_Y1 - y - 62) // 38)))
-    else:
-        lines = ["Reading it…"]
-    hh = 14 + 28 + 6 + 38 * len(lines) + 14
-    d.rounded_rectangle((CX0, y, CX1 - 1, y + hh - 1), 10, fill=TEAL_BG, outline=TEAL_LINE)
-    who_end = _spaced(d, (CX0 + 18, y + 28), "PIMLO", f_who, TEAL, 1.5)
-    if replied:
-        d.text((who_end + 12, y + 28), _ago(now - s.reply_t), font=f_mono, fill=MUTED, anchor="lm")
-    for i, line in enumerate(lines):
-        d.text((CX0 + 18, y + 48 + i * 38), line, font=f_body, fill=TEXT if replied else MUTED, anchor="la")
-    if replied and 0 <= now - s.reply_t < 3:
-        for i, line in enumerate(lines):
-            ly = y + 48 + i * 38
-            layer.reveal_lines.append(
-                (CX0 + 18, ly, CX0 + 18 + math.ceil(d.textlength(line, font=f_body)) + 2, ly + 38))
-        layer.reveal_bg = _rgb(TEAL_BG)
-        layer.reveal_t0 = s.reply_t
-
-
-def _draw_mind(img, s: OverlayState, now: float, layer: Layer) -> None:
-    d = ImageDraw.Draw(img)
-    f_mono = font("mono", 22)
-    inflight = s.thinking_since is not None
-    esc = s.escalate_reason is not None
-    slow = inflight and (esc or now - s.thinking_since >= 10)
-    model = s.slow_model or ""
-    y = MIND_Y0
-    # header row
-    if esc:
-        f_chip = font("semibold", 22)
-        tw = _spaced_width(d, "BIGGER MODEL", f_chip, 1.5)
-        chip_x1 = CX0 + 12 + tw + 12 - 1
-        d.rounded_rectangle((CX0, y, chip_x1, y + 35), 8, fill=VIOLET_BG, outline=VIOLET_LINE)
-        _spaced(d, (CX0 + 12, y + 18), "BIGGER MODEL", f_chip, VIOLET, 1.5)
-        reason = "answering the operator" if s.escalate_reason == "operator" else "stuck twice in a row"
-        d.text((chip_x1 + 12, y + 18), reason, font=f_mono, fill=VIOLET, anchor="lm")
-    else:
-        _label(d, CX0, y + 18, "Thinking" if inflight else "Last turn")
-    if slow:
-        meta = (f"{int(now - s.thinking_since)} s", VIOLET)
-    elif esc:
-        meta = (f"{s.last_latency_s:.1f} s", MUTED) if s.last_latency_s is not None else None
-    elif s.last_latency_s is not None:
-        suffix = f" · {s.last_latency_s:.1f} s"
-        head = _fit(d, model, f_mono, 420 - d.textlength(suffix, font=f_mono))
-        meta = ((head + suffix) if head else suffix[3:], MUTED)
-    else:
-        meta = (_fit(d, model, f_mono, 420), MUTED) if model else None
-    if meta:
-        d.text((CX1, y + 18), meta[0], font=f_mono, fill=meta[1], anchor="rm")
-    y += 36
-    if slow:
-        d.rounded_rectangle((CX0, y + 12, CX1 - 1, y + 15), 2, fill=SURFACE3)
-        layer.sweep = (CX0, y + 12, CX1, y + 16)
-        y += 16
-    if esc and inflight:
-        y += 14
-        d.text((CX0, y), "Model", font=font("regular", 24), fill=MUTED, anchor="la")
-        d.text((VAL_X, y + 2), _fit(d, model, f_mono, 512), font=f_mono, fill=TEXT2, anchor="la")
-        y += 32
-    # body
+        end = _spaced(d, (1144, 254), "THOUGHT", font("semibold", 20), MUTED, 2)
+        if s.last_latency_s is not None:
+            d.text((end + 8, 254), f"{s.last_latency_s:.1f} s", font=f_mono, fill=MUTED, anchor="lm")
+    d.text((1841, 254), _fit_cached(s.slow_model or "", f_mono, 300), font=f_mono, fill=MUTED, anchor="rm")
+    f_body = font("regular", 30)
     if s.turn_error:
-        y = _notice(img, y, RED, RED_BG, RED_LINE, "x", "Turn failed", s.turn_error)
-        _previous(img, y, s, now, layer)
-    elif s.chat_active:
-        _chat(img, y, s, now, layer)
-    elif s.stuck_since is not None:
-        n = s.stuck_recent
-        title = f"Stuck — {_ordinal(n)} time in 10 minutes" if n >= 2 else "Stuck"
-        y = _notice(img, y, AMBER, AMBER_BG, AMBER_LINE, "alert", title,
-                    "Its last presses repeated or changed nothing.")
-        if s.thought:
-            _previous(img, y, s, now, layer, "Last thought", dim=False)
-        else:
-            _thought(img, y, s, now, layer, dim=False)
-    elif esc and inflight:
-        _previous(img, y, s, now, layer)
+        text, colour = f"Turn failed: {s.turn_error}", RED
+    elif s.thought:
+        text, colour = s.thought, TEXT
     else:
-        if s.thought:
-            _previous(img, y, s, now, layer, "Last thought", dim=False)
-        else:
-            _thought(img, y, s, now, layer, dim=False)
+        text, colour = "No thoughts yet", MUTED
+    lines = list(_wrap_cached(text, f_body, 697, 4))
+    for i, line in enumerate(lines):
+        d.text((1144, 299 + 42 * i), line, font=f_body, fill=colour, anchor="lm")
+    if s.thought and not s.turn_error and s.turn_t is not None and 0 <= now - s.turn_t < 3:
+        for i, line in enumerate(lines):
+            top = 299 + 42 * i - 21
+            layer.reveal_lines.append((1144, top, 1144 + math.ceil(d.textlength(line, font=f_body)) + 2, top + 42))
+        layer.reveal_bg = _rgb(SURFACE3)
+        layer.reveal_t0 = s.turn_t
 
 
-def _draw_items(d, items: list[tuple[str, str]], y: int) -> None:
-    """Label/value pairs, greedily wrapped into at most two lines 640 px wide."""
-    f_label, f_value, sep = font("regular", 22), font("semibold", 22), "  ·  "
-    sep_w = d.textlength(sep, font=f_label)
-    rows, cur, cur_w = [], [], 0.0
-    for label, value in items:
-        label = _fit(d, label, f_label, 320)
-        head_w = d.textlength(f"{label} ", font=f_label)
-        fitted = _fit_long(d, value, f_value, 640 - head_w)
-        if fitted != value:  # wider than a line on its own: its value is cut
-            value = fitted
-        item_w = head_w + d.textlength(value, font=f_value)
-        if cur and cur_w + sep_w + item_w > 640:
-            rows.append(cur)
-            if len(rows) == 2:
-                cur = []
-                break
-            cur, cur_w = [], 0.0
-        cur_w += (sep_w if cur else 0.0) + item_w
-        cur.append((label, value))
-    if cur:
-        rows.append(cur)
-    for i, row in enumerate(rows):
-        x, yy = CX0, y + 30 * i
-        for j, (label, value) in enumerate(row):
-            if j:
-                d.text((x, yy), sep, font=f_label, fill=MUTED, anchor="la")
-                x += sep_w
-            head = f"{label} "
-            d.text((x, yy), head, font=f_label, fill=MUTED, anchor="la")
-            x += d.textlength(head, font=f_label)
-            d.text((x, yy), value, font=f_value, fill=TEXT, anchor="la")
-            x += d.textlength(value, font=f_value)
-
-
-def _draw_progress(img, s: OverlayState, now: float) -> None:
+def _draw_actions(img, s: OverlayState) -> None:
+    """The keys pressed on the latest turn, then what pimlo expects to happen next."""
+    if not (s.buttons or s.expect):
+        return
     d = ImageDraw.Draw(img)
-    p, y0 = s.progress, PROG_Y0
-    x = _label(d, CX0, y0 + 30, "Progress")
-    if p and p.as_of:
-        d.text((x + 16, y0 + 30), f"as of {time.strftime('%H:%M', time.localtime(p.as_of))}",
-               font=font("mono", 22), fill=MUTED, anchor="lm")
-    clock = _clock(p.clock_s if p else s.uptime_s)
-    f_clock = font("mono-bold", 44)
-    d.text((CX1, y0 + 26), clock, font=f_clock, fill=TEXT, anchor="rm")
-    label = "PLAY TIME" if p else "UP"
-    f_lab = font("semibold", 22)
-    lab_x = CX1 - d.textlength(clock, font=f_clock) - 12 - _spaced_width(d, label, f_lab, 1)
-    _spaced(d, (lab_x, y0 + 30), label, f_lab, MUTED, 1)
-    if p:
-        if p.splits:
-            for i, (split, wall_s, t) in enumerate(p.splits[:2]):
-                y = y0 + 56 + i * 40
-                fresh = now - t < 600
-                colour = TEAL if fresh else MUTED
-                _paste_icon(img, "flag", 22, CX0, y + 9, colour)
-                f_t = font("mono", 24)
-                tsec = _clock(wall_s)
-                d.text((CX1, y + 20), tsec, font=f_t, fill=colour, anchor="rm")
-                f_l = font("semibold", 24) if fresh else font("regular", 24)
-                room = CX1 - d.textlength(tsec, font=f_t) - 16 - (CX0 + 34)
-                d.text((CX0 + 34, y + 20), _fit(d, split, f_l, room), font=f_l,
-                       fill=TEAL if fresh else TEXT2, anchor="lm")
-        else:
-            d.text((CX0, y0 + 76), "No milestones yet", font=font("regular", 24), fill=MUTED, anchor="lm")
-        items = p.display + [("Turns", f"{p.turns:,}"), ("Presses", f"{p.presses:,}")]
-        y_items = y0 + 148
+    f_small, f_key, f_mono = font("regular", 24), font("mono-bold", 22), font("mono", 22)
+    x = 1122
+    if s.buttons:
+        d.text((x, 505), "pressed", font=f_small, fill=MUTED, anchor="lm")
+        x += d.textlength("pressed", font=f_small) + 14
+        for i, b in enumerate(s.buttons):
+            w = math.ceil(d.textlength(b, font=f_key)) + 28
+            if x + w > 1600:
+                marker = f"+{len(s.buttons) - i}"
+                d.text((x, 505), marker, font=f_mono, fill=MUTED, anchor="lm")
+                x += d.textlength(marker, font=f_mono)
+                break
+            img.paste(Image.fromarray(_lit_key(b, w)), (round(x), 485))
+            x += w + 8
+        x += 6
+        if s.expect:
+            d.text((x, 505), "→", font=font("mono", 24), fill=LINE_STRONG, anchor="lm")
+            x += 38
+    if s.expect:
+        d.text((x, 505), "expects ", font=f_small, fill=MUTED, anchor="lm")
+        x += d.textlength("expects ", font=f_small)
+        d.text((x, 505), _fit_long_cached(s.expect, f_small, max(0, X1 - x)), font=f_small, fill=TEXT2, anchor="lm")
+
+
+def _draw_goals(img, s: OverlayState) -> None:
+    d = ImageDraw.Draw(img)
+    _label(d, X0, 585, "Goals")
+    if s.goals_total:
+        d.text((X1, 585), f"{s.goals_total} so far", font=font("mono", 22), fill=MUTED, anchor="rm")
+    if s.goals:
+        cur, n = s.goals[-1]
+    elif s.goal:
+        cur, n = s.goal, 0
     else:
-        d.text((CX0, y0 + 76), "No progress data for this run yet.", font=font("regular", 24), fill=MUTED,
-               anchor="lm")
-        items = [("Turns", f"{s.turns:,}"), ("Presses", f"{s.decisions:,}")]
-        if s.run_name:
-            items.append(("Run", s.run_name))
-        y_items = y0 + 108
-    _draw_items(d, items, y_items)
+        cur, n = None, 0
+    if cur:
+        d.ellipse((1056, 618, 1069, 631), fill=TEAL)
+        f = font("semibold", 28)
+        for i, line in enumerate(list(_wrap_cached(cur, f, 608, 2))):
+            d.text((1086, 624 + 36 * i), line, font=f, fill=TEXT, anchor="lm")
+        if n > 0:
+            d.text((X1, 626), f"now · {n} turn{'s' if n != 1 else ''}", font=font("mono", 22), fill=TEAL,
+                   anchor="rm")
+    else:
+        d.text((1086, 624), "No goal yet", font=font("regular", 28), fill=MUTED, anchor="lm")
+    for k, (g, held) in enumerate(s.goals[-2::-1][:2]):
+        y = 705 + 34 * k
+        d.ellipse((1060, y - 3, 1065, y + 2), fill=MUTED)
+        d.text((1086, y), _fit_cached(g, font("regular", 22), 600), font=font("regular", 22), fill=MUTED, anchor="lm")
+        d.text((X1, y), f"{held} turns", font=font("mono", 22), fill=MUTED, anchor="rm")
+
+
+_NOTE_TAGS = {"belief": (VIOLET, VIOLET_BG), "lesson": (TEAL, TEAL_BG), "place": (AMBER, AMBER_BG)}
+
+
+def _tag(d, yy: int, kind: str, fg: str, bg: str) -> None:
+    """A small upper-case kind tag on the note row at yy."""
+    d.rounded_rectangle((1056, yy + 3, 1139, yy + 31), 6, fill=bg)
+    f = font("semibold", 18)
+    text = _fit_cached(kind.upper(), f, 66)
+    _spaced(d, (1097 - _spaced_width(d, text, f, 1.5) / 2, yy + 17), text, f, fg, 1.5)
+
+
+def _draw_notes(img, s: OverlayState) -> None:
+    d = ImageDraw.Draw(img)
+    _label(d, X0, 805, "What it figured out")
+    d.text((X1, 805), f"{s.notebook_entries} notes", font=font("mono", 22), fill=MUTED, anchor="rm")
+    if not s.notes and not s.gone:
+        d.text((X0, 846), "Nothing yet", font=font("regular", 24), fill=MUTED, anchor="lm")
+    f_text = font("regular", 24)
+    for k, (kind, text, votes) in enumerate(s.notes):
+        yy = 832 + 78 * k
+        fg, bg = _NOTE_TAGS.get(kind, (TEXT2, SURFACE3))
+        _tag(d, yy, kind, fg, bg)
+        for i, line in enumerate(list(_wrap_cached(text, f_text, 608, 2))):
+            d.text((1156, yy + 14 + 32 * i), line, font=f_text, fill=TEXT, anchor="lm")
+        for j in range(5):
+            d.ellipse((1794 + 15 * j, yy + 9, 1803 + 15 * j, yy + 18),
+                      fill=TEAL if j < min(votes, 5) else SURFACE3)
+    if s.gone:
+        yy = 988
+        text, how = s.gone
+        _tag(d, yy, "gone", RED, RED_BG)
+        shown = _fit_cached(text, f_text, 548)
+        d.text((1156, yy + 14), shown, font=f_text, fill=MUTED, anchor="lm")
+        d.line((1156, yy + 15, int(1156 + d.textlength(shown, font=f_text)), yy + 15), fill=MUTED, width=2)
+        d.text((X1, yy + 16), how.replace("_", " "), font=font("mono", 20), fill=RED, anchor="rm")
+
+
+def _draw_journey(img, s: OverlayState) -> None:
+    d = ImageDraw.Draw(img)
+    _label(d, 48, 957, "Journey")
+    f_count = font("mono-bold", 40)
+    d.text((48, 1000), _fit_cached(f"{s.screens_found:,}", f_count, 150), font=f_count, fill=TEXT, anchor="lm")
+    d.text((48, 1034), "screens found", font=font("regular", 20), fill=MUTED, anchor="lm")
+    shown = s.journey[-7:]
+    if not shown:
+        d.text((212, 988), "No screens kept yet", font=font("regular", 22), fill=MUTED, anchor="lm")
+    for i, path in enumerate(shown):
+        x = 212 + 108 * i
+        newest = i == len(shown) - 1
+        d.rounded_rectangle((x, 945, x + 95, 1030), 8, fill="#000000", outline=TEAL if newest else LINE_STRONG,
+                            width=2)
+        im = load_thumb(path, 92, 82)
+        if im is not None:
+            img.paste(im, (x + 2 + (92 - im.width) // 2, 945 + 2 + (82 - im.height) // 2))
+        if newest:
+            f = font("semibold", 18)
+            d.rounded_rectangle((x + 8, 953, x + 8 + _spaced_width(d, "NEW", f, 1.5) + 16, 979), 6, fill=TEAL)
+            _spaced(d, (x + 16, 966), "NEW", f, ON_TEAL, 1.5)
+
+
+def _draw_toast(img, s: OverlayState, now: float, layer: Layer) -> None:
+    d = ImageDraw.Draw(img)
+    t = s.toast
+    d.rounded_rectangle(BAND, 12, fill=VIOLET_BG, outline=VIOLET_LINE)
+    f_who, f_body = font("semibold", 22), font("regular", 28)
+    end = _spaced(d, (52, 951), "OPERATOR", f_who, VIOLET, 1.5)
+    d.text((end + 12, 951), _ago(now - t.op_t), font=font("mono", 22), fill=MUTED, anchor="lm")
+    d.text((52, 987), _fit_long_cached(t.msg, f_body, 760), font=f_body, fill=TEXT, anchor="lm")
+    end = _spaced(d, (52, 1021), "PIMLO", f_who, TEAL, 1.5)
+    x = end + 16
+    f_reply = font("regular", 24)
+    if t.reply is None:
+        d.text((x, 1021), "reading it…", font=f_reply, fill=MUTED, anchor="lm")
+    else:
+        d.text((x, 1021), _fit_long_cached(t.reply, f_reply, max(0, 960 - x)), font=f_reply, fill=TEXT2, anchor="lm")
+    if t.waiting:
+        f_chip = font("mono", 22)
+        text = f"+{t.waiting} waiting"
+        x0 = 975 - d.textlength(text, font=f_chip) - 24
+        d.rounded_rectangle((x0, 944, 975, 978), 8, outline=VIOLET_LINE)
+        d.text(((x0 + 975) / 2, 961), text, font=f_chip, fill=VIOLET, anchor="mm")
+    d.rectangle((26, 1046, 997, 1049), fill=VIOLET)
+    layer.toast_bar = (26, 1046, 998, 1050)
+    layer.toast_end = t.end
+
+
+def _draw_milestone(img, s: OverlayState, layer: Layer) -> None:
+    d = ImageDraw.Draw(img)
+    label, wall_s, seen_at = s.milestone
+    d.rounded_rectangle(BAND, 12, fill=TEAL)
+    _paste_icon(img, "flag", 40, 52, 967, ON_TEAL)
+    _spaced(d, (108, 963), "MILESTONE · " + _clock(wall_s), font("bold", 22), BANNER_KICKER)
+    d.text((108, 1003), _fit_cached(label, font("bold", 32), 860), font=font("bold", 32), fill=ON_TEAL, anchor="lm")
+    layer.banner = (24, 924, 1000, 1052)
+    layer.banner_t0 = layer.bezel_run_t0 = seen_at
 
 
 # -- frame ---------------------------------------------------------------------------------------
 
 def render_layer(state: OverlayState, now: float) -> Layer:
-    """Everything except the game picture, drawn; animation is left to a later step."""
+    """Everything except the game picture, drawn; animation is left to animate()."""
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img)
     layer = Layer(img=None)
@@ -1011,15 +1012,25 @@ def render_layer(state: OverlayState, now: float) -> Layer:
     else:
         edge, width = LINE, 1
     d.rounded_rectangle(BEZEL, 12, fill=SURFACE, outline=edge, width=width)
-    d.rounded_rectangle(PANEL, 12, fill=SURFACE, outline=LINE, width=1)
-    for ry in RULE_YS:
-        d.line((CX0, ry, CX1 - 1, ry), fill=LINE)
-    _draw_header(img, state, now, layer)
-    _draw_goal(img, state)
-    _draw_mind(img, state, now, layer)
-    _draw_progress(img, state, now)
+    d.rounded_rectangle(PANEL, 12, fill=SURFACE, outline=LINE)
+    d.rounded_rectangle(BAND, 12, fill=SURFACE, outline=LINE)
+    for ry in (208, 552, 772):
+        d.line((X0, ry, X1 - 1, ry), fill=LINE)
+    _draw_header(img, state)
+    _draw_counters(img, state)
+    _draw_bubble(img, state, now, layer)
+    _draw_actions(img, state)
+    _draw_goals(img, state)
+    _draw_notes(img, state)
+    if state.toast is not None:
+        _draw_toast(img, state, now, layer)
+    elif state.milestone is not None:
+        _draw_milestone(img, state, layer)
+    else:
+        _draw_journey(img, state)
     layer.img = np.array(img)
     return layer
+
 
 
 def render_panels(state: OverlayState, now: float, turn_png: bytes | None = None) -> np.ndarray:
@@ -1103,20 +1114,13 @@ def animate(out: np.ndarray, layer: Layer | None, now: float) -> None:
                 continue
             _paint(out, (x0 + int(shown), y0, x1, y1), layer.reveal_bg)
             shown = 0  # the later lines are still fully covered
-    n = min(len(layer.keys), len(layer.keys_lit))
-    if layer.keys_t0 is not None and n and 0 <= now - layer.keys_t0 < n * KEY_STEP_S + KEY_HOLD_S:
-        i = min(int((now - layer.keys_t0) / KEY_STEP_S), n - 1)  # the last key holds past the others
-        _paint(out, layer.keys[i], layer.keys_lit[i])
-    if layer.sweep is not None:
-        x0, y0, x1, y1 = layer.sweep
-        tw = x1 - x0
-        bw = int(tw * 0.22)
-        phase = (now % SWEEP_PERIOD_S) / SWEEP_PERIOD_S
-        bx = x0 - bw + int((tw + bw) * phase)
-        _paint(out, (max(x0, bx), y0, min(x1, bx + bw), y1), _rgb(VIOLET))
     if layer.banner is not None and layer.banner_t0 is not None and 0 <= now - layer.banner_t0 < BANNER_S:
         x0, y0, x1, y1 = layer.banner
         cut = x0 + int((x1 - x0) * _ease((now - layer.banner_t0) / BANNER_S))
         _paint(out, (cut, y0, x1, y1), _rgb(SURFACE))
     if layer.bezel_run_t0 is not None and 0 <= now - layer.bezel_run_t0 < RUN_S:
         _bezel_run(out, (now - layer.bezel_run_t0) / RUN_S)
+    if layer.toast_bar is not None and layer.toast_end is not None:
+        x0, y0, x1, y1 = layer.toast_bar
+        left = min(1.0, max(0.0, (layer.toast_end - now) / TOAST_S))  # the share of the bar still to run
+        _paint(out, (x0 + int((x1 - x0) * left), y0, x1, y1), _rgb(VIOLET_BG))
