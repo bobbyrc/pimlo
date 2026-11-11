@@ -520,6 +520,14 @@ def _switch_svc(tmp_path, stub, bot):
     return service.Service(bot, Settings(data_dir=tmp_path), tmp_path, "libx264", models=models), models
 
 
+def _wait_switches(svc, n, timeout=10):
+    """Wait until n model switches have finished (the worker counts each one in a finally)."""
+    deadline = time.monotonic() + timeout
+    while svc._switches_done < n and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert svc._switches_done >= n
+
+
 def _posts(stub):
     """The order-relevant requests: loads, unloads and the bot's commands."""
     out = []
@@ -540,7 +548,7 @@ def test_switch_loads_new_model_then_hands_over_then_unloads_old(tmp_path):
         models.reconcile(["a", "b"])
         stub.requests.clear()
         svc.command("set_models", slow="c")
-        svc._switch_thread.join(10)
+        _wait_switches(svc, 1)
         assert _posts(stub) == [("load", "c"), ("BOT", "set_models", {"slow": "c"}), ("unload", "a")]
         assert sorted(stub.loaded) == ["b", "c"]
 
@@ -552,7 +560,7 @@ def test_same_model_in_both_roles_is_not_reloaded(tmp_path):
         models.reconcile(["a", "b"])
         stub.requests.clear()
         svc.command("set_models", slow="b")
-        svc._switch_thread.join(10)
+        _wait_switches(svc, 1)
         assert not [p for p in _posts(stub) if p[0] == "load"]
         assert [p for p in _posts(stub) if p[0] == "unload"] == [("unload", "a")]
         assert sorted(stub.loaded) == ["b"]
@@ -566,7 +574,7 @@ def test_load_failure_still_hands_over_and_prunes(tmp_path):
         models.reconcile(["a", "b"])
         stub.requests.clear()
         svc.command("set_models", slow="c")
-        svc._switch_thread.join(10)
+        _wait_switches(svc, 1)
         assert ("BOT", "set_models", {"slow": "c"}) in _posts(stub)
         assert any(kind == "models_load_failed" and f["model"] == "c" for kind, f in bot.events)
         assert "a" not in stub.loaded
@@ -583,7 +591,7 @@ def test_old_model_is_unloaded_only_after_the_running_turn_ends(tmp_path):
             time.sleep(0.01)
         time.sleep(0.3)
         assert "a" in stub.loaded  # the turn is still in flight
-        svc._switch_thread.join(10)
+        _wait_switches(svc, 1)
         assert "a" not in stub.loaded
 
 
@@ -593,7 +601,7 @@ def test_models_pimlo_did_not_load_are_left_alone(tmp_path):
         svc, models = _switch_svc(tmp_path, stub, bot)
         models.reconcile(["a", "b"])
         svc.command("set_models", slow="c")
-        svc._switch_thread.join(10)
+        _wait_switches(svc, 1)
         assert "x" in stub.loaded
         assert ("unload", "x") not in _posts(stub)
 
@@ -604,3 +612,39 @@ def test_without_models_set_commands_go_straight_to_the_bot(tmp_path):
     svc.command("set_models", slow="c")
     assert bot.applied_at is not None and bot.slow == "c"
     assert svc.model_state()["error"] == "model management is off"
+
+
+def test_quick_switches_run_one_at_a_time_in_arrival_order(tmp_path):
+    with StubLMStudio(catalog=["a", "b", "c", "d"]) as stub:
+        bot = FakeBot(stub)
+        svc, models = _switch_svc(tmp_path, stub, bot)
+        models.reconcile(["a", "b"])
+        stub.requests.clear()
+        svc.command("set_models", slow="c")
+        svc.command("set_models", slow="d")
+        _wait_switches(svc, 2)
+        assert bot.slow == "d"
+        loads_in_order = [p[1] for p in _posts(stub) if p[0] == "load"]
+        assert loads_in_order == ["c", "d"]
+        assert [p for p in _posts(stub) if p[0] == "BOT"] == [
+            ("BOT", "set_models", {"slow": "c"}), ("BOT", "set_models", {"slow": "d"})]
+
+
+def test_bot_that_never_applies_the_switch_means_nothing_is_unloaded(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "SWITCH_APPLY_WAIT_S", 0.3)
+
+    class IgnoringBot(FakeBot):
+        def command(self, name, **args):
+            self.stub.requests.append(("BOT", name, args))  # recorded, but the status never changes
+
+    with StubLMStudio(catalog=["a", "b", "c"]) as stub:
+        bot = IgnoringBot(stub)
+        svc, models = _switch_svc(tmp_path, stub, bot)
+        models.reconcile(["a", "b"])
+        svc.command("set_models", slow="c")
+        _wait_switches(svc, 1)
+        assert "a" in stub.loaded  # pimlo's old model is kept
+        assert not [p for p in _posts(stub) if p[0] == "unload"]
+        failed = [f for kind, f in bot.events if kind == "models_load_failed" and f["model"] is None]
+        assert len(failed) == 1
+        assert "did not apply the model switch" in failed[0]["error"] and "nothing was unloaded" in failed[0]["error"]

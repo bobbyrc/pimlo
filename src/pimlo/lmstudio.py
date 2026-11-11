@@ -87,13 +87,17 @@ class ModelManager:
                     continue
                 try:
                     config = load_config(model, self.profiles_dir)
-                except ValueError as e:
+                except (OSError, ValueError) as e:
                     errors.append(self._fail(model, _describe(e)))
                     continue
                 self._loading = model
                 try:
                     resp = self._call("POST", "/api/v1/models/load", {"model": model, **config},
                                       timeout=self.load_timeout_s)
+                    if not isinstance(resp, dict):
+                        raise ValueError("load response is not a JSON object")
+                    iid = resp.get("instance_id") or model
+                    seconds = resp.get("load_time_seconds")
                 except Exception as e:
                     error = _describe(e)  # once: an HTTPError body can only be read once
                     self._last = {"t": time.time(), "action": "load", "model": model, "instance_id": None,
@@ -102,13 +106,12 @@ class ModelManager:
                     continue
                 finally:
                     self._loading = None
-                iid = resp.get("instance_id") or model
                 self._owned.add(iid)
                 saved = self._save_state()
                 if saved:
                     errors.append(saved)
                 self._last = {"t": time.time(), "action": "load", "model": model, "instance_id": iid,
-                              "ok": True, "seconds": resp.get("load_time_seconds"), "error": None}
+                              "ok": True, "seconds": seconds, "error": None}
                 loaded.append(model)
             return errors + self._close(loaded=loaded, unloaded=[])
 
@@ -120,13 +123,6 @@ class ModelManager:
             except Exception as e:
                 return [self._fail(None, self._error or _describe(e))]
             errors: list[str] = []
-            present = {i["instance_id"] for i in instances}
-            stale = self._owned - present
-            if stale:  # the server restarted: these ids no longer exist
-                self._owned -= stale
-                saved = self._save_state()
-                if saved:
-                    errors.append(saved)
             unloaded: list[str] = []
             for inst in instances:
                 iid = inst["instance_id"]
@@ -173,7 +169,7 @@ class ModelManager:
         if loading:
             try:
                 context = load_config(loading, self.profiles_dir).get("context_length")
-            except ValueError:
+            except (OSError, ValueError):
                 context = None
             loaded.append({"model": loading, "instance_id": None, "context_length": context,
                            "by_pimlo": True, "status": "loading"})
@@ -201,6 +197,10 @@ class ModelManager:
         except Exception as e:
             self._error = _describe(e)
             raise
+        stale = self._owned - {i["instance_id"] for i in instances}
+        if stale:  # an id pimlo loaded that is gone (server restart) must not make a later instance with the same id look like pimlo's
+            self._owned -= stale
+            self._save_state()  # its error is dropped: the state file is retried at the next change
         self._instances = instances
         self._checked_t = time.time()
         self._error = None

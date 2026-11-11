@@ -177,3 +177,47 @@ def test_tests_cannot_reach_a_real_host(tmp_path, profiles, events):
                      on_event=lambda kind, **f: events.append((kind, f)), profiles_dir=profiles, timeout_s=1)
     m.refresh()
     assert "tests may not reach" in m.snapshot()["error"]
+
+
+def test_gone_owned_id_is_forgotten_on_refresh_not_only_on_prune(tmp_path, profiles, events):
+    with StubLMStudio(catalog=["a"]) as stub:
+        m = make(tmp_path, stub, profiles, events)
+        m.ensure(["a"])
+        stub.loaded.clear()  # the server restarted: pimlo's "a" is gone
+        m.refresh()
+        assert json.loads((tmp_path / "state.json").read_text()) == {"instances": []}
+        stub.loaded["a"] = ["a"]  # someone else loads "a" later, with the same instance id
+        assert m.prune([]) == []
+        assert "a" in stub.loaded
+        assert not [r for r in stub.requests if r[1] == "/api/v1/models/unload"]
+        assert json.loads((tmp_path / "state.json").read_text()) == {"instances": []}
+
+
+def test_load_response_that_is_not_an_object_is_a_load_failure(tmp_path, profiles, events, monkeypatch):
+    with StubLMStudio(catalog=["a"]) as stub:
+        m = make(tmp_path, stub, profiles, events)
+        real_call = m._call
+
+        def odd_load(method, path, body=None, *, timeout):
+            if path == "/api/v1/models/load":
+                return [1, 2]  # a JSON list, not the object LM Studio sends
+            return real_call(method, path, body, timeout=timeout)
+
+        monkeypatch.setattr(m, "_call", odd_load)
+        errors = m.ensure(["a"])
+        assert len(errors) == 1 and "not a JSON object" in errors[0]
+        assert [f["model"] for kind, f in events if kind == "models_load_failed"] == ["a"]
+        assert m.snapshot()["last"]["ok"] is False
+
+
+def test_unreadable_profile_is_an_error_string_in_ensure_and_snapshot(tmp_path, profiles, events, monkeypatch):
+    def broken(model, profiles_dir):
+        raise OSError("profile unreadable")
+
+    with StubLMStudio(catalog=["a"]) as stub:
+        m = make(tmp_path, stub, profiles, events)
+        monkeypatch.setattr("pimlo.lmstudio.load_config", broken)
+        errors = m.ensure(["a"])
+        assert len(errors) == 1 and "profile unreadable" in errors[0]
+        m._loading = "a"  # a load in progress while the profile cannot be read
+        assert m.snapshot()["loaded"][0]["context_length"] is None

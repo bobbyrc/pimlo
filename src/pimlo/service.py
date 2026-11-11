@@ -8,6 +8,7 @@ import dataclasses
 import json
 import logging
 import os
+import queue
 import signal
 import struct
 import subprocess
@@ -79,39 +80,56 @@ class Service:
         self.stream_restarts = 0
         self._proc: subprocess.Popen | None = None
         self._stopping = threading.Event()
-        self._switch_lock = threading.Lock()
-        self._switch_thread: threading.Thread | None = None
+        self._switch_lock = threading.Lock()  # guards only the lazy start of the one switch worker
+        self._switches: queue.SimpleQueue = queue.SimpleQueue()
+        self._switch_worker: threading.Thread | None = None
+        self._switches_done = 0  # counts finished switches (tests wait on it)
 
     def command(self, name: str, **args) -> None:
         if name == "set_models" and self.models is not None:
-            self._switch_thread = threading.Thread(target=self._switch_models, args=(dict(args),), daemon=True)
-            self._switch_thread.start()
+            self._switches.put(dict(args))
+            with self._switch_lock:
+                if self._switch_worker is None:
+                    self._switch_worker = threading.Thread(target=self._switch_loop, daemon=True)
+                    self._switch_worker.start()
             return
         self.bot.command(name, **args)
 
+    def _switch_loop(self) -> None:
+        while True:  # one switch at a time, in the order they arrived
+            self._switch_models(self._switches.get())
+
     def _switch_models(self, args: dict) -> None:
         """Load the new models, hand them to the bot, then unload what no role uses once no turn runs on it."""
-        with self._switch_lock:
-            try:
+        try:
+            st = self.bot.status()
+            slow = args.get("slow") or st.get("slow_model")
+            esc = args.get("escalation") or st.get("escalation_model")
+            wanted = [m for m in (slow, esc) if m]
+            self.models.ensure(wanted)  # a failure is logged as models_load_failed; the bot then uses JIT
+            self.bot.command("set_models", **args)
+            deadline = time.monotonic() + SWITCH_APPLY_WAIT_S
+            applied = False
+            while time.monotonic() < deadline:  # the bot applies commands at its next tick
                 st = self.bot.status()
-                slow = args.get("slow") or st.get("slow_model")
-                esc = args.get("escalation") or st.get("escalation_model")
-                wanted = [m for m in (slow, esc) if m]
-                self.models.ensure(wanted)  # a failure is logged as models_load_failed; the bot then uses JIT
-                self.bot.command("set_models", **args)
-                deadline = time.monotonic() + SWITCH_APPLY_WAIT_S
-                while time.monotonic() < deadline:  # the bot applies commands at its next tick
-                    st = self.bot.status()
-                    if st.get("slow_model") == slow and st.get("escalation_model") == esc:
-                        break
-                    time.sleep(0.05)
-                deadline = time.monotonic() + self.settings.planner_timeout_s + 10
-                while self.bot.status().get("turn_in_flight") and time.monotonic() < deadline:
-                    time.sleep(0.2)  # unloading a model under a running turn fails that turn
-                self.models.prune(wanted)
-            except Exception as e:  # a background thread: report it, never die silently
-                log.exception("model_switch_failed")
-                self.bot._event_quiet("models_load_failed", model=None, error=repr(e))
+                if st.get("slow_model") == slow and st.get("escalation_model") == esc:
+                    applied = True
+                    break
+                time.sleep(0.05)
+            if not applied:  # the bot may still be running on the old models: unloading one could break it
+                self.bot._event_quiet("models_load_failed", model=None,
+                                      error=f"the bot did not apply the model switch within {SWITCH_APPLY_WAIT_S:.0f} s; "
+                                            "nothing was unloaded")
+                return
+            deadline = time.monotonic() + self.settings.planner_timeout_s + 10
+            while self.bot.status().get("turn_in_flight") and time.monotonic() < deadline:
+                time.sleep(0.2)  # unloading a model under a running turn fails that turn
+            self.models.prune(wanted)
+        except Exception as e:  # a background thread: report it, never die silently
+            log.exception("model_switch_failed")
+            self.bot._event_quiet("models_load_failed", model=None, error=repr(e))
+        finally:
+            self._switches_done += 1
 
     def model_state(self) -> dict:
         if self.models is None:

@@ -728,7 +728,7 @@
         const loaded = Array.isArray(e.loaded) ? e.loaded : [];
         const unloaded = Array.isArray(e.unloaded) ? e.unloaded : [];
         let text = models.length
-          ? models.map((m) => shortModel(m.model) + " (" + (m.context_length ?? "?") + ")").join(", ")
+          ? models.map((m) => m.model + " (" + (m.context_length ?? "?") + ")").join(", ")
           : "none loaded";
         if (loaded.length) text += " · loaded " + loaded.join(", ");
         if (unloaded.length) text += " · unloaded " + unloaded.join(", ");
@@ -883,7 +883,7 @@
     if (!loaded.length) box.appendChild(h("span", "why", "No models loaded"));
     for (const x of loaded) {
       const row = h("div", "rl");
-      row.appendChild(h("span", null, shortModel(x.model)));
+      row.appendChild(h("span", null, x.model));
       const right = h("span", null);
       right.appendChild(h("span", "muted", "ctx " + (x.context_length ?? "?")));
       right.appendChild(document.createTextNode(" "));
