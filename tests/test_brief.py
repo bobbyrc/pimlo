@@ -283,6 +283,17 @@ def test_brief_without_repeat_presses():
         assert w not in off.lower()
 
 
+def test_without_press_outcomes_removes_only_its_sentence():
+    from pimlo.brief import PLAYER, _PRESS_OUTCOMES_SENTENCE, without_affordances, without_press_outcomes
+    off = without_press_outcomes(PLAYER)
+    assert "(no change)" not in off
+    assert off == PLAYER.replace("\n" + _PRESS_OUTCOMES_SENTENCE, "")
+    assert "Judge a turn by your" in off
+    both = without_affordances(off)
+    assert "On this screen before" not in both
+    assert both == without_press_outcomes(without_affordances(PLAYER))
+
+
 def test_brief_without_movement_summary():
     from pimlo.brief import MOTION_TEXT, PLAYER, _MOTION_SENTENCE
     from pimlo.brief import without_affordances, without_memory_diffs

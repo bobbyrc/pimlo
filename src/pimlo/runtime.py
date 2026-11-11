@@ -49,10 +49,14 @@ class GameLoop:
         self.thread_ident: int | None = None
         self._lock = threading.Lock()
         # (buttons, (source, press) on a press's first frame else None, _Repeat or None,
-        #  repetition number on a repeat's last frame else 0)
-        self._queue: deque[tuple[frozenset[str], tuple[str, Press] | None, _Repeat | None, int]] = deque()
+        #  repetition number on a repeat's last frame else 0, batch id from submit)
+        self._queue: deque[tuple[frozenset[str], tuple[str, Press] | None, _Repeat | None, int, int]] = deque()
+        self._batch = 0
+        self._outcome: tuple[int, np.ndarray] | None = None  # (batch, screen just before the press) of the press whose outcome is still open
+        self._idle = 0  # frames stepped in a row with an empty queue
         self._log: deque[tuple[int, str, Press]] = deque(maxlen=200)
         self._repeat_log: deque[tuple[int, Press, int, str]] = deque(maxlen=200)
+        self._outcome_log: deque[tuple[int, bool]] = deque(maxlen=200)
         self._requests: deque[tuple[Future, object]] = deque()
         self._stop = threading.Event()
         self._ready = threading.Event()
@@ -78,14 +82,18 @@ class GameLoop:
         self._stop.set()
         self._thread.join()
 
-    def submit(self, presses: list[Press], source: str) -> None:
+    def submit(self, presses: list[Press], source: str) -> int:
+        """Queue presses; returns the batch id that outcome_log reports them under."""
         for p in presses:
             p.validate(self.platform)
+        with self._lock:
+            self._batch += 1
+            batch = self._batch
         items = []
         for p in presses:
             if p.repeat == 1:
                 frames = [p.buttons] * p.hold + [frozenset()] * p.wait
-                items += [(b, (source, p) if i == 0 else None, None, 0) for i, b in enumerate(frames)]  # marker on the press's first frame
+                items += [(b, (source, p) if i == 0 else None, None, 0, batch) for i, b in enumerate(frames)]  # marker on the press's first frame
                 continue
             group = _Repeat(p)
             rep = [p.buttons] * p.hold + [frozenset()] * max(p.wait, self.platform.repeat_settle)
@@ -93,9 +101,10 @@ class GameLoop:
                 for i, b in enumerate(rep):
                     first = (source, p) if k == 1 and i == 0 else None
                     check = k if i == len(rep) - 1 else 0
-                    items.append((b, first, group, check))
+                    items.append((b, first, group, check, batch))
         with self._lock:
             self._queue.extend(items)
+        return batch
 
     def pending(self) -> int:
         with self._lock:
@@ -118,6 +127,11 @@ class GameLoop:
         """Finished repeats: (first frame_no, press, repetitions run, "unchanged" or "limit")."""
         with self._lock:
             return list(self._repeat_log)
+
+    def outcome_log(self) -> list[tuple[int, bool]]:
+        """Finished presses, oldest first: (batch id from submit, whether the screen changed over that press)."""
+        with self._lock:
+            return list(self._outcome_log)
 
     def request_snapshot(self) -> Future:
         return self._request(self.emu.snapshot)
@@ -181,6 +195,15 @@ class GameLoop:
                 while self._queue and self._queue[0][2] is group:
                     self._queue.popleft()
 
+    def _close_outcome(self, cur: np.ndarray) -> None:
+        """End the open press's window at screen cur: log whether the screen changed over it."""
+        if self._outcome is None:
+            return
+        batch, ref = self._outcome
+        self._outcome = None
+        with self._lock:
+            self._outcome_log.append((batch, not np.array_equal(cur, ref)))
+
     def _loop(self) -> None:
         self.thread_ident = threading.get_ident()
         frame_no = 0
@@ -191,9 +214,14 @@ class GameLoop:
         while not self._stop.is_set():
             self._serve_requests()
             with self._lock:
-                buttons, first, group, check = self._queue.popleft() if self._queue else (frozenset(), None, None, 0)
+                popped = bool(self._queue)
+                buttons, first, group, check, batch = self._queue.popleft() if popped else (frozenset(), None, None, 0, 0)
                 if first:
                     self._log.append((frame_no, *first))
+            if first:  # a press starts: the open one's window ends on this same screen
+                cur = np.array(self.emu.frame())  # copy, before this press moves the screen
+                self._close_outcome(cur)
+                self._outcome = (batch, cur)
             if group is not None and group.ref is None:
                 group.ref = np.array(self.emu.frame())  # copy, before this repetition moves the screen
                 group.start = frame_no
@@ -207,6 +235,9 @@ class GameLoop:
             frame_no += 1
             if check:
                 self._check_repeat(group, check)
+            self._idle = 0 if popped else self._idle + 1
+            if self._outcome is not None and self._idle >= self.platform.repeat_settle:
+                self._close_outcome(self.emu.frame())  # the last press of a batch, once the screen has had time to show it
             self._publish(frame_no)
             if self.realtime:
                 deadline += step

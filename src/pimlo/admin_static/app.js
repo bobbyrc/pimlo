@@ -1088,6 +1088,8 @@
       helper: "After 3 stuck trips under one goal: how long it has held and how often it was stuck." },
     { name: "movement_summary", group: "turn", label: "Movement summary", def: false, review: true,
       helper: "How far the view scrolled, in grid cells, over the last 10 turns and since the goal was set." },
+    { name: "press_outcomes", group: "turn", label: "Press outcomes", def: false, review: true,
+      helper: "Each press in the recent turns, marked with whether the screen changed over it." },
     { name: "repeat_presses", group: "controls", label: "Repeat presses", def: true,
       helper: "A press may repeat up to 16 times; it stops when the screen stops changing." },
     { name: "button_labels_note", group: "controls", label: "Button names are labels", def: false, review: true,
