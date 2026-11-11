@@ -135,3 +135,110 @@ Phase 2 notes for these panels:
 Rerun: `docs/measurements/stream_mockups.py` builds round 1. Round 2 was built from the same helpers
 with the notebook, first-seen screens (from the history archive's per-turn frames, fingerprinted with
 `pimlo.screens`) and goal topics (`turn` events merged with the notebook's topic test).
+
+## Round 3: research (owner: look at other AI game streams first)
+
+Surveyed 2026-11-10 from articles, developer write-ups and published screenshots. No stream was
+recorded; images are linked, not copied.
+
+### Streams × elements
+
+| Stream | Reasoning | Actions / tools | Memory / notes | Goals | Map | Progress | Counters | Persona / chat | Layout |
+|---|---|---|---|---|---|---|---|---|---|
+| Claude Plays Pokémon (Anthropic, 2025–) | raw scrolling thinking text, left | tool calls inline ("Using tool: navigator"), last presses as round icons, top | not shown | not shown | no | team cards along the bottom | action count | none | text ~40%, game ~35%, team strip |
+| Gemini Plays Pokémon (independent, Joel Zhang) | "Log" panel, prose + syntax-highlighted tool-call blocks | tool-call block with params; pathfinding path drawn | notepad diffs (later) | primary / secondary / tertiary panel | fog-of-war map that fills in, live position | stats row: hours, money, badge icons, dex, balls | actions, tokens, "GG: T-6" next-critique and "Summary: T-124" countdowns | "GEM SAYS" avatar speech bubble talking to chat | dashboard, game ~35% |
+| GPT Plays Pokémon (independent, Clad3815; o3, GPT-5) | numbered reasoning blocks, left | key presses as keycaps, "Executing" | memory tab | numbered objectives + "Others" | area minimap with coordinates | badge track along the top with "8h 41min ago" per badge | runtime, steps, token bar (input / cached / output / reasoning), next-criticism and next-summary countdowns | avatar speech bubble, one casual line | dashboard, game ~36% |
+| Twitch Plays Pokémon (2014) | none (crowd) | scrolling input log, name + button | none | none | none | none | anarchy / democracy meter | the crowd itself; lore and memes | game + input log |
+| Neuro-sama (AI VTuber) | spoken, not shown | — | — | — | — | — | — | avatar, voice, chat replies are the show | avatar over game |
+| AI Village (AI Digest) | agent messages | each agent's computer screen | persistent memory | a goal per season | — | public timeline of goals | — | group chat between agents | multi-view + log site |
+
+### References
+
+1. GPT Plays Pokémon (o3) full layout: https://i.gzn.jp/img/2025/05/28/openai-o3-pokemon/01.png
+   (article: https://gigazine.net/gsc_news/en/20250528-openai-o3-pokemon)
+2. Claude Plays Pokémon layout: https://i.gzn.jp/img/2025/02/26/anthropic-claude-play-pokemon/01.png
+   (article: https://gigazine.net/gsc_news/en/20250226-anthropic-claude-play-pokemon)
+3. Gemini Plays Pokémon, old vs new UI: https://i.imgur.com/2TK9hKy.png, and the developer's history
+   of each overlay change: https://blog.jcz.dev/the-making-of-gemini-plays-pokemon
+4. o3 viewer feedback thread: https://community.openai.com/t/livestream-o3-plays-pokemon/1270979
+5. Watching Claude get stuck, and why people keep watching:
+   https://www.greaterwrong.com/posts/HyD3khBjnBhvsp8Gb/so-how-well-is-claude-playing-pokemon,
+   https://www.engadget.com/ai/claude-isnt-a-great-pokemon-player-and-thats-okay-151522448.html
+6. Twitch Plays Pokémon mechanics and overlay: https://en.wikipedia.org/wiki/Twitch_Plays_Pok%C3%A9mon
+
+### What viewers and press said
+
+- Rooting for a struggling agent is the hook: "you just want to root for the little guy" (Reddit,
+  quoted by TechRadar); "irrepressible good humor is charming", "it feels so close sometimes"
+  (LessWrong). Being stuck for a day in one cave was news, not a failure of the show.
+- Pace is the top complaint: "Veeery slow" (DEV), "this actually hurts to watch" (OpenAI forum).
+- After viewer feedback the o3 team changed the UI "to make steps and progress clearer". Viewers asked
+  for cumulative token use and for a narrator that sums up every few minutes.
+- Gemini's community kept its own progress logs and coined memes ("Kalm Panik"), and the developer
+  added persona, goals and map panels one at a time in response.
+- A broken counter costs trust: Gemini's step counter missed the first 48 h and was never fixed,
+  and comparison posts still mention it.
+
+### Patterns that work
+
+- **A progress track always on screen** with the time each step was reached (GPT's badge track,
+  Gemini's stats row). It answers "how far along is it?" at a glance.
+- **One short line in the agent's voice** next to, or instead of, the raw reasoning (Gemini's and
+  GPT's avatar speech bubbles). The raw text is there for the dedicated; the bubble is for everyone.
+- **Goals as a short list**, current plus the ones before it.
+- **A map that fills in** as the agent explores: visible discovery.
+- **Actions as chips** (keycaps, tool-call blocks), separate from prose.
+- **A few big counters** (time, steps).
+
+### Patterns to avoid
+
+- A wall of raw scrolling reasoning as the main panel (early Claude): unreadable at a glance, worse on
+  a phone.
+- A game picture squeezed to about a third of the screen by dashboard panels.
+- Counters that are wrong or reset silently.
+- Game-specific panels (team, badges, items) baked into the overlay: they work for one game only.
+  pimlo shows the game plug-in's facts as plain label/value pairs instead.
+- Cost and token meters as headline numbers: they fit hosted models; pimlo runs local models.
+
+### Gaps pimlo can fill
+
+- **It learns with no game knowledge.** Every stream above feeds the model RAM-derived facts, maps or
+  navigators. pimlo can show what it has worked out by itself, and what it has had to unlearn:
+  notebook entries with votes, and entries voted out. Nobody shows belief revision.
+- **Help from the owner is out in the open.** Developer interventions elsewhere were debated after the
+  fact; pimlo's operator toast shows every message and pimlo's reply as it happens.
+- **Honest struggle as a first-class number.** Stuck trips and bigger-model calls on screen, not just
+  in chat memes.
+- **A game-agnostic journey** built from its own screen memory instead of a game map.
+- **Small local models.** Which model is thinking, and when it calls the bigger one.
+
+## Round 3 mockups
+
+Both keep B's frame (6× game, big type, 30 s lower-third toast, one at a time with "+N waiting").
+Same live data as round 2; the thought, keys and expectation are a real turn from the run.
+
+| | normal | operator toast |
+|---|---|---|
+| R1: Field notes | `2026-11-stream-redesign/R1-main.png` | `R1-toast.png` |
+| R2: Scoreboard | `2026-11-stream-redesign/R2-main.png` | `R2-toast.png` |
+
+Phone comparison (today, R1, R2 at 640 px): `2026-11-stream-redesign/phone-compare-3.png`.
+
+- **R1 "Field notes".** Panel: name, tagline and status; a row of five run counters (play time, turns,
+  screens found, stuck, bigger-model calls); pimlo's thought as a **speech bubble** from its mark, with
+  the model and seconds thinking; the keys pressed as chips with what it expects; **Goals**, the
+  current goal with its age and the two before it with their turn counts; **What it figured out**, the
+  two newest notebook entries with votes and the latest one voted out, struck through. Under the game:
+  the **Journey** strip. The toast covers the journey strip.
+- **R2 "Scoreboard".** A full-width band at the bottom: **Milestones** as a track of the game
+  plug-in's milestones (0 of 56 so far, "none yet after 2 h 12 min"), the five counters and the game's
+  own facts as label/value pairs. Panel: goals (current and previous), the speech bubble, keys, the
+  journey strip and the latest note on one line. The toast covers the scoreboard, full width.
+
+Recommendation: **R1.** It takes the patterns that work (big counters, a speech bubble, a short goal
+list, a filling-in journey) and spends the rest on what only pimlo has: what it figured out by itself
+and what it had to unlearn. R2's milestone track is the strongest borrowed idea, but for now it reads
+"0 of 56" for hours. It earns its place once milestones start landing, and it can join R1's band then.
+
+Round 2 and 3 mockups were built from the round-1 helpers with the run's notebook, progress.json,
+goal topics from `turn` events and first-seen screens from the history archive.
