@@ -24,7 +24,7 @@ from PIL import Image
 
 SUBDIR = "history"
 TURN_RETENTION_DAYS = 90
-MAX_THUMB_W, MAX_THUMB_H = 256, 240
+MAX_THUMB_W, MAX_THUMB_H = 640, 480  # every game pixel is kept up to 640x480 (all common screen modes); larger frames keep every k-th pixel
 FORMAT_VERSION = 1
 VOLUMES = Path("/Volumes")  # external drives mount here; a missing drive must not fall back to the system disk
 
