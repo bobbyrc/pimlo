@@ -309,6 +309,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   service waits 12 s before SIGKILL so the streamer can reap ffmpeg first.
 - **Threads at exit:** turns run on daemon threads and the planner deadline timer is a daemon;
   non-daemon threads held the process open for up to 180 s.
+- **Commands during shutdown** (2026-11-11): after SIGTERM or a run switch the old process keeps answering the admin port for several seconds (final snapshot, then up to 12 s for the streamer) while its bot no longer ticks, so `/status` answering does not mean the new process is up. A `POST /command` accepted then was lost (`{"ok": true}`, no `command` event, no effect). Now a command queued before the bot stopped is applied on the way out (a pause still writes its marker), one sent after gets HTTP 503 with the reason, and `/status` says `"stopping": true`.
 - **LM Studio model residency** (2026-11-10): pimlo loads and unloads the slow and escalation models itself
   through LM Studio's REST API (`src/pimlo/lmstudio.py`: `GET /api/v1/models`, `POST /api/v1/models/load`,
   `POST /api/v1/models/unload`). At startup (before the first turn) and on every `set_models`, it loads each

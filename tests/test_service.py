@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from pimlo import bot as botmod
+from pimlo import admin, bot as botmod
 from pimlo import prompts, service
 from pimlo.runs import RunStore, list_games
 from pimlo.config import Settings
@@ -612,6 +612,16 @@ def test_without_models_set_commands_go_straight_to_the_bot(tmp_path):
     svc.command("set_models", slow="c")
     assert bot.applied_at is not None and bot.slow == "c"
     assert svc.model_state()["error"] == "model management is off"
+
+
+def test_a_command_for_a_stopped_bot_is_refused(tmp_path):
+    class StoppedBot(FakeBot):
+        def command(self, name, **args):
+            raise botmod.BotStopped("pimlo is stopping")
+
+    svc = service.Service(StoppedBot(None), Settings(data_dir=tmp_path), tmp_path, "libx264", models=None)
+    with pytest.raises(admin.Unavailable, match="stopping"):
+        svc.command("pause")
 
 
 def test_quick_switches_run_one_at_a_time_in_arrival_order(tmp_path):

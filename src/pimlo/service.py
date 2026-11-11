@@ -93,7 +93,10 @@ class Service:
                     self._switch_worker = threading.Thread(target=self._switch_loop, daemon=True)
                     self._switch_worker.start()
             return
-        self.bot.command(name, **args)
+        try:
+            self.bot.command(name, **args)
+        except botmod.BotStopped as e:
+            raise admin.Unavailable(str(e)) from None
 
     def _switch_loop(self) -> None:
         while True:  # one switch at a time, in the order they arrived
