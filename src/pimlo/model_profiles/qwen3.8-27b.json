@@ -1,0 +1,5 @@
+{
+  "model": "qwen3.8-27b",
+  "notes": "Load settings only; no sampling: the measured runs used LM Studio's default sampling (docs/measurements/2026-11-model-scout.md, section 0.1). That doc's next steps suggest Qwen's recommended non-thinking sampling; it is not measured, so it is not set here. Context 16384, as in the measured loads (`lms load qwen3.8-27b --context-length 16384 --gpu max -y`, section 0.3 and Commands) and as for gemma, whose largest escalated prompt plus reply across all apple runs was 6,098 tokens (docs/measurements/2026-11-aspen-memory.md, F4). GPU offload cannot be sent: LM Studio's load API has no offload field (HTTP 400 unrecognized_keys). The measured runs had all layers on the GPU because of `--gpu max`. A pimlo load gets the offload LM Studio picks: aspen's per-model default config for this model (unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf.json, checked 2026-11-10) sets only a context of 65536 and no offloadRatio (see deploy/aspen/README.md).",
+  "load": {"context_length": 16384}
+}
