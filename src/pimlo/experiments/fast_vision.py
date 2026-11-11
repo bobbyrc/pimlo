@@ -18,9 +18,8 @@ from PIL import Image
 from types import SimpleNamespace
 
 from pimlo.brief import fast_brief, fast_user, player_brief
-from pimlo.memory import REGIONS, snapshot_memory
+from pimlo.memory import snapshot_memory
 from pimlo.notebook import Notebook
-from pimlo.runtime import FPS
 from pimlo.slow_brain import TurnInput, SlowBrain
 from pimlo.buttons import Press, apply_press
 from pimlo.config import load_settings
@@ -65,9 +64,10 @@ def _pct(xs: list[float], p: float) -> float:
     return xs[min(len(xs) - 1, round(p * (len(xs) - 1)))]
 
 
-STEER_SYSTEM = (player_brief(tuple(BUTTONS), FPS) + "\n\nA fast helper reads your goal and presses buttons toward it "
-                "between your turns, so always set your goal with a goal op: one short, concrete instruction "
-                "about where to go or what to do next on this screen.")
+def steer_system(platform) -> str:
+    return (player_brief(platform) + "\n\nA fast helper reads your goal and presses buttons toward it "
+            "between your turns, so always set your goal with a goal op: one short, concrete instruction "
+            "about where to go or what to do next on this screen.")
 FAST_STEER_SUFFIX = " Follow your planner's goal when one is given."
 
 
@@ -79,14 +79,15 @@ def run_trial(emu, client: PlannerClient | None, steps: int, scale: int, seed: i
     rng = random.Random(seed)
     out = {"steps": [], "visited": [label(emu)], "first_map_change": None, "turns": []}
     history: list[tuple[str, bool | None]] = []
-    nb, prev_mem, last_frame, feedback = Notebook(), None, None, []
+    nb, prev_mem, last_frame, feedback = Notebook(platform=emu.platform), None, None, []
     for i in range(steps):
         rec: dict = {}
         t0 = time.monotonic()
         if steer and i % steer == 0:
-            frame, mem = emu.frame(), snapshot_memory(emu.read_memory, REGIONS["GameBoy"])
+            frame, mem = emu.frame(), snapshot_memory(emu.read_memory, emu.platform.regions)
             inp = TurnInput(SimpleNamespace(frame=frame, memory=mem), prev_mem, [], nb, [b for b, _ in history[-10:]],
-                            True if last_frame is None else changed(last_frame, frame), False, "", feedback)
+                            True if last_frame is None else changed(last_frame, frame), False, "", feedback,
+                            emu.platform)
             d = brain.take_turn(inp, escalate=False)
             feedback = d.problems + nb.apply(d.ops, time.time())
             prev_mem, last_frame = mem, frame
@@ -172,7 +173,7 @@ def main(argv: list[str] | None = None) -> None:
         try:
             if a.trials:
                 brain = SlowBrain(PlannerClient(s.planner_url, s.slow_model, s.bonsai_server_api_key, 60.0), s,
-                                  system=STEER_SYSTEM)
+                                  system=steer_system(emu.platform))
                 for n in range(a.trials):
                     emu.restore(state)
                     settle(emu, a.settle)

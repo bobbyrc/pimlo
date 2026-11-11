@@ -1,15 +1,11 @@
 """Generic memory watcher: snapshot RAM, diff snapshots, filter noisy bytes.
 
-Knows nothing about any game. Console memory regions are console facts only.
+Knows nothing about any game. Which memory is readable comes from the emulator's Platform.
 """
 
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-
-# Console memory regions as (start, length). Game Boy: work RAM and high RAM.
-REGIONS: dict[str, list[tuple[int, int]]] = {"GameBoy": [(0xC000, 0x2000), (0xFF80, 0x7F)]}
-
 
 class Snapshot(Mapping[int, int]):
     """Read-only address -> byte value over copied memory blocks; building one only copies bytes."""
@@ -91,13 +87,13 @@ class NoiseFilter:
 
 
 def format_changes(
-    changes: list[ByteChange], cap: int = 200, labels: dict[int, str] | None = None
+    changes: list[ByteChange], cap: int = 200, labels: dict[int, str] | None = None, *, digits: int
 ) -> str:
     """One line per change, sorted by address; lines beyond `cap` are summarised."""
     labels = labels or {}
     ordered = sorted(changes, key=lambda c: c.address)
     lines = [
-        f"{labels.get(c.address, f'0x{c.address:04X}')}: {c.old} → {c.new}"
+        f"{labels.get(c.address, f'0x{c.address:0{digits}X}')}: {c.old} → {c.new}"
         for c in ordered[:cap]
     ]
     if len(ordered) > cap:

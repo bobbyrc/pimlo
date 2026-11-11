@@ -18,7 +18,7 @@ from pimlo.planner_client import PlannerClient, PlannerError
 from pimlo.screen import changed, grid_png
 
 BUTTONS = ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START", "SELECT"]
-SYSTEM = ("You are playing an unknown video game on a handheld console. You have not been told anything "
+SYSTEM = ("You are playing an unknown video game on an emulator. You have not been told anything "
           "about the game. Explore, find your way around, and make progress. Reply in JSON.")
 SCHEMA = {"type": "object", "properties": {
     "thought": {"type": "string"},
@@ -54,7 +54,7 @@ def run_trial(emu, client: PlannerClient | None, steps: int, seed: int) -> dict:
             presses = [rng.choice(BUTTONS[:6]) for _ in range(4)]
         else:
             try:
-                r = client.complete_json(SYSTEM, build_user(history[-5:]), grid_png(emu.frame()), SCHEMA, reasoning="off")
+                r = client.complete_json(SYSTEM, build_user(history[-5:]), grid_png(emu.frame(), every=emu.platform.grid_px), SCHEMA, reasoning="off")
                 presses = [b for b in r.data.get("presses", []) if b in BUTTONS][:4]
                 rec["thought"] = r.data.get("thought")
                 rec["call_s"] = r.latency_s

@@ -19,7 +19,6 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from pimlo.runtime import FPS
 
 PROGRESS_FILE = "progress.json"
 HISTORY_FILE = "progress.jsonl"
@@ -216,7 +215,9 @@ def _load_saved(run_dir: Path) -> tuple | None:
 
 class ProgressCollector:
     def __init__(self, run_dir: Path, probe: Probe | None,
-                 on_error: Callable[[str], None] = lambda msg: None, clock=time.time):
+                 on_error: Callable[[str], None] = lambda msg: None, clock=time.time, *,
+                 fps: float):
+        self.fps = fps  # the emulator's frame rate; set first, the frame estimates below use it
         self.run_dir = Path(run_dir)
         self.probe = probe
         self.catalog = list(probe.catalog) if probe is not None else []  # kept if the probe is disabled
@@ -239,7 +240,7 @@ class ProgressCollector:
         saved = _load_saved(self.run_dir)
         if saved is None:  # bootstrap from the event log (R4: emulated time estimated)
             self.counts = count_events(read_events(self.run_dir))
-            self.base_frames = round(self.counts.wall_s * FPS)
+            self.base_frames = round(self.counts.wall_s * self.fps)
             self.emulated_estimated = self.counts.wall_s > 0
             self.steps, self.state, self.display = None, None, []
             self.phases, self.milestones, self.areas = {}, {}, []
@@ -350,7 +351,7 @@ class ProgressCollector:
         wall = self.counts.wall_s + (now - self.session_start if self.session_start is not None else 0.0)
         frames = self.base_frames + self.frame_no
         c = self.counts
-        return {"wall_s": wall, "emulated_s": frames / FPS,
+        return {"wall_s": wall, "emulated_s": frames / self.fps,
                 "emulated_estimated": self.emulated_estimated, "frames": frames,
                 F_TURNS: c.turns, F_TURN_FAILURES: c.turn_failures, "escalations": c.escalations,
                 "presses": c.presses, "fast_presses": c.fast_presses, "stuck": c.stuck,

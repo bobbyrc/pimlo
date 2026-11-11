@@ -23,6 +23,10 @@ import pimlo.notebook as nbmod
 from pimlo.buttons import Press
 from pimlo.notebook import KINDS, Entry, Notebook
 
+from pimlo.platform import Platform
+# The replayed runs played a Game Boy game: its core's buttons (old prompt order), frame rate, screen and readable memory.
+GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 59.7275, 160, 144, ((0xC000, 0x2000), (0xFF80, 0x7F)))
+
 ENTRY = re.compile(r"^([blp])(\d+) \[(\d+)\] (.*)$")
 OLD_ID_IN_TEXT = re.compile(r"(?!x)x")  # matches nothing: no stale-id notes before fix 7
 KIND_OF = {prefix: kind for kind, prefix in KINDS.items()}
@@ -188,7 +192,7 @@ def _press(s):
 
 def parse(user, t0):
     """Rebuild the Notebook as the first prompt showed it. Goal, routines and named values count toward the cap."""
-    nb, mode = Notebook(), None
+    nb, mode = Notebook(platform=GB), None
     for line in section(user).splitlines():
         if line.startswith("Goal: "):
             nb.goal = "" if line[6:] == "(none)" else line[6:]

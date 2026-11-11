@@ -8,6 +8,7 @@ import textwrap
 import threading
 import time
 import urllib.request
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -17,11 +18,13 @@ from pimlo import prompts, service
 from pimlo.runs import RunStore, list_games
 from pimlo.config import Settings
 from pimlo.framebus import FrameBus
+from pimlo.platform import Platform
 from pimlo.slow_brain import SlowBrain, SlowDecision
 
 
 class FakeEmu:
     buttons = ("A", "B", "UP")
+    platform = Platform(("A", "B", "UP"), 60.0, 160, 144, ((0xC000, 0x2000), (0xFF80, 0x7F)))
     audio_rate = 32768.0
 
     def step(self, pressed=frozenset()):
@@ -345,6 +348,7 @@ def test_service_passes_progress_probe_to_bot(tmp_path, monkeypatch):
     settings = Settings(data_dir=tmp_path)
     monkeypatch.setattr(service, "load_settings", lambda: settings)
     monkeypatch.setattr(service, "load_probe", fake_load_probe)
+    monkeypatch.setattr(botmod, "find_game", lambda game_id, roms_dir: SimpleNamespace(integration_dir=tmp_path / "integ"))
     monkeypatch.setattr(botmod, "build_parts", lambda s, no_laya, integration_dir=None: (FakeEmu(), SlowBrain(None, s), None))
     monkeypatch.setattr(botmod, "Bot", RecordingBot)
     with pytest.raises(_StopAfterBot):
@@ -367,6 +371,11 @@ class _PromptBot:
         return {}
 
 
+PLAYER_BRIEF_PLACEHOLDERS = ("buttons", "fps", "memory", "grid_px", "tap", "max_hold", "max_wait", "settle_frames",
+                             "repeat_settle", "hex_digits", "hex_address", "example_button")
+EDITED_BRIEF = "Edited " + " ".join("{" + p + "}" for p in PLAYER_BRIEF_PLACEHOLDERS)
+
+
 def _prompt_svc(tmp_path):
     return service.Service(_PromptBot(tmp_path), Settings(data_dir=tmp_path), tmp_path, "libx264")
 
@@ -380,7 +389,7 @@ def test_list_prompts_shape_and_defaults(tmp_path):
     rows = _prompt_svc(tmp_path).list_prompts()
     assert len(rows) == len(prompts.REGISTRY)
     assert set(rows[0]) == {"id", "title", "description", "placeholders", "default", "text", "overridden", "error"}
-    assert rows[0]["id"] == "player_brief" and rows[0]["placeholders"] == ["buttons", "fps", "memory", "grid_px"]
+    assert rows[0]["id"] == "player_brief" and rows[0]["placeholders"] == list(PLAYER_BRIEF_PLACEHOLDERS)
     assert all(r["overridden"] is False and r["text"] == r["default"] for r in rows)
 
 
@@ -394,7 +403,7 @@ def test_list_prompts_reports_broken_override_error(tmp_path):
 
 def test_set_prompt_writes_override_and_logs_without_text(tmp_path):
     svc = _prompt_svc(tmp_path)
-    text = "Rules for {buttons} at {fps} fps, {memory} edited, grid {grid_px}."
+    text = EDITED_BRIEF
     svc.set_prompt("player_brief", text)
     assert prompts.get_text(tmp_path, "player_brief") == text
     row = next(r for r in svc.list_prompts() if r["id"] == "player_brief")
@@ -412,7 +421,7 @@ def test_set_prompt_missing_placeholder_raises_and_logs_nothing(tmp_path):
 
 def test_reset_prompt_removes_override_and_logs_reset(tmp_path):
     svc = _prompt_svc(tmp_path)
-    svc.set_prompt("player_brief", "Edited {buttons} {fps} {memory} {grid_px}")
+    svc.set_prompt("player_brief", EDITED_BRIEF)
     svc.reset_prompt("player_brief")
     row = next(r for r in svc.list_prompts() if r["id"] == "player_brief")
     assert row["overridden"] is False and row["text"] == row["default"]

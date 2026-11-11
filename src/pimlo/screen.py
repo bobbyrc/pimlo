@@ -6,7 +6,7 @@ import numpy as np
 from PIL import Image
 
 
-def grid_png(frame: np.ndarray, scale: int = 3, every: int = 16) -> bytes:
+def grid_png(frame: np.ndarray, scale: int = 3, *, every: int) -> bytes:
     big = np.repeat(np.repeat(frame, scale, axis=0), scale, axis=1).astype(np.uint16)
     step = every * scale
     for i in range(0, big.shape[0], step):

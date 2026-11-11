@@ -5,6 +5,7 @@ from pathlib import Path
 
 from pimlo import benchmark, progress
 from pimlo.benchmark import analyze, fmt_dur, main, render
+from pimlo.platform import Platform
 from pimlo.runs import Game
 
 
@@ -43,7 +44,7 @@ def _probe_fn(memory):
 def test_collector_run_reports_totals_and_milestone(tmp_path):
     run = _write_run(tmp_path / "coll", name="Alpha", game="X-GameBoy")
     clock = FakeClock()
-    c = progress.ProgressCollector(run, progress.Probe(_probe_fn, CATALOG), clock=clock)
+    c = progress.ProgressCollector(run, progress.Probe(_probe_fn, CATALOG), clock=clock, fps=59.7275)
     clock.t = 0
     c.on_event("start", {})
     clock.t = 5
@@ -92,6 +93,8 @@ def test_pre_collector_run_without_game(tmp_path):
 
 
 class FakeEmu:
+    platform = Platform(("A",), 60.0, 160, 144, ((0xC000, 0x2000), (0xFF80, 0x7F)))
+
     def __init__(self):
         self.blob = b""
         self.closed = False
@@ -107,6 +110,36 @@ class FakeEmu:
 
     def close(self):
         self.closed = True
+
+
+def test_snapshot_path_without_memory_map_gives_no_milestones(tmp_path, monkeypatch):
+    mod_name = "bench_nomap_probe_mod"
+    (tmp_path / f"{mod_name}.py").write_text(
+        "CATALOG = [{'id': 'm1', 'label': 'First', 'kind': 'story'}]\n"
+        "def probe(memory):\n"
+        "    return {'reached': ['m1']}\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    integ = tmp_path / "integ"
+    integ.mkdir()
+    (integ / "progress_probe.json").write_text(json.dumps({"module": mod_name}))
+    rom = tmp_path / "rom.gb"
+    rom.write_bytes(b"x")
+    game = Game(id="Fake-GameBoy", integration_dir=integ, rom_path=rom, supported=True)
+
+    run = _write_run(tmp_path / "snap", name="Snap", game="Fake-GameBoy", events=[
+        {"t": 900, "kind": "start"},
+        {"t": 950, "kind": "look", "presses": 1},
+    ])
+    (run / "snapshot-1000.state").write_bytes(b"\x00")
+
+    class NoMapEmu(FakeEmu):
+        platform = Platform(("A",), 60.0, 160, 144)
+
+    emu = NoMapEmu()
+    rep = analyze(run, {"Fake-GameBoy": game}, emu_factory=lambda g, work: emu)
+    assert "no memory map for this game's emulator: no milestones" in rep["notes"]
+    assert rep["milestones"] == []
+    assert emu.closed
 
 
 def test_snapshot_path_finds_milestone_from_snapshots(tmp_path, monkeypatch):

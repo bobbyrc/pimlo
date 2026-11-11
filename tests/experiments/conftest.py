@@ -4,6 +4,7 @@ import pytest
 
 from pimlo.config import load_settings
 from pimlo.games.pokemon_red import INTEGRATION_DIR
+from pimlo.platform import Platform
 
 
 @pytest.fixture
@@ -33,6 +34,8 @@ def tiny_recording():
 def emu_fake():
     class Emu:
         buttons = ("RIGHT", "LEFT")
+        platform = Platform(("UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START", "SELECT"), 59.7275, 160, 144,
+                            ((0xC000, 0x2000), (0xFF80, 0x7F)))
         mem = 5
 
         def read_memory(self, a, n):

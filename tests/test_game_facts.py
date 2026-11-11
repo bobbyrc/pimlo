@@ -6,8 +6,12 @@ from pimlo import game_facts, prompts, run_settings
 from pimlo.config import Settings
 from pimlo.game_facts import Dwell, DwellSummary, clean, duration, enabled, names_on, prompt_block
 from pimlo.notebook import Notebook
+from pimlo.platform import Platform
 from pimlo.planner_client import PlanResult
 from pimlo.slow_brain import SlowBrain, TurnInput, build_sections
+
+GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 59.7275, 160, 144,
+              ((0xC000, 0x2000), (0xFF80, 0x7F)))
 
 LOCATION = {"key": "location", "area": 38, "name": "Pallet Town", "x": 5, "y": 6}
 MARKER = {"key": "player_marker", "col": 4, "row": 4, "facing": "down"}
@@ -23,7 +27,7 @@ ON = frozenset({"location", "player_marker", "entities", "counters", "dwell"})
 
 def _inp(**kw) -> TurnInput:
     obs = SimpleNamespace(frame=np.zeros((144, 160, 3), np.uint8), memory={0xC000: 1})
-    d = dict(obs=obs, previous_memory=None, recent_memory=[], notebook=Notebook(), actions=[],
+    d = dict(platform=GB, obs=obs, previous_memory=None, recent_memory=[], notebook=Notebook(platform=GB), actions=[],
              screen_changed=True, stuck=False, read_results="", feedback=[])
     d.update(kw)
     return TurnInput(**d)

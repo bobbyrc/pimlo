@@ -34,6 +34,10 @@ import sys
 import tempfile
 from pathlib import Path
 
+from pimlo.platform import Platform
+# The replayed runs played a Game Boy game: its core's buttons (old prompt order), frame rate, screen and readable memory.
+GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 59.7275, 160, 144, ((0xC000, 0x2000), (0xFF80, 0x7F)))
+
 REPO = Path(__file__).resolve().parents[2]
 DEFAULT_ROM = Path.home() / ".local/share/pimlo/roms/pokemon_red.gb"
 DEFAULT_INTEGRATION = (
@@ -242,7 +246,7 @@ def cmd_loop(args):
 def cmd_notebook(args):
     from pimlo.notebook import Notebook, _similar
 
-    nb = Notebook.load(args.notebook)
+    nb = Notebook.load(args.notebook, GB)
     entries = list(nb.entries.values())
     votes = sum(e.votes for e in entries)
     print(f"render chars {len(nb.render())}")
@@ -379,7 +383,7 @@ def cmd_frames(args):
                 emu.step(frozenset())
             _, x, y = _pos(emu)
             p = args.out_dir / f"step{i}_x{x}_y{y}.png"
-            p.write_bytes(grid_png(emu.frame()))
+            p.write_bytes(grid_png(emu.frame(), every=GB.grid_px))
             print(p.name)
 
 

@@ -23,8 +23,12 @@ from pathlib import Path
 
 from pimlo import slow_brain
 from pimlo.config import load_settings
-from pimlo.notebook import BUTTONS, Notebook
+from pimlo.notebook import Notebook
 from pimlo.planner_client import PlanResult, PlannerClient, _messages
+
+from pimlo.platform import Platform
+# The replayed runs played a Game Boy game: its core's buttons (old prompt order), frame rate, screen and readable memory.
+GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 59.7275, 160, 144, ((0xC000, 0x2000), (0xFF80, 0x7F)))
 
 PROMPT_DIR = Path("/private/tmp/claude-501/-Users-you-orca-workspaces-pimlo-night-bench/"
                   "f7e6e9d6-3211-49ce-9d18-d17c52b345ec/scratchpad/bench-treatment-data/runs/"
@@ -55,18 +59,18 @@ def row_for(model: str, start: datetime, prompt_id: str, res: PlanResult | None,
                    all_keys_in_KEYS=all(k in slow_brain.KEYS for k in keys),
                    notebook_op_keys=[list(op.keys()) for op in ops if isinstance(op, dict)],
                    notebook_ops=ops,
-                   problems=slow_brain.parse(data, Notebook(), BUTTONS).problems)
+                   problems=slow_brain.parse(data, Notebook(platform=GB), GB).problems)
     return row
 
 
 def dry_check(system: str, user: str, png: bytes) -> None:
     msgs = _messages(system, user, png)
     json.dumps({"messages": msgs, "response_format": {"type": "json_schema",
-                "json_schema": {"name": "plan", "schema": slow_brain.SCHEMA}}})
+                "json_schema": {"name": "plan", "schema": slow_brain.schema(GB.buttons)}}})
     assert [f.name for f in dataclasses.fields(PlanResult)][0] == "data"
     assert msgs[0]["role"] == "system" and msgs[-1]["content"][1]["type"] == "image_url"
     print(f"dry ok: system={len(system)} chars, user={len(user)} chars, png={len(png)} bytes, "
-          f"models={MODELS}, schema keys={list(slow_brain.SCHEMA['properties'])}")
+          f"models={MODELS}, schema keys={list(slow_brain.schema(GB.buttons)['properties'])}")
 
 
 def main() -> None:
@@ -100,7 +104,7 @@ def main() -> None:
             last_start = time.monotonic()
             res, error = None, None
             try:
-                res = client.complete_json(system, user, png, slow_brain.SCHEMA, reasoning="off")
+                res = client.complete_json(system, user, png, slow_brain.schema(GB.buttons), reasoning="off")
             except Exception as e:  # record and move on; never retry
                 error = f"{type(e).__name__}: {e}"
             row = row_for(model, start, prompt_id, res, error)

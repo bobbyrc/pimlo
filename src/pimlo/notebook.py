@@ -15,9 +15,7 @@ from pathlib import Path
 
 from pimlo.buttons import Press, describe
 from pimlo.fast_brain import _SLOT, FastQuestion, TemplateError, fill
-from pimlo.memory import REGIONS
 
-BUTTONS = ("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT")
 KINDS = {"belief": "b", "lesson": "l", "place": "p"}
 MAX_PRESSES = 12
 MAX_ROUTINES = 8  # a new name past this drops the oldest; enforce_cap cannot trim these
@@ -27,9 +25,7 @@ VOTE_CAP = 20  # a wrong belief must be voteable out, so votes never grow past t
 START_VOTES = 2  # votes a new entry starts with
 DEDUPE = 0.75  # word-set Jaccard at or above this, same kind, and no differing number or button
 TOPIC = 0.45  # char-trigram cosine at or above this, same kind: one topic; edit the entry instead of adding a copy
-_BUTTON_WORDS = frozenset(b.lower() for b in BUTTONS)
 _NAME = re.compile(r"[a-z_][a-z0-9_]*")
-_HEX = re.compile(r"[0-9a-fA-F]{1,4}")
 MAX_ADDS = 2  # new entries per apply() call; duplicate adds do not count
 PROTECTED = 5  # the newest entries enforce_cap keeps while any older one remains
 TOMBSTONES = 32  # removed entries remembered, so a vote or edit on a gone id gets a useful answer
@@ -57,11 +53,12 @@ def _similar(a: str, b: str) -> float:
     return len(wa & wb) / len(wa | wb) if wa | wb else 0.0
 
 
-def _is_duplicate(a: str, b: str) -> bool:
+def _is_duplicate(a: str, b: str, buttons=()) -> bool:
     """Same fact up to filler words: 'Door 1' vs 'Door 2' or 'Press A' vs 'Press B' are new facts."""
     if _similar(a, b) < DEDUPE:
         return False
-    return not any(t in _BUTTON_WORDS or any(c.isdigit() for c in t) for t in _tokens(a) ^ _tokens(b))
+    button_words = frozenset(x.lower() for x in buttons)
+    return not any(t in button_words or any(c.isdigit() for c in t) for t in _tokens(a) ^ _tokens(b))
 
 
 def _trigrams(text: str) -> collections.Counter:
@@ -143,28 +140,32 @@ class Tombstone:
     turn: int        # Notebook.turns when it was removed
 
 
-def readable(regions: Sequence[tuple[int, int]]) -> str:
-    """The address ranges of (start, length) regions as text, e.g. [(0xC000, 0x2000), (0xFF80, 0x7F)] -> 'C000-DFFF, FF80-FFFE'."""
-    return ", ".join(f"{s:04X}-{s + n - 1:04X}" for s, n in regions)
+def readable(regions: Sequence[tuple[int, int]], digits: int) -> str:
+    """The address ranges of (start, length) regions as text, with digits hex digits each, e.g. digits=4 and
+    [(0xC000, 0x2000), (0xFF80, 0x7F)] -> 'C000-DFFF, FF80-FFFE'; no regions -> ''."""
+    return ", ".join(f"{s:0{digits}X}-{s + n - 1:0{digits}X}" for s, n in regions)
 
 
-READABLE = readable(REGIONS["GameBoy"])  # the ranges parse_address accepts, for the brief and refusals
+NO_MEMORY = "none, because this game's emulator does not say which memory is readable: every memory read and name is refused"
 
 
-def parse_address(value) -> int:
-    """'1A2B', '0x1A2B' or an int -> address inside the console's mapped memory, else ValueError."""
+def parse_address(value, platform) -> int:
+    """'1A2B', '0x1A2B' or an int -> an address inside the platform's readable memory, else ValueError."""
+    if not platform.regions:
+        raise ValueError("memory reads are not available: this game's emulator does not say which memory is readable")
+    d = platform.address_digits
     if isinstance(value, str):
         s = value.strip()
         s = s[2:] if s[:2].lower() == "0x" else s
-        if not _HEX.fullmatch(s):
-            raise ValueError(f"bad address {value!r}: use 4 hex digits, with or without 0x")
+        if not re.fullmatch(f"[0-9a-fA-F]{{1,{d}}}", s):
+            raise ValueError(f"bad address {value!r}: use {d} hex digits, with or without 0x")
         addr = int(s, 16)
     elif isinstance(value, int) and not isinstance(value, bool):
         addr = value
     else:
-        raise ValueError(f"bad address {value!r}: use 4 hex digits, with or without 0x")
-    if not any(s <= addr < s + n for s, n in REGIONS["GameBoy"]):
-        raise ValueError(f"address 0x{addr:04X} is not in mapped memory; readable: {READABLE}")
+        raise ValueError(f"bad address {value!r}: use {d} hex digits, with or without 0x")
+    if not any(s <= addr < s + n for s, n in platform.regions):
+        raise ValueError(f"address 0x{addr:0{d}X} is not in mapped memory; readable: {readable(platform.regions, d)}")
     return addr
 
 
@@ -212,10 +213,10 @@ def _clean_entry(text: str, evidence: str) -> tuple[str, str | None]:
 NO_PRESS = 'a press needs "buttons" or "wait"; to do nothing, send {"wait": 30}'
 
 
-def _press(d) -> Press:
+def _press(d, platform) -> Press:
     if not isinstance(d, dict):
         raise ValueError(f"bad press {d!r}")
-    buttons, hold, wait = d.get("buttons", []), d.get("hold", 8), d.get("wait", 0)
+    buttons, hold, wait = d.get("buttons", []), d.get("hold", platform.tap), d.get("wait", 0)
     repeat = d.get("repeat", 1)
     if not isinstance(buttons, list) or not all(isinstance(b, str) for b in buttons) or not all(
         isinstance(x, int) and not isinstance(x, bool) for x in (hold, wait, repeat)
@@ -226,7 +227,7 @@ def _press(d) -> Press:
             raise ValueError(f"{NO_PRESS} (got {d!r})")
         hold = 0
     p = Press(frozenset(buttons), hold, wait, repeat)
-    p.validate(BUTTONS)
+    p.validate(platform)
     return p
 
 
@@ -238,8 +239,9 @@ def _press_dict(p: Press) -> dict:
 
 
 class Notebook:
-    def __init__(self, cap_chars: int = 6000) -> None:
+    def __init__(self, cap_chars: int = 6000, platform=None) -> None:
         self.cap_chars = cap_chars
+        self.platform = platform  # the emulator's Platform; None only where nothing is pressed, named or asked
         self.entries: dict[str, Entry] = {}
         self.goal = ""
         self.routines: dict[str, list[Press]] = {}
@@ -251,6 +253,14 @@ class Notebook:
         self._last_halve: int | None = None  # self.turns at the last halving that acted
         self.tombstones: dict[str, Tombstone] = {}  # removed entries, oldest first, at most TOMBSTONES
         self.last_applied: list[bool] = []  # per op of the latest apply(): True iff it changed the notebook
+
+    def _buttons(self) -> tuple[str, ...]:
+        return self.platform.buttons if self.platform is not None else ()
+
+    def _need_platform(self):
+        if self.platform is None:
+            raise ValueError("this notebook has no emulator platform, so routines, names and fast questions are refused")
+        return self.platform
 
     def apply(self, ops: list[dict], now: float) -> list[str]:
         errors = []
@@ -332,7 +342,7 @@ class Notebook:
                 raise ValueError(f"kind must be one of {sorted(KINDS)}")
             text, evidence = _str(op, "text"), _evidence(op)
             text, echo = _clean_entry(text, evidence)
-            dups = [e for e in self.entries.values() if e.kind == k and _is_duplicate(text, e.text)]
+            dups = [e for e in self.entries.values() if e.kind == k and _is_duplicate(text, e.text, self._buttons())]
             best = max(dups, key=lambda e: _similar(text, e.text), default=None)
             if best is not None:  # re-adding is not a vote: the model must vote explicitly
                 raise ValueError(f"already known as {best.id}; not added again. Vote it +1 only if it held this turn")
@@ -406,24 +416,25 @@ class Notebook:
                 raise ValueError(f"presses must be a list of 1-{MAX_PRESSES}")
             if name not in self.routines and len(self.routines) >= MAX_ROUTINES:
                 del self.routines[next(iter(self.routines))]  # dict order: the oldest
-            self.routines[name] = [_press(p) for p in presses]
+            self.routines[name] = [_press(p, self._need_platform()) for p in presses]
         elif kind == "name":
             name = _str(op, "name")
             if not _NAME.fullmatch(name):
                 raise ValueError(f"name {name!r} must be lowercase letters, digits, underscores")
-            addr = parse_address(op.get("address"))
+            addr = parse_address(op.get("address"), self._need_platform())
             if name not in self.named and len(self.named) >= MAX_NAMED:
                 del self.named[next(iter(self.named))]
             self.named[name] = addr
         elif kind == "fast":
             q, options = _str(op, "question"), op.get("options")
+            platform = self._need_platform()
             if not isinstance(options, dict) or not options:
                 raise ValueError("options must be a non-empty object")
             if len(options) < 2:
                 raise ValueError("a fast question needs at least 2 options to choose between")
             zeros = dict.fromkeys(self.named, 0)
             for b, t in options.items():
-                if b not in BUTTONS or not isinstance(t, str):
+                if b not in platform.buttons or not isinstance(t, str):
                     raise ValueError(f"bad option {b!r}: {t!r}")
                 if not t.strip():
                     raise ValueError("each option must describe the game state in which that button is right; "
@@ -451,7 +462,8 @@ class Notebook:
             for n, ps in self.routines.items():
                 lines.append(f"{n}: " + ", ".join(describe(p) for p in ps))
         if self.named:
-            lines.append("Named values: " + ", ".join(f"{n}=0x{a:04X}" for n, a in self.named.items()))
+            width = self.platform.address_digits if self.platform is not None else 4  # a test notebook without a platform
+            lines.append("Named values: " + ", ".join(f"{n}=0x{a:0{width}X}" for n, a in self.named.items()))
         if self.fast:
             lines.append(f"Fast question: {self.fast.question} " + json.dumps(self.fast.options))
         return "\n".join(lines)
@@ -511,9 +523,9 @@ class Notebook:
         os.replace(tmp, path)
 
     @classmethod
-    def load(cls, path: Path) -> "Notebook":
+    def load(cls, path: Path, platform=None) -> "Notebook":
         d = json.loads(path.read_text())
-        n = cls(d["cap_chars"])
+        n = cls(d["cap_chars"], platform)
         n.goal, n._next, n.named = d["goal"], d["next"], d["named"]
         n.entries = {e["id"]: Entry(**e) for e in d["entries"]}
         for e in n.entries.values():

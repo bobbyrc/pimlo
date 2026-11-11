@@ -24,6 +24,10 @@ from pimlo.config import load_settings
 from pimlo.planner_client import PlannerClient
 from pimlo.screen import grid_png
 
+from pimlo.platform import Platform
+# The replayed runs played a Game Boy game: its core's buttons (old prompt order), frame rate, screen and readable memory.
+GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 59.7275, 160, 144, ((0xC000, 0x2000), (0xFF80, 0x7F)))
+
 DEFAULT_FRAMES = Path("/private/tmp/claude-501/-Users-you-orca-workspaces-pimlo-move-and-see/"
                       "0da6d979-0554-4d03-a0e0-7844bbdbe1d1/scratchpad/frames")
 FRAME_IDS = ["f00", "f01", "f02", "f03", "f04", "f05", "f06", "f07", "f08", "h259", "h336", "h900"]
@@ -74,11 +78,11 @@ def load_frame(frames_dir: Path, frame_id: str) -> np.ndarray:
 
 def make_png(frame: np.ndarray, cond: str) -> bytes:
     if cond == "1x_grid":
-        return grid_png(frame, scale=1)
+        return grid_png(frame, scale=1, every=GB.grid_px)
     if cond == "3x_grid":
-        return grid_png(frame, scale=3)
+        return grid_png(frame, scale=3, every=GB.grid_px)
     if cond == "5x_grid":
-        return grid_png(frame, scale=5)
+        return grid_png(frame, scale=5, every=GB.grid_px)
     if cond == "3x_nogrid":
         big = np.repeat(np.repeat(frame, 3, axis=0), 3, axis=1)
         buf = io.BytesIO()

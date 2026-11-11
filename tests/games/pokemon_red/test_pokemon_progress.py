@@ -452,7 +452,7 @@ def test_invalid_probe_has_no_facts_or_xy():
 
 
 def _memory_at(state_blob: bytes, tmp_path: Path) -> dict[int, int]:
-    from pimlo.memory import REGIONS, snapshot_memory
+    from pimlo.memory import snapshot_memory
 
     emulator = pytest.importorskip("pimlo.emulator")
     settings = load_settings()
@@ -463,7 +463,7 @@ def _memory_at(state_blob: bytes, tmp_path: Path) -> dict[int, int]:
     )
     try:
         emu.restore(state_blob)
-        return snapshot_memory(emu.read_memory, REGIONS["GameBoy"])
+        return snapshot_memory(emu.read_memory, emu.platform.regions)
     finally:
         emu.close()
 
@@ -562,7 +562,7 @@ def test_rom_facts_oaks_lab_hides_marker(tmp_path):
 
 @pytest.mark.rom
 def test_rom_power_on_to_new_game_intro_is_never_a_game_state(tmp_path):
-    from pimlo.memory import REGIONS, snapshot_memory
+    from pimlo.memory import snapshot_memory
 
     emulator = pytest.importorskip("pimlo.emulator")
     settings = load_settings()
@@ -575,7 +575,7 @@ def test_rom_power_on_to_new_game_intro_is_never_a_game_state(tmp_path):
     try:
         for f in range(1500):
             if f % 8 == 0:
-                mem = snapshot_memory(emu.read_memory, REGIONS["GameBoy"])
+                mem = snapshot_memory(emu.read_memory, emu.platform.regions)
                 assert probe(mem)["valid"] is False, f"frame {f} passed as a game state"
                 seen_maps.append(mem[SYMBOLS["wCurMap"]])
             pressed = frozenset()

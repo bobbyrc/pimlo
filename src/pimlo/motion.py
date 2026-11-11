@@ -1,6 +1,5 @@
 """Dead reckoning from pixels: how far the view scrolled between frames. Game-agnostic: no game data."""
 
-import inspect
 import math
 from collections import deque
 from dataclasses import dataclass
@@ -8,9 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from pimlo.prompts import fill
-from pimlo.screen import grid_png
 
-CELL_PX: int = inspect.signature(grid_png).parameters["every"].default  # the grid overlay's cell size, in game pixels (16)
 MIN_PEAK = 0.1  # a frame pair whose correlation peak is below this is a complete screen change (to be tuned by measurement)
 STRIDE = 4  # compare every 4th frame: shifts of 1 px between consecutive frames are too small to read reliably
 FLAT_STD = 2.0  # a frame whose grey levels have a standard deviation below this is flat (blank/fade) and carries no position
@@ -234,7 +231,7 @@ def _ago(n: int) -> str:
     return "1 turn" if n == 1 else f"{n} turns"
 
 
-def prompt_line(s: MotionSummary, texts: dict[str, str], cell_px: int = CELL_PX) -> str:
+def prompt_line(s: MotionSummary, texts: dict[str, str], cell_px: int) -> str:
     walked = _cells_word(_cells(s.walked, cell_px))
     if s.cut_ago is not None:
         first = fill(

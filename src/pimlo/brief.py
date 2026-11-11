@@ -1,12 +1,10 @@
-"""Player brief: the interface documentation the models get. Game-agnostic; imports only the readable memory ranges from pimlo.notebook.
+"""Player brief: the interface documentation the models get. Game-agnostic; console numbers come from the emulator's Platform.
 
 Placeholders are filled with str.replace, so the literal JSON braces in the text need no escaping.
 The text never names a console: other games run on other systems.
 """
 
-from pimlo.notebook import READABLE
-
-GRID_PX = 16  # temporary: the screenshot grid spacing in pixels; platform-profile phase B derives it from the platform (Platform.grid_px)
+from pimlo.notebook import NO_MEMORY, readable
 
 # The sentence the affordance switch (run setting affordances) adds to the EVIDENCE section and removes again.
 _AFFORDANCE_SENTENCE = (
@@ -49,7 +47,7 @@ _REMOVED_SENTENCE = (
 # The sentence the repeat switch (run setting repeat_presses) adds under CONTROLS and removes again.
 _REPEAT_SENTENCE = (
     'A press can also repeat: {"buttons": ["RIGHT"], "repeat": 8} runs that press up to 8 times in a row (repeat is 1-16). '
-    "After each time the game gets at least 16 frames to settle, and the repeats stop early as soon as one leaves the "
+    "After each time the game gets at least {repeat_settle} frames to settle, and the repeats stop early as soon as one leaves the "
     "screen exactly as it was, for example when the press stops having any effect. Your next turn says how many "
     "ran and why they stopped. Something on screen that moves or animates by itself keeps the screen changing, so then "
     "the repeats run to the end."
@@ -63,7 +61,7 @@ CONTROLS
 Buttons: {buttons}.
 """ + _LABELS_SENTENCE + """
 Find out what each button does: press it on its own and watch what changes on the screen.
-A press is {"buttons": ["A"], "hold": 8, "wait": 4}. Buttons listed together are pressed at the same time. A game may act on only one of several buttons pressed together: before you rely on a combination, compare it with each of its buttons pressed alone. The game runs at {fps} frames per second: hold is how many frames the buttons stay down (1-60; about 8 is a tap, longer keeps something going), and wait is how many frames to pause before the next press (0-120). Both are optional: hold defaults to 8 and wait to 0. To do nothing this turn, send a press with only "wait", like {"wait": 30}.
+A press is {"buttons": ["{example_button}"], "hold": {tap}, "wait": 4}. Buttons listed together are pressed at the same time. A game may act on only one of several buttons pressed together: before you rely on a combination, compare it with each of its buttons pressed alone. The game runs at {fps} frames per second: hold is how many frames the buttons stay down (1-{max_hold}; about {tap} is a tap, longer keeps something going), and wait is how many frames to pause before the next press (0-{max_wait}). Both are optional: hold defaults to {tap} and wait to 0. To do nothing this turn, send a press with only "wait", like {"wait": {settle_frames}}.
 Send up to 12 presses per turn in "presses"; they run in order. {"routine": "name"} in place of a press runs a routine you saved. Your next screen is taken about half a second after your last press ends.
 Thinking is slow and pressing is fast: each turn costs you several seconds, while a tap takes a fraction of a second. Once you know what a press does, you can send in one turn all the presses you are sure of, for example the same tested press several times in a row. Keep to one press per turn while you are still testing what a press does.
 """ + _REPEAT_SENTENCE + """
@@ -85,12 +83,12 @@ Your notebook is your only memory between turns. Keep it short and truthful. Cha
 {"op": "merge", "ids": ["l3", "l7"], "text": "...", "evidence": "..."} combines entries that say the same thing into the first one.
 {"op": "goal", "text": "..."} sets your current goal.
 {"op": "routine", "name": "...", "presses": [...]} saves a sequence of presses you use often. You can keep up to 8 routines; saving a 9th replaces the oldest.
-{"op": "name", "name": "lowercase_name", "address": "XXXX"} names a memory byte once you have tested what it means; put its address in place of XXXX, as 4 hex digits. You can name up to 24 bytes; naming a 25th replaces the oldest.
+{"op": "name", "name": "lowercase_name", "address": "{hex_address}"} names a memory byte once you have tested what it means; put its address in place of {hex_address}, as {hex_digits} hex digits. You can name up to 24 bytes; naming a 25th replaces the oldest.
 {"op": "fast", "question": "...", "options": {"UP": "...", "DOWN": "..."}} hands a simple, repeated decision to a fast helper that runs many times a second. It needs at least one named byte: write {name} or {name+1} in the question or options to insert a named byte's value. It presses the button whose option best answers the question, and hands control back to you when it is unsure or when nothing changes. {"op": "clear_fast"} stops it. Use it when you keep making the same simple choice turn after turn and a number in memory tells you which button is right.
-Example (made up): you find that pressing RIGHT makes one memory byte go up and LEFT makes it go down, so you name it with {"op": "name", "name": "x", "address": "XXXX"}, with that byte's address in place of XXXX. Then {"op": "fast", "question": "Which button moves x toward 40?", "options": {"RIGHT": "x is {x}, which is below 40", "LEFT": "x is {x}, which is above 40"}} lets the helper steer x to 40 for you. Each option says what the game state looks like when that button is the right one.
+Example (made up): you find that pressing RIGHT makes one memory byte go up and LEFT makes it go down, so you name it with {"op": "name", "name": "x", "address": "{hex_address}"}, with that byte's address in place of {hex_address}. Then {"op": "fast", "question": "Which button moves x toward 40?", "options": {"RIGHT": "x is {x}, which is below 40", "LEFT": "x is {x}, which is above 40"}} lets the helper steer x to 40 for you. Each option says what the game state looks like when that button is the right one.
 
 MEMORY
-"read": [{"start": "XXXX", "length": 16}] asks to see memory bytes, starting at the hex address you put in place of XXXX (4 hex digits, with or without 0x; up to 2048 bytes per turn); you get them on your next turn. The example is only an illustration: XXXX and 16 stand for an address and a length you choose. The readable addresses are {memory}; a read that starts anywhere else is refused. Leave "read" out when you have no particular address in mind. Memory is read-only.
+"read": [{"start": "{hex_address}", "length": 16}] asks to see memory bytes, starting at the hex address you put in place of {hex_address} ({hex_digits} hex digits, with or without 0x; up to 2048 bytes per turn); you get them on your next turn. The example is only an illustration: {hex_address} and 16 stand for an address and a length you choose. The readable addresses are {memory}; a read that starts anywhere else is refused. Leave "read" out when you have no particular address in mind. Memory is read-only.
 The list of changed bytes covers everything since your last turn, so it mixes the effects of all your presses with the game running. To learn what one byte means, send a single press in a turn and note the few bytes that changed by a small amount; next turn, send the opposite press and see which of them change back. A byte that goes one way for one button and back for the other is worth naming.
 
 RULES
@@ -143,9 +141,25 @@ REMOVED_TEXT: tuple[tuple[str, str], ...] = (("\n" + _REMOVED_SENTENCE, ""),)
 _FAST = """You are pimlo, an AI playing a video game on an emulator. Your goal is to beat the game: make as much progress as you can. Nobody will tell you the rules; you learn by trying things and watching the screen. Each turn you see the current screen and your recent buttons, each marked with whether the screen changed after it. Pick the single next button: {buttons}, each pressed briefly, or NONE to wait. Reply in JSON."""
 
 
-def player_brief(buttons: tuple[str, ...], fps: float) -> str:
-    return (PLAYER.replace("{buttons}", ", ".join(buttons)).replace("{fps}", str(round(fps)))
-            .replace("{memory}", READABLE).replace("{grid_px}", str(GRID_PX)))
+def platform_values(p) -> dict[str, str]:
+    """The brief's console placeholders, filled from the running emulator's Platform."""
+    digits = p.address_digits or 4  # shortcut: with no readable memory every read and name is refused, so the width only shapes the examples
+    return {
+        "buttons": ", ".join(p.buttons), "fps": str(round(p.fps)),
+        "memory": readable(p.regions, digits) or NO_MEMORY, "grid_px": str(p.grid_px),
+        "tap": str(p.tap), "max_hold": str(p.max_hold), "max_wait": str(p.max_wait),
+        "settle_frames": str(p.settle_frames), "repeat_settle": str(p.repeat_settle),
+        "hex_digits": str(digits), "hex_address": "X" * digits,
+        # shortcut: the examples also name UP, DOWN, LEFT and RIGHT, which every current stable-retro core has
+        "example_button": "A" if "A" in p.buttons else p.buttons[0],
+    }
+
+
+def player_brief(p, template: str = PLAYER) -> str:
+    """The brief (or an override of it) with the console placeholders filled from Platform p."""
+    for key, value in platform_values(p).items():
+        template = template.replace("{" + key + "}", value)
+    return template
 
 
 def without_memory_diffs(brief: str) -> str:
@@ -167,7 +181,8 @@ def without_affordances(brief: str) -> str:
 
 
 def without_repeat(brief: str) -> str:
-    """The brief with the repeat paragraph removed (REPEAT_TEXT)."""
+    """The brief with the repeat paragraph removed (REPEAT_TEXT). Apply it to the template before player_brief fills
+    {repeat_settle} in, because the sentence holds that placeholder."""
     # shortcut: matches the default sentence exactly, as without_affordances does; upgrade to placeholders
     # if the brief is ever overridden while the switch is off.
     for on, off in REPEAT_TEXT:

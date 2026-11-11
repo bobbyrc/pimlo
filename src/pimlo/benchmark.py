@@ -18,8 +18,7 @@ from typing import Any
 
 from pimlo import progress, runs
 from pimlo.config import load_settings
-from pimlo.memory import REGIONS, snapshot_memory
-from pimlo.runtime import FPS
+from pimlo.memory import snapshot_memory
 
 CHECKPOINTS = (10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000)
 TOTAL_KEYS = ("wall_s", "emulated_s", "emulated_estimated", "frames", progress.F_TURNS,
@@ -118,7 +117,8 @@ def _from_snapshots(run_dir: Path, game_id: str | None, games: dict[str, runs.Ga
     events = list(progress.read_events(run_dir))
     c = progress.count_events(events)
     totals = {**dataclasses.asdict(c), "emulated_s": c.wall_s, "emulated_estimated": True,
-              "frames": round(c.wall_s * FPS), "steps": None}
+              "frames": None,  # unknown: no emulator is open yet to give the frame rate
+              "steps": None}
     out = {"source": "snapshots", "totals": totals, "display": [], "milestones": [],
            "areas": None, "curve": [], "notes": [PREDATES_NOTE]}
 
@@ -135,10 +135,6 @@ def _from_snapshots(run_dir: Path, game_id: str | None, games: dict[str, runs.Ga
     probe = progress.load_probe(game.integration_dir)
     if probe is None:
         out["notes"].append(f"{game.id} has no progress probe: no milestones")
-        return out
-    console = game.id.rsplit("-", 1)[-1]
-    if console not in REGIONS:
-        out["notes"].append(f"no memory map for console {console!r}: no milestones")
         return out
     snapshots = sorted((p for p in run_dir.glob("snapshot-*.state") if _snap_time(p) is not None),
                        key=_snap_time)
@@ -162,6 +158,9 @@ def _from_snapshots(run_dir: Path, game_id: str | None, games: dict[str, runs.Ga
             out["notes"].append(f"could not open the emulator: {e!r}")
             return out
         try:
+            if not emu.platform.regions:
+                out["notes"].append("no memory map for this game's emulator: no milestones")
+                return out
             for snap in snapshots:
                 try:
                     emu.restore(snap.read_bytes())
@@ -169,7 +168,7 @@ def _from_snapshots(run_dir: Path, game_id: str | None, games: dict[str, runs.Ga
                     out["notes"].append(f"{snap.name}: restore failed: {e!r}")
                     continue
                 try:
-                    result = probe.fn(snapshot_memory(emu.read_memory, REGIONS[console]))
+                    result = probe.fn(snapshot_memory(emu.read_memory, emu.platform.regions))
                 except Exception as e:  # a broken probe ends the milestone analysis, not the report
                     out["notes"].append(f"progress probe failed: {e}")
                     break

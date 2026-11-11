@@ -6,7 +6,11 @@ Reads BONSAI_SERVER_API_KEY from the environment or ~/.config/pimlo/secrets.env;
 import base64, json, os, sys, time, urllib.request, io
 lp=json.load(open(sys.argv[1])); png=open(sys.argv[2],'rb').read(); variant=sys.argv[3]; tag=sys.argv[4] if len(sys.argv)>4 else ''
 key=os.environ.get('BONSAI_SERVER_API_KEY') or next((l.split('=',1)[1].strip() for l in open(os.path.expanduser('~/.config/pimlo/secrets.env')) if l.startswith('BONSAI_SERVER_API_KEY=')),'')
-from pimlo.slow_brain import SCHEMA
+from pimlo.slow_brain import schema
+
+from pimlo.platform import Platform
+# The replayed runs played a Game Boy game: its core's buttons (old prompt order), frame rate, screen and readable memory.
+GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 59.7275, 160, 144, ((0xC000, 0x2000), (0xFF80, 0x7F)))
 system, user = lp['system'], lp['user']
 split = user.index('Your notebook:')  # stable head (operator sections) vs volatile rest
 if variant=='tailchange': user = user.replace('Screen changed since your last turn: yes','Screen changed since your last turn: no')
@@ -29,7 +33,7 @@ if variant=='image_first': content=content[::-1]
 msgs=locals().get('msgs') or [{'role':'system','content':system},{'role':'user','content':content}]
 pp=float(os.environ.get('PRESENCE_PENALTY','1.5'))
 body={'model':lp.get('model','ternary-bonsai-2-9b'),'messages':msgs,
-      'response_format':{'type':'json_schema','json_schema':{'name':'plan','schema':SCHEMA}},'max_tokens':16384,
+      'response_format':{'type':'json_schema','json_schema':{'name':'plan','schema':schema(GB.buttons)}},'max_tokens':16384,
       'reasoning_effort':'none','temperature':0.7,'top_p':0.8,'top_k':20,'min_p':0.0,'presence_penalty':pp,'stream':True,
       'stream_options':{'include_usage':True}}
 req=urllib.request.Request('http://100.64.0.1:1234/v1/chat/completions',data=json.dumps(body).encode(),headers={'Content-Type':'application/json','Authorization':'Bearer '+key})

@@ -2,7 +2,6 @@ import numpy as np
 import pytest
 
 from pimlo.motion import (
-    CELL_PX,
     MIN_PEAK,
     WINDOW,
     Move,
@@ -69,9 +68,6 @@ def test_different_shapes_give_zero_peak():
     a = crop(100, 100)
     assert frame_shift(a, a[:100]) == (0, 0, 0.0)
 
-
-def test_cell_px_is_grid_cell_size():
-    assert CELL_PX == 16
 
 
 def test_tracker_accumulates_rightward_walk():
@@ -180,7 +176,7 @@ def test_tracker_copies_frames():
 
 def test_prompt_line_goal_anchor_has_two_sentences():
     s = MotionSummary(10, -3 * P, -1 * P, 7 * P, None, 16, -6 * P, -2 * P, 9 * P, "goal")
-    assert prompt_line(s, TEXTS) == (
+    assert prompt_line(s, TEXTS, cell_px=16) == (
         "Your view moved over your last 10 turns: 3 left, 1 up net, 7 cells walked. "
         "Since you set your goal 16 turns ago: 6 left, 2 up net, 9 cells walked."
     )
@@ -188,26 +184,26 @@ def test_prompt_line_goal_anchor_has_two_sentences():
 
 def test_prompt_line_cut_sentence_when_cut_is_in_window():
     s = MotionSummary(3, P, 0, 2 * P, 3, 3, P, 0, 2 * P, "cut")
-    assert prompt_line(s, TEXTS) == (
+    assert prompt_line(s, TEXTS, cell_px=16) == (
         "The screen changed completely 3 turns ago. Since then your view moved: 1 right net, 2 cells walked."
     )
 
 
 def test_prompt_line_no_net_movement_single_turn():
     s = MotionSummary(1, 0, 0, 0, None, 1, 0, 0, 0, None)
-    assert prompt_line(s, TEXTS) == "Your view moved over your last turn: no net movement, 0 cells walked."
+    assert prompt_line(s, TEXTS, cell_px=16) == "Your view moved over your last turn: no net movement, 0 cells walked."
 
 
 def test_prompt_line_cut_one_turn_ago_is_singular():
     s = MotionSummary(1, 0, P, P, 1, 1, 0, P, P, None)
-    assert prompt_line(s, TEXTS) == (
+    assert prompt_line(s, TEXTS, cell_px=16) == (
         "The screen changed completely 1 turn ago. Since then your view moved: 1 down net, 1 cell walked."
     )
 
 
 def test_prompt_line_cut_anchor_long_span_adds_second_sentence():
     s = MotionSummary(10, 0, 0, 0, None, 25, P, 0, 3 * P, "cut")
-    assert prompt_line(s, TEXTS) == (
+    assert prompt_line(s, TEXTS, cell_px=16) == (
         "Your view moved over your last 10 turns: no net movement, 0 cells walked. "
         "Since the screen last changed completely 25 turns ago: 1 right net, 3 cells walked."
     )
@@ -215,12 +211,12 @@ def test_prompt_line_cut_anchor_long_span_adds_second_sentence():
 
 def test_prompt_line_goal_span_equal_to_window_has_no_second_sentence():
     s = MotionSummary(4, P, 0, P, None, 4, P, 0, P, "goal")
-    assert prompt_line(s, TEXTS) == "Your view moved over your last 4 turns: 1 right net, 1 cell walked."
+    assert prompt_line(s, TEXTS, cell_px=16) == "Your view moved over your last 4 turns: 1 right net, 1 cell walked."
 
 
 def test_prompt_line_one_cell_is_singular():
     s = MotionSummary(2, P, 0, P, None, 2, P, 0, P, None)
-    assert prompt_line(s, TEXTS) == "Your view moved over your last 2 turns: 1 right net, 1 cell walked."
+    assert prompt_line(s, TEXTS, cell_px=16) == "Your view moved over your last 2 turns: 1 right net, 1 cell walked."
 
 
 def test_cells_rounds_half_away_from_zero():

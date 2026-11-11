@@ -44,7 +44,7 @@ class Clock:
 
 
 def _collector(tmp_path, clock):
-    return ProgressCollector(tmp_path, Probe(fn=probe, catalog=CATALOG), clock=clock)
+    return ProgressCollector(tmp_path, Probe(fn=probe, catalog=CATALOG), clock=clock, fps=59.7275)
 
 
 def _feed(c, frame, mem, times=1):
@@ -227,7 +227,7 @@ def test_garbage_that_passes_the_state_check_is_held_back(tmp_path):
 
 @pytest.mark.rom
 def test_rom_power_on_then_saved_games(tmp_path):
-    from pimlo.memory import REGIONS, snapshot_memory
+    from pimlo.memory import snapshot_memory
 
     emulator = pytest.importorskip("pimlo.emulator")
     settings = load_settings()
@@ -238,12 +238,12 @@ def test_rom_power_on_then_saved_games(tmp_path):
     )
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    c = ProgressCollector(run_dir, Probe(fn=probe, catalog=CATALOG), clock=Clock())
+    c = ProgressCollector(run_dir, Probe(fn=probe, catalog=CATALOG), clock=Clock(), fps=59.7275)
     try:
         pressed = frozenset()
         for f in range(1500):
             if f % PROBE_EVERY_FRAMES == 0:
-                c.observe(f, snapshot_memory(emu.read_memory, REGIONS["GameBoy"]))
+                c.observe(f, snapshot_memory(emu.read_memory, emu.platform.regions))
             if f > 600 and f % 40 == 0:
                 pressed = (
                     frozenset({"START"})
@@ -258,12 +258,12 @@ def test_rom_power_on_then_saved_games(tmp_path):
 
         frame = 1500
         emu.restore(gzip.decompress((INTEGRATION_DIR / "start.state").read_bytes()))
-        frame = _feed(c, frame, snapshot_memory(emu.read_memory, REGIONS["GameBoy"]), 3)
+        frame = _feed(c, frame, snapshot_memory(emu.read_memory, emu.platform.regions), 3)
         assert _reached(c) == set()
         assert _area_ids(c) == ["38"]
 
         emu.restore(gzip.decompress((STATES / "oaks-lab-starter.state.gz").read_bytes()))
-        frame = _feed(c, frame, snapshot_memory(emu.read_memory, REGIONS["GameBoy"]), 3)
+        frame = _feed(c, frame, snapshot_memory(emu.read_memory, emu.platform.regions), 3)
         assert _reached(c) == {"got_starter", "rival_lab"}
         assert "40" in _area_ids(c)
     finally:

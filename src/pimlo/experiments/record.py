@@ -14,7 +14,7 @@ from pimlo.buttons import Press, apply_press
 from pimlo.config import load_settings
 from pimlo.emulator import RetroEmulator
 from pimlo.games.pokemon_red import INTEGRATION_DIR
-from pimlo.memory import REGIONS, snapshot_memory
+from pimlo.memory import snapshot_memory
 from pimlo.probe import _png
 
 SCRIPT: list[Press] = [
@@ -84,7 +84,7 @@ class Recording:
 
 
 def record_session(emu, script: list[Press], idle_frames: int = 60) -> Recording:
-    regions = REGIONS["GameBoy"]
+    regions = emu.platform.regions
     snap = lambda: snapshot_memory(emu.read_memory, regions)  # noqa: E731
     idle = []
     for _ in range(idle_frames):

@@ -14,6 +14,10 @@ import sys
 
 from pimlo.notebook import Notebook
 
+from pimlo.platform import Platform
+# The replayed runs played a Game Boy game: its core's buttons (old prompt order), frame rate, screen and readable memory.
+GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 59.7275, 160, 144, ((0xC000, 0x2000), (0xFF80, 0x7F)))
+
 
 def hms(s: float) -> str:
     s = int(s)
@@ -32,7 +36,7 @@ def main(argv):
     records = [json.loads(l) for l in open(args[1])]
     t0 = next(e["t"] for e in events if e["kind"] == "resumed_play")
     lo, hi = parse_hm(opt.get("--from", "0:00")), parse_hm(opt.get("--to", "99:00"))
-    nb = Notebook()
+    nb = Notebook(platform=GB)
     ri = 0
     turn = 0
     by_cause = collections.Counter()

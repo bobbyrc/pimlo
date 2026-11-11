@@ -5,8 +5,7 @@ import numpy as np
 import pytest
 import stable_retro
 
-from pimlo.emulator import MEMORY_MAPS, RetroEmulator, RomError, core_system, rom_sha1
-from pimlo.memory import REGIONS
+from pimlo.emulator import RetroEmulator, RomError, core_system, rom_sha1
 from pimlo.platform import Platform
 
 SHA = "ea9bcae617fdf159b045185467ae58b2e4a48b9a"
@@ -158,10 +157,6 @@ def test_empty_screen_uses_platform_size():
     emu = _emu_with_screens(np.zeros((0, 0, 3), np.uint8))
     emu.platform = Platform(("A",), 60.0, 320, 224)
     assert emu.frame().shape == (224, 320, 3)
-
-
-def test_memory_map_table_matches_compat_regions():
-    assert list(MEMORY_MAPS["GameBoy"]) == REGIONS["GameBoy"]
 
 
 def test_core_system():

@@ -1,12 +1,13 @@
 import pytest
 
 from pimlo.buttons import Press, apply_press, describe, label
+from pimlo.platform import Platform
 
-GB = ("A", "B", "UP", "DOWN", "LEFT", "RIGHT", "START", "SELECT")
+GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 60.0, 160, 144)
 
 
 class FakeEmu:
-    buttons = GB
+    platform = GB
 
     def __init__(self):
         self.steps = []
@@ -21,6 +22,15 @@ def test_press_validation():
         with pytest.raises(ValueError):
             bad.validate(GB)
     Press(frozenset({"A", "B"}), 60, 120).validate(GB)
+
+
+def test_limits_follow_platform():
+    fast = Platform(("A",), 50.0, 256, 224)
+    Press(frozenset({"A"}), 50, 100).validate(fast)
+    with pytest.raises(ValueError):
+        Press(frozenset({"A"}), 51, 0).validate(fast)
+    with pytest.raises(ValueError):
+        Press(frozenset({"A"}), 8, 101).validate(fast)
 
 
 def test_apply_press_steps_hold_then_wait():
