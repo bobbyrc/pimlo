@@ -479,14 +479,14 @@ def test_action_row_marks_overflowing_keys_as_a_count(monkeypatch):
 
 def test_model_meta_is_fitted_into_the_bubble(monkeypatch):
     fitted = []
-    real_fit = ov._fit
+    real_fit = ov._fit_cached
 
-    def spy(d, text, fnt, width):
-        out = real_fit(d, text, fnt, width)
+    def spy(text, fnt, width):
+        out = real_fit(text, fnt, width)
         fitted.append(out)
         return out
 
-    monkeypatch.setattr(ov, "_fit", spy)
+    monkeypatch.setattr(ov, "_fit_cached", spy)
     ov.render_layer(OverlayState(slow_model="ternary-bonsai-2-9b", last_latency_s=7.1), NOW)
     assert "ternary-bonsai-2-9b" in fitted
 
@@ -761,3 +761,9 @@ def test_long_progress_text_never_draws_past_the_panel():
     img = ov.render_layer(s, now=100.0).img
     # stops at 1039: rows 1040..1050 hold the panel's rounded bottom corner, which is BG
     assert (img[41:1039, 1868:1891] == np.array(ov._rgb(ov.SURFACE), np.uint8)).all()
+
+
+def test_render_twice_gives_identical_pixels():
+    # the layout caches must not change the picture: a second render (all cache hits) equals the first
+    s = _full()
+    assert np.array_equal(ov.render_layer(s, NOW).img, ov.render_layer(s, NOW).img)

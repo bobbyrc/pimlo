@@ -546,6 +546,8 @@ class EventFollower:
 
 # -- drawing helpers ---------------------------------------------------------------------------
 
+_MEASURE = ImageDraw.Draw(Image.new("RGB", (1, 1)))  # textlength depends only on the font, not the image
+
 def _ellipsize(draw, text: str, font, width: int) -> str:
     """The longest prefix of text that fits with an ellipsis, found by bisection (same answer as trimming)."""
     text = text[:max(0, int(width))]  # each glyph is at least 1 px wide, so a longer prefix cannot fit
@@ -609,6 +611,22 @@ def _wrap_head(draw, text: str, font, width: int, max_lines: int) -> list[str]:
             return lines
         k *= 2
     return _wrap(draw, text, font, width, max_lines)
+
+
+@functools.lru_cache(maxsize=1024)
+def _wrap_cached(text: str, fnt, width: float, max_lines: int) -> tuple[str, ...]:
+    """_wrap_head, memoised: the panel re-renders every second but its texts rarely change."""
+    return tuple(_wrap_head(_MEASURE, text, fnt, width, max_lines))
+
+
+@functools.lru_cache(maxsize=1024)
+def _fit_cached(text: str, fnt, width: float) -> str:
+    return _fit(_MEASURE, text, fnt, width)
+
+
+@functools.lru_cache(maxsize=256)
+def _fit_long_cached(text: str, fnt, width: float) -> str:
+    return _fit_long(_MEASURE, text, fnt, width)
 
 
 def _spaced_width(d, text: str, fnt, tracking: float = 2) -> float:
@@ -774,7 +792,7 @@ def _draw_counters(img, s: OverlayState) -> None:
     for i, (label, value, fill) in enumerate(cells):
         x = X0 + round(i * 161.6)
         _spaced(d, (x, 135), label.upper(), font("semibold", 18), MUTED, 1.5)
-        d.text((x, 168), _fit(d, value, f_val, 150), font=f_val, fill=fill, anchor="lm")
+        d.text((x, 168), _fit_cached(value, f_val, 150), font=f_val, fill=fill, anchor="lm")
 
 
 def _draw_bubble(img, s: OverlayState, now: float, layer: Layer) -> None:
@@ -792,7 +810,7 @@ def _draw_bubble(img, s: OverlayState, now: float, layer: Layer) -> None:
         end = _spaced(d, (1144, 254), "THOUGHT", font("semibold", 20), MUTED, 2)
         if s.last_latency_s is not None:
             d.text((end + 8, 254), f"{s.last_latency_s:.1f} s", font=f_mono, fill=MUTED, anchor="lm")
-    d.text((1841, 254), _fit(d, s.slow_model or "", f_mono, 300), font=f_mono, fill=MUTED, anchor="rm")
+    d.text((1841, 254), _fit_cached(s.slow_model or "", f_mono, 300), font=f_mono, fill=MUTED, anchor="rm")
     f_body = font("regular", 30)
     if s.turn_error:
         text, colour = f"Turn failed: {s.turn_error}", RED
@@ -800,7 +818,7 @@ def _draw_bubble(img, s: OverlayState, now: float, layer: Layer) -> None:
         text, colour = s.thought, TEXT
     else:
         text, colour = "No thoughts yet", MUTED
-    lines = _wrap_head(d, text, f_body, 697, 4)
+    lines = list(_wrap_cached(text, f_body, 697, 4))
     for i, line in enumerate(lines):
         d.text((1144, 299 + 42 * i), line, font=f_body, fill=colour, anchor="lm")
     if s.thought and not s.turn_error and s.turn_t is not None and 0 <= now - s.turn_t < 3:
@@ -837,7 +855,7 @@ def _draw_actions(img, s: OverlayState) -> None:
     if s.expect:
         d.text((x, 505), "expects ", font=f_small, fill=MUTED, anchor="lm")
         x += d.textlength("expects ", font=f_small)
-        d.text((x, 505), _fit_long(d, s.expect, f_small, max(0, X1 - x)), font=f_small, fill=TEXT2, anchor="lm")
+        d.text((x, 505), _fit_long_cached(s.expect, f_small, max(0, X1 - x)), font=f_small, fill=TEXT2, anchor="lm")
 
 
 def _draw_goals(img, s: OverlayState) -> None:
@@ -854,7 +872,7 @@ def _draw_goals(img, s: OverlayState) -> None:
     if cur:
         d.ellipse((1056, 618, 1069, 631), fill=TEAL)
         f = font("semibold", 28)
-        for i, line in enumerate(_wrap_head(d, cur, f, 608, 2)):
+        for i, line in enumerate(list(_wrap_cached(cur, f, 608, 2))):
             d.text((1086, 624 + 36 * i), line, font=f, fill=TEXT, anchor="lm")
         if n > 0:
             d.text((X1, 626), f"now · {n} turn{'s' if n != 1 else ''}", font=font("mono", 22), fill=TEAL,
@@ -864,7 +882,7 @@ def _draw_goals(img, s: OverlayState) -> None:
     for k, (g, held) in enumerate(s.goals[-2::-1][:2]):
         y = 705 + 34 * k
         d.ellipse((1060, y - 3, 1065, y + 2), fill=MUTED)
-        d.text((1086, y), _fit(d, g, font("regular", 22), 600), font=font("regular", 22), fill=MUTED, anchor="lm")
+        d.text((1086, y), _fit_cached(g, font("regular", 22), 600), font=font("regular", 22), fill=MUTED, anchor="lm")
         d.text((X1, y), f"{held} turns", font=font("mono", 22), fill=MUTED, anchor="rm")
 
 
@@ -875,7 +893,7 @@ def _tag(d, yy: int, kind: str, fg: str, bg: str) -> None:
     """A small upper-case kind tag on the note row at yy."""
     d.rounded_rectangle((1056, yy + 3, 1139, yy + 31), 6, fill=bg)
     f = font("semibold", 18)
-    text = _fit(d, kind.upper(), f, 66)
+    text = _fit_cached(kind.upper(), f, 66)
     _spaced(d, (1097 - _spaced_width(d, text, f, 1.5) / 2, yy + 17), text, f, fg, 1.5)
 
 
@@ -890,7 +908,7 @@ def _draw_notes(img, s: OverlayState) -> None:
         yy = 832 + 78 * k
         fg, bg = _NOTE_TAGS.get(kind, (TEXT2, SURFACE3))
         _tag(d, yy, kind, fg, bg)
-        for i, line in enumerate(_wrap_head(d, text, f_text, 608, 2)):
+        for i, line in enumerate(list(_wrap_cached(text, f_text, 608, 2))):
             d.text((1156, yy + 14 + 32 * i), line, font=f_text, fill=TEXT, anchor="lm")
         for j in range(5):
             d.ellipse((1794 + 15 * j, yy + 9, 1803 + 15 * j, yy + 18),
@@ -899,7 +917,7 @@ def _draw_notes(img, s: OverlayState) -> None:
         yy = 988
         text, how = s.gone
         _tag(d, yy, "gone", RED, RED_BG)
-        shown = _fit(d, text, f_text, 548)
+        shown = _fit_cached(text, f_text, 548)
         d.text((1156, yy + 14), shown, font=f_text, fill=MUTED, anchor="lm")
         d.line((1156, yy + 15, int(1156 + d.textlength(shown, font=f_text)), yy + 15), fill=MUTED, width=2)
         d.text((X1, yy + 16), how.replace("_", " "), font=font("mono", 20), fill=RED, anchor="rm")
@@ -934,14 +952,14 @@ def _draw_toast(img, s: OverlayState, now: float, layer: Layer) -> None:
     f_who, f_body = font("semibold", 22), font("regular", 28)
     end = _spaced(d, (52, 951), "OPERATOR", f_who, VIOLET, 1.5)
     d.text((end + 12, 951), _ago(now - t.op_t), font=font("mono", 22), fill=MUTED, anchor="lm")
-    d.text((52, 987), _fit_long(d, t.msg, f_body, 760), font=f_body, fill=TEXT, anchor="lm")
+    d.text((52, 987), _fit_long_cached(t.msg, f_body, 760), font=f_body, fill=TEXT, anchor="lm")
     end = _spaced(d, (52, 1021), "PIMLO", f_who, TEAL, 1.5)
     x = end + 16
     f_reply = font("regular", 24)
     if t.reply is None:
         d.text((x, 1021), "reading it…", font=f_reply, fill=MUTED, anchor="lm")
     else:
-        d.text((x, 1021), _fit_long(d, t.reply, f_reply, max(0, 960 - x)), font=f_reply, fill=TEXT2, anchor="lm")
+        d.text((x, 1021), _fit_long_cached(t.reply, f_reply, max(0, 960 - x)), font=f_reply, fill=TEXT2, anchor="lm")
     if t.waiting:
         f_chip = font("mono", 22)
         text = f"+{t.waiting} waiting"
@@ -959,7 +977,7 @@ def _draw_milestone(img, s: OverlayState, layer: Layer) -> None:
     d.rounded_rectangle(BAND, 12, fill=TEAL)
     _paste_icon(img, "flag", 40, 52, 967, ON_TEAL)
     _spaced(d, (108, 963), "MILESTONE · " + _clock(wall_s), font("bold", 22), BANNER_KICKER)
-    d.text((108, 1003), _fit(d, label, font("bold", 32), 860), font=font("bold", 32), fill=ON_TEAL, anchor="lm")
+    d.text((108, 1003), _fit_cached(label, font("bold", 32), 860), font=font("bold", 32), fill=ON_TEAL, anchor="lm")
     layer.banner = (24, 924, 1000, 1052)
     layer.banner_t0 = layer.bezel_run_t0 = seen_at
 
