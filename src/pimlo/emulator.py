@@ -25,6 +25,11 @@ def core_system(game: str) -> str | None:
     return system
 
 
+def rom_extensions() -> dict[str, str]:
+    """ROM file extension (".ext", lower case) -> stable-retro system, for the systems this build has a core for."""
+    return {ext: system for ext, system in stable_retro.data.EMU_EXTENSIONS.items() if core_system(system)}
+
+
 def rom_sha1(path: Path) -> str:
     """SHA-1 of a ROM the way stable-retro's rom.sha files record it (an iNES header is skipped)."""
     with path.open("rb") as f:

@@ -4,6 +4,7 @@ import urllib.request
 
 import pytest
 
+from pimlo import runs
 from pimlo.config import load_settings
 from pimlo.emulator import RetroEmulator
 from pimlo.games.pokemon_red import INTEGRATION_DIR
@@ -24,6 +25,12 @@ def _local_http_only(request, monkeypatch):
         return real(url, *args, **kwargs)
 
     monkeypatch.setattr(urllib.request, "urlopen", guarded)
+
+
+@pytest.fixture(autouse=True)
+def _generated_integrations_in_tmp(tmp_path, monkeypatch):
+    """list_games may write generated integrations; tests must never write into the real data dir."""
+    monkeypatch.setattr(runs, "generated_root", lambda: tmp_path / "pimlo-generated")
 
 
 @pytest.fixture
