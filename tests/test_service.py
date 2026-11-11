@@ -461,3 +461,190 @@ def test_run_setting_bad_name_raises_and_logs_nothing(tmp_path):
         svc.set_run_setting("nope", True)
     assert _prompt_events(tmp_path) == []
     assert not (tmp_path / "settings.json").exists()
+
+
+# -- LM Studio model loading ------------------------------------------------------------
+from lmstudio_stub import StubLMStudio  # noqa: E402
+
+from pimlo import lmstudio  # noqa: E402
+
+
+def _main_with_models(tmp_path, monkeypatch, stub_url):
+    monkeypatch.setattr(service, "load_settings",
+                        lambda: Settings(data_dir=tmp_path, planner_url=stub_url, slow_model="a", escalation_model="b"))
+    monkeypatch.setattr(botmod, "build_parts", lambda s, no_laya, integration_dir=None: (FakeEmu(), SlowBrain(None, s), None))
+    monkeypatch.setattr(SlowBrain, "take_turn",
+                        lambda self, inp, esc: SlowDecision("t", [], [], [], [], "m", 0.0, None, None))
+    service.main(["--minutes", str(2 / 60), "--no-laya", "--no-stream", "--port", "0",
+                  "--run-dir", str(tmp_path / "run")])
+
+
+def test_startup_loads_the_roles_models_before_the_first_turn(tmp_path, monkeypatch):
+    with StubLMStudio(catalog=["a", "b"]) as stub:
+        _main_with_models(tmp_path, monkeypatch, stub.url)
+        assert sorted(stub.loaded) == ["a", "b"]
+        saved = json.loads((tmp_path / "lmstudio_loaded.json").read_text())
+        assert sorted(saved["instances"]) == ["a", "b"]
+        events = [json.loads(line) for line in (tmp_path / "run" / "events.jsonl").read_text().splitlines()]
+        assert any(e["kind"] == "models_loaded" for e in events)
+
+
+class FakeBot:
+    """Stands in for Bot. Records commands into the stub's request log; set_models takes effect at once."""
+
+    def __init__(self, stub, slow="a", escalation="b", turn_for=0.0):
+        self.stub, self.slow, self.escalation = stub, slow, escalation
+        self.turn_for = turn_for  # seconds a turn stays in flight after set_models arrives
+        self.applied_at = None
+        self.events = []
+
+    def command(self, name, **args):
+        if self.stub is not None:
+            self.stub.requests.append(("BOT", name, args))
+        if name == "set_models":
+            self.slow = args.get("slow", self.slow)
+            self.escalation = args.get("escalation", self.escalation)
+            self.applied_at = time.monotonic()
+
+    def status(self):
+        in_flight = self.applied_at is not None and time.monotonic() < self.applied_at + self.turn_for
+        return {"slow_model": self.slow, "escalation_model": self.escalation, "turn_in_flight": in_flight}
+
+    def _event_quiet(self, kind, **fields):
+        self.events.append((kind, fields))
+
+
+def _switch_svc(tmp_path, stub, bot):
+    models = lmstudio.ModelManager(stub.url, None, tmp_path / "lmstudio_loaded.json",
+                                   on_event=bot._event_quiet, timeout_s=5)
+    return service.Service(bot, Settings(data_dir=tmp_path), tmp_path, "libx264", models=models), models
+
+
+def _wait_switches(svc, n, timeout=10):
+    """Wait until n model switches have finished (the worker counts each one in a finally)."""
+    deadline = time.monotonic() + timeout
+    while svc._switches_done < n and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert svc._switches_done >= n
+
+
+def _posts(stub):
+    """The order-relevant requests: loads, unloads and the bot's commands."""
+    out = []
+    for method, path, body in stub.requests:
+        if method == "BOT":
+            out.append(("BOT", path, body))
+        elif method == "POST" and path == "/api/v1/models/load":
+            out.append(("load", body["model"]))
+        elif method == "POST" and path == "/api/v1/models/unload":
+            out.append(("unload", body["instance_id"]))
+    return out
+
+
+def test_switch_loads_new_model_then_hands_over_then_unloads_old(tmp_path):
+    with StubLMStudio(catalog=["a", "b", "c"]) as stub:
+        bot = FakeBot(stub)
+        svc, models = _switch_svc(tmp_path, stub, bot)
+        models.reconcile(["a", "b"])
+        stub.requests.clear()
+        svc.command("set_models", slow="c")
+        _wait_switches(svc, 1)
+        assert _posts(stub) == [("load", "c"), ("BOT", "set_models", {"slow": "c"}), ("unload", "a")]
+        assert sorted(stub.loaded) == ["b", "c"]
+
+
+def test_same_model_in_both_roles_is_not_reloaded(tmp_path):
+    with StubLMStudio(catalog=["a", "b"]) as stub:
+        bot = FakeBot(stub)
+        svc, models = _switch_svc(tmp_path, stub, bot)
+        models.reconcile(["a", "b"])
+        stub.requests.clear()
+        svc.command("set_models", slow="b")
+        _wait_switches(svc, 1)
+        assert not [p for p in _posts(stub) if p[0] == "load"]
+        assert [p for p in _posts(stub) if p[0] == "unload"] == [("unload", "a")]
+        assert sorted(stub.loaded) == ["b"]
+
+
+def test_load_failure_still_hands_over_and_prunes(tmp_path):
+    with StubLMStudio(catalog=["a", "b", "c"]) as stub:
+        stub.fail_load = {"c"}
+        bot = FakeBot(stub)
+        svc, models = _switch_svc(tmp_path, stub, bot)
+        models.reconcile(["a", "b"])
+        stub.requests.clear()
+        svc.command("set_models", slow="c")
+        _wait_switches(svc, 1)
+        assert ("BOT", "set_models", {"slow": "c"}) in _posts(stub)
+        assert any(kind == "models_load_failed" and f["model"] == "c" for kind, f in bot.events)
+        assert "a" not in stub.loaded
+
+
+def test_old_model_is_unloaded_only_after_the_running_turn_ends(tmp_path):
+    with StubLMStudio(catalog=["a", "b", "c"]) as stub:
+        bot = FakeBot(stub, turn_for=0.5)
+        svc, models = _switch_svc(tmp_path, stub, bot)
+        models.reconcile(["a", "b"])
+        svc.command("set_models", slow="c")
+        deadline = time.monotonic() + 5
+        while bot.applied_at is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        time.sleep(0.3)
+        assert "a" in stub.loaded  # the turn is still in flight
+        _wait_switches(svc, 1)
+        assert "a" not in stub.loaded
+
+
+def test_models_pimlo_did_not_load_are_left_alone(tmp_path):
+    with StubLMStudio(catalog=["a", "b", "c", "x"], loaded={"x": ["x"]}) as stub:
+        bot = FakeBot(stub)
+        svc, models = _switch_svc(tmp_path, stub, bot)
+        models.reconcile(["a", "b"])
+        svc.command("set_models", slow="c")
+        _wait_switches(svc, 1)
+        assert "x" in stub.loaded
+        assert ("unload", "x") not in _posts(stub)
+
+
+def test_without_models_set_commands_go_straight_to_the_bot(tmp_path):
+    bot = FakeBot(None)
+    svc = service.Service(bot, Settings(data_dir=tmp_path), tmp_path, "libx264", models=None)
+    svc.command("set_models", slow="c")
+    assert bot.applied_at is not None and bot.slow == "c"
+    assert svc.model_state()["error"] == "model management is off"
+
+
+def test_quick_switches_run_one_at_a_time_in_arrival_order(tmp_path):
+    with StubLMStudio(catalog=["a", "b", "c", "d"]) as stub:
+        bot = FakeBot(stub)
+        svc, models = _switch_svc(tmp_path, stub, bot)
+        models.reconcile(["a", "b"])
+        stub.requests.clear()
+        svc.command("set_models", slow="c")
+        svc.command("set_models", slow="d")
+        _wait_switches(svc, 2)
+        assert bot.slow == "d"
+        loads_in_order = [p[1] for p in _posts(stub) if p[0] == "load"]
+        assert loads_in_order == ["c", "d"]
+        assert [p for p in _posts(stub) if p[0] == "BOT"] == [
+            ("BOT", "set_models", {"slow": "c"}), ("BOT", "set_models", {"slow": "d"})]
+
+
+def test_bot_that_never_applies_the_switch_means_nothing_is_unloaded(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "SWITCH_APPLY_WAIT_S", 0.3)
+
+    class IgnoringBot(FakeBot):
+        def command(self, name, **args):
+            self.stub.requests.append(("BOT", name, args))  # recorded, but the status never changes
+
+    with StubLMStudio(catalog=["a", "b", "c"]) as stub:
+        bot = IgnoringBot(stub)
+        svc, models = _switch_svc(tmp_path, stub, bot)
+        models.reconcile(["a", "b"])
+        svc.command("set_models", slow="c")
+        _wait_switches(svc, 1)
+        assert "a" in stub.loaded  # pimlo's old model is kept
+        assert not [p for p in _posts(stub) if p[0] == "unload"]
+        failed = [f for kind, f in bot.events if kind == "models_load_failed" and f["model"] is None]
+        assert len(failed) == 1
+        assert "did not apply the model switch" in failed[0]["error"] and "nothing was unloaded" in failed[0]["error"]

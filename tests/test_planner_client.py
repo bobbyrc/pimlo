@@ -505,3 +505,46 @@ def test_non_streaming_cut_at_max_tokens_carries_latency_and_usage(fake_server):
     assert isinstance(e, PlannerError)
     assert e.prompt_tokens == 900 and e.completion_tokens == 50
     assert isinstance(e.latency_s, float) and e.latency_s >= 0
+
+
+def test_streaming_reports_ttft_and_finish_reason(fake_server):
+    fake_server.reply_raw(
+        [SSE_HEAD, sse_line(delta('{"goal": "x"}')),
+         sse_line({"choices": [{"delta": {}, "finish_reason": "stop"}]}), b"data: [DONE]\n\n"]
+    )
+    r = PlannerClient(fake_server.url, "m", None, 5).complete_json(
+        "s", "u", None, {}, on_partial=lambda _: None
+    )
+    assert isinstance(r.ttft_s, float) and 0 <= r.ttft_s <= r.latency_s
+    assert r.finish_reason == "stop"
+
+
+def test_streamed_reasoning_counts_as_first_token(fake_server):
+    # the reasoning chunk arrives ~0.5 s in, the content ~1 s in: ttft must stop at the reasoning chunk
+    fake_server.reply_raw(
+        [SSE_HEAD, sse_line({"choices": [{"delta": {"reasoning_content": "hmm"}}]}),
+         sse_line(delta('{"goal": "x"}')), b"data: [DONE]\n\n"],
+        interval_s=0.5,
+    )
+    r = PlannerClient(fake_server.url, "m", None, 5).complete_json(
+        "s", "u", None, {}, on_partial=lambda _: None
+    )
+    assert 0.3 <= r.ttft_s < 0.9
+
+
+def test_non_streaming_has_no_ttft_and_reports_finish_reason(fake_server):
+    fake_server.reply({"choices": [{"message": {"content": '{"goal": "x"}'}, "finish_reason": "stop"}]})
+    r = PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
+    assert r.ttft_s is None and r.finish_reason == "stop"
+
+
+def test_streamed_cut_off_carries_ttft(fake_server):
+    fake_server.reply_raw(
+        [SSE_HEAD, sse_line(delta('{"thought": "a')),
+         sse_line({"choices": [{"delta": {}, "finish_reason": "length"}]}), b"data: [DONE]\n\n"]
+    )
+    with pytest.raises(ReplyCutOff) as info:
+        PlannerClient(fake_server.url, "m", None, 5).complete_json(
+            "s", "u", None, {}, max_tokens=1024, on_partial=lambda _: None
+        )
+    assert isinstance(info.value.ttft_s, float)

@@ -21,6 +21,7 @@ class Settings:
     history_dir: Path | None = None
     bonsai_server_api_key: str | None = field(default=None, repr=False)
     twitch_stream_key: str | None = field(default=None, repr=False)
+    lmstudio_unload_unknown: bool = False  # owner opt-in: also unload LM Studio models pimlo did not load (default off)
 
 
 def _read_secrets(path: Path) -> dict[str, str]:
@@ -62,4 +63,5 @@ def load_settings(
         if env.get("PIMLO_HISTORY_DIR", "").strip() else None,
         bonsai_server_api_key=secret("BONSAI_SERVER_API_KEY"),
         twitch_stream_key=secret("TWITCH_STREAM_KEY"),
+        lmstudio_unload_unknown=env.get("PIMLO_LMSTUDIO_UNLOAD_UNKNOWN", "").strip().lower() in {"1", "true", "yes", "on"},
     )

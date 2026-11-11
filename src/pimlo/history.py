@@ -212,18 +212,20 @@ class HistoryArchive:
     def append_turn(self, *, t: float, model: str | None, escalated: bool, system: str,
                     user: str, frame: np.ndarray | None, answer: dict | None,
                     latency_s: float | None, prompt_tokens: int | None,
-                    completion_tokens: int | None, error: str | None) -> str | None:
+                    completion_tokens: int | None, error: str | None,
+                    ttft_s: float | None = None, finish_reason: str | None = None) -> str | None:
         kw = dict(t=t, model=model, escalated=escalated, system=system, user=user,
                   frame=None if frame is None else np.array(frame, copy=True),  # the emulator reuses its buffer
                   answer=answer, latency_s=latency_s, prompt_tokens=prompt_tokens,
-                  completion_tokens=completion_tokens, error=error)
+                  completion_tokens=completion_tokens, error=error, ttft_s=ttft_s, finish_reason=finish_reason)
         self._submit(lambda: self._append_turn_sync(**kw))
         return self.poll()
 
     def _append_turn_sync(self, *, t: float, model: str | None, escalated: bool, system: str,
                           user: str, frame: np.ndarray | None, answer: dict | None,
                           latency_s: float | None, prompt_tokens: int | None,
-                          completion_tokens: int | None, error: str | None) -> str | None:
+                          completion_tokens: int | None, error: str | None,
+                          ttft_s: float | None = None, finish_reason: str | None = None) -> str | None:
         try:
             self._ensure_dir()
             name = f"turns-{time.strftime('%Y%m%d-%H', time.gmtime(t))}.jsonl"
@@ -252,7 +254,8 @@ class HistoryArchive:
 
             rec = {"v": FORMAT_VERSION, "t": t, "model": model, "escalated": bool(escalated),
                    "system": system_rec, "user": user, "frame": frame_rec, "answer": answer,
-                   "latency_s": latency_s, "prompt_tokens": prompt_tokens,
+                   "latency_s": latency_s, "ttft_s": ttft_s, "finish_reason": finish_reason,
+                   "prompt_tokens": prompt_tokens,
                    "completion_tokens": completion_tokens, "error": error}
             with open(path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, default=str) + "\n")

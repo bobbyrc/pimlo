@@ -160,6 +160,8 @@ class SlowDecision:
     reply: str = ""  # answer to the operator, shown on stream and in the chat
     prompt: dict | None = None  # {"t": time the prompt was built, "system": str, "user": str}
     answer: object = None  # the model's raw JSON answer (res.data); on a cut-off reply the partial plus "cut_off_tail" (end of the streamed text); on failure {"cut_off_tail": ...} if anything streamed, else None
+    ttft_s: float | None = None  # seconds to the first streamed token (PlanResult.ttft_s); None when not measured
+    finish_reason: str | None = None  # the server's finish_reason; "length" on a cut-off reply, None on other failures
 
 
 def _turn_line(t: Turn, texts: dict[str, str]) -> str:
@@ -533,18 +535,21 @@ class SlowBrain:
             # a cut-off reply still reports how long the call ran and what the server counted
             lat, pt, ct = (e.latency_s, e.prompt_tokens, e.completion_tokens) if isinstance(e, ReplyCutOff) \
                 else (0.0, None, None)
+            ttft, finish = (e.ttft_s, "length") if isinstance(e, ReplyCutOff) else (None, None)
             if watcher.presses:  # already handed to the bot: report the cut-off as feedback, keep the presses
                 partial = {"thought": watcher.thought, "presses": watcher.items}
                 d = parse(partial, inp.notebook, inp.platform)
                 d.model = model
                 d.latency_s, d.prompt_tokens, d.completion_tokens = lat, pt, ct
+                d.ttft_s, d.finish_reason = ttft, finish
                 d.problems = [*prompt_problems, *d.problems,
                               f"your reply was cut off after its presses ({e}); the rest of it was lost"]
                 d.prompt, d.answer = prompt, {**partial, "cut_off_tail": watcher.text[-CUT_OFF_TAIL_CHARS:]}
                 return d
             return SlowDecision("", [], [], [], [*prompt_problems, f"planner call failed: {e}"], model, lat, pt, ct,
                                 prompt=prompt,
-                                answer={"cut_off_tail": watcher.text[-CUT_OFF_TAIL_CHARS:]} if watcher.text else None)
+                                answer={"cut_off_tail": watcher.text[-CUT_OFF_TAIL_CHARS:]} if watcher.text else None,
+                                ttft_s=ttft, finish_reason=finish)
         d = parse(res.data, inp.notebook, inp.platform)
         d.prompt, d.answer = prompt, res.data
         # a reply only answers a new operator message; junk replies crowded out the operator's directions
@@ -552,5 +557,6 @@ class SlowBrain:
             d.reply = ""
         d.model, d.latency_s, d.prompt_tokens = model, res.latency_s, res.prompt_tokens
         d.completion_tokens = res.completion_tokens
+        d.ttft_s, d.finish_reason = res.ttft_s, res.finish_reason
         d.problems = [*prompt_problems, *d.problems]
         return d

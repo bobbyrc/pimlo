@@ -109,10 +109,13 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
       one per flip of a per-run switch; both logged only, never shown on stream);
     - operator chat: `operator, reply, operator_dropped, operator_undeliverable`.
     - history archive: `history_failed` (`error`; logged once per outage, e.g. the archive drive is not mounted).
+    - model loading: `models_loaded` (`models`: list of {`model`, `instance_id`, `context_length`, `by_pimlo`}; `loaded`: model ids this step loaded; `unloaded`: instance ids it unloaded; logged once at startup and whenever the set of loaded instances changes), `models_load_failed` (`model` or null, `error`). Both logged only; the overlay ignores them.
   - Runs written before the look → turn rename (2026-11-09) use `look_start, look, look_failed,
     look_discarded`; product readers map them with `progress.event_kind` (the standalone scripts in
     `docs/measurements/` keep their own copy of the map), and old files are never rewritten.
-  - **`turn` fields:** `thought, buttons, expect, notebook_ops, goal, model, latency_s, problems`.
+  - **`turn` fields:** `thought, buttons, expect, notebook_ops, goal, model, latency_s, ttft_s, finish_reason, problems`.
+    `ttft_s` is the seconds until the first streamed token (a model load shows as a spike there), and
+    `finish_reason` is the server's reason for ending the reply (`stop`, `length`); both are null when unknown.
   - **`turn_start` fields:** `model, escalated, screen_changed` (whether the screen changed since the previous turn), `screen_new` (this turn's screen was never seen before), `screen_seen` (times it was seen before).
   - **`stuck` fields:** `reason`: `repeat` (6 identical presses), `unchanged` (20 presses without a new turn screen or a named-byte change) or `goal` (200 turns under one goal topic; rewordings count as the same goal).
   - If you add or rename a field, update `overlay.py`'s `EventFollower` and its tests in the same
@@ -290,17 +293,31 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   service waits 12 s before SIGKILL so the streamer can reap ffmpeg first.
 - **Threads at exit:** turns run on daemon threads and the planner deadline timer is a daemon;
   non-daemon threads held the process open for up to 180 s.
-- **LM Studio model residency** (2026-11-10): pimlo never loads or unloads models. A request naming a model that
-  is not loaded makes LM Studio load it "just in time" (JIT), and its setting `unloadPreviousJITModelOnLoad` (on)
-  unloads the previously JIT-loaded model. With the slow and escalation models both JIT-loaded, each escalation
-  unloaded one and reloaded the other (next slow turn 32-35 s instead of 7.7 s), and a JIT load picks its
-  own GPU offload (how is not known): Ornith got 12 GPU layers while both Bonsai models were resident (40 tok/s,
-  7.6 s median turn) and all layers when loaded explicitly with `--gpu max` next to gemma (76 tok/s, 2.6 s).
-  Keep the slow and escalation models loaded explicitly
-  (`lms load`, no TTL) with full offload, unload models no role uses, and keep their per-model default configs;
-  commands in `deploy/aspen/README.md`. LM Studio logs no line for a JIT unload: check `lms ps` (an explicit load
-  shows no TTL) and llama-server's `--n-gpu-layers` (never print its full command line: it has `--api-key`).
-  aspen's memory pressure and swap alert through `deploy/aspen/aspen-memwatch.sh`
+- **LM Studio model residency** (2026-11-10): pimlo loads and unloads the slow and escalation models itself
+  through LM Studio's REST API (`src/pimlo/lmstudio.py`: `GET /api/v1/models`, `POST /api/v1/models/load`,
+  `POST /api/v1/models/unload`). At startup (before the first turn) and on every `set_models`, it loads each
+  role's model that is not loaded yet, with the context length from its profile in
+  `src/pimlo/model_profiles/` (Bonsai 9B 32768, 27B 65536, gemma 16384, Ornith 8192), then unloads the models
+  it loaded that no role uses. A switch loads the new model first, hands it to the bot, waits for a running
+  turn to finish, and only then unloads the old one. It never loads a model that already has an instance (a
+  second load makes a duplicate instance named `<id>:2`), and never reloads a loaded model whose context
+  differs from its profile. It unloads only instances it loaded itself, recorded in
+  `<data_dir>/lmstudio_loaded.json` (apple: `~/.local/share/pimlo/lmstudio_loaded.json`), unless the
+  environment variable `PIMLO_LMSTUDIO_UNLOAD_UNKNOWN=1` is set (default off), which lets it unload any model
+  no role uses. A failed load logs `models_load_failed`; the bot keeps playing, and LM Studio loads the model
+  "just in time" (JIT) on the first request, the old path, whose latency shows. Every 60 s pimlo reads the
+  model list and logs `models_loaded` when the set of loaded instances changed. The load API has no
+  GPU-offload field (HTTP 400 `unrecognized_keys` for any unknown key), so full offload still comes only from
+  the per-model default config files on aspen; whether a REST load honours their `offloadRatio` is not verified.
+  Why: a JIT load unloads the previously JIT-loaded model (`unloadPreviousJITModelOnLoad`, on). With the slow
+  and escalation models both JIT-loaded, each escalation unloaded one and reloaded the other (next slow turn
+  32-35 s instead of 7.7 s), and a JIT load picks its own GPU offload (how is not known): Ornith got 12 GPU
+  layers while both Bonsai models were resident (40 tok/s, 7.6 s median turn) and all layers when loaded
+  explicitly with `--gpu max` next to gemma (76 tok/s, 2.6 s). The manual `lms load` commands in
+  `deploy/aspen/README.md` are now a fallback; the per-model default configs on aspen stay, because they are
+  the only source of full GPU offload. Check with `lms ps` (an explicit load shows no TTL) and llama-server's
+  `--n-gpu-layers` after a load (never print its full command line: it has `--api-key`). LM Studio logs no
+  line for a JIT unload. aspen's memory pressure and swap alert through `deploy/aspen/aspen-memwatch.sh`
   (`docs/measurements/2026-11-aspen-memory.md`).
 - **LM Studio logs** every request with the screenshot inline (~100 MB/day); pruned after 7 days by
   `deploy/aspen/com.bcraig.lmstudio-log-cleanup.plist`.
@@ -379,4 +396,4 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | What each press did on a screen | `src/pimlo/affordances.py`, `runs/<id>/affordances.json`, `docs/measurements/2026-11-affordances.md` |
 | Notebook belief vs screen evidence | `docs/measurements/2026-11-evidence-over-belief.md`, `docs/measurements/evidence_replay.py` |
 | Image scale, repeat presses | `docs/measurements/2026-11-move-and-see.md` |
-| Which models aspen keeps loaded, GPU offload, memory alerts | `deploy/aspen/README.md`, `docs/measurements/2026-11-aspen-memory.md` |
+| Which models aspen keeps loaded, GPU offload, memory alerts | `deploy/aspen/README.md`, `docs/measurements/2026-11-aspen-memory.md`, `src/pimlo/lmstudio.py` (loading), the admin Models card and `models_loaded` events |

@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from pimlo.model_profiles import PROFILE_DIR, load_profiles, request_settings
+from pimlo.model_profiles import PROFILE_DIR, load_config, load_profiles, request_settings
 
 
 def test_shipped_profiles_load_and_follow_the_file_name_rule():
@@ -53,3 +53,38 @@ def test_bad_profiles_raise(tmp_path, files, message):
         (tmp_path / name).write_text(text)
     with pytest.raises(ValueError, match=message):
         load_profiles(tmp_path)
+
+
+def test_load_must_be_an_object(tmp_path):
+    (tmp_path / "a.json").write_text('{"model": "a", "load": 3}')
+    with pytest.raises(ValueError, match="a.json: load must be an object"):
+        load_profiles(tmp_path)
+
+
+def test_unknown_load_key_is_refused(tmp_path):
+    (tmp_path / "a.json").write_text('{"model": "a", "load": {"context_length": 9, "gpu": 1}}')
+    with pytest.raises(ValueError, match=r"a.json: load may not set \['gpu'\]"):
+        load_profiles(tmp_path)
+
+
+def test_load_config_returns_the_load_object(tmp_path):
+    (tmp_path / "a.json").write_text('{"model": "a", "load": {"context_length": 9}}')
+    (tmp_path / "b.json").write_text('{"model": "b", "reasoning_off": {"temperature": 0.1}}')
+    assert load_config("a", tmp_path) == {"context_length": 9}
+    assert load_config("b", tmp_path) == {}
+    assert load_config("no-such-model", tmp_path) == {}
+    load_config("a", tmp_path)["context_length"] = 99
+    assert load_config("a", tmp_path) == {"context_length": 9}
+
+
+def test_shipped_load_settings():
+    assert load_config("ternary-bonsai-2-9b") == {"context_length": 32768}
+    assert load_config("ternary-bonsai-2-27b") == {"context_length": 65536}
+    assert load_config("google/gemma-4-26b-a4b-qat") == {"context_length": 16384}
+    assert load_config("ornith-1.5-35b-a3b") == {"context_length": 8192}
+
+
+@pytest.mark.parametrize("model", ["google/gemma-4-26b-a4b-qat", "ornith-1.5-35b-a3b"])
+def test_load_only_profiles_send_no_sampling(model):
+    assert request_settings(model, "on") == {}
+    assert request_settings(model, "off") == {}

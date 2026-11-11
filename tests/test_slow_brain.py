@@ -555,6 +555,37 @@ def test_cut_off_before_presses_reports_real_latency_and_tokens(tmp_path):
     assert d.latency_s == 16.2 and d.prompt_tokens == 3000 and d.completion_tokens == 1024
 
 
+def test_decision_carries_ttft_and_finish_reason_of_a_successful_call(tmp_path):
+    class Timed(StreamFake):
+        def complete_json(self, *a, **k):
+            r = super().complete_json(*a, **k)
+            return PlanResult(r.data, None, 1.0, 1, 1, None, ttft_s=0.25, finish_reason="stop")
+
+    d = SlowBrain(Timed(PRESS_REPLY), Settings(data_dir=tmp_path)).take_turn(inp(), False)
+    assert d.ttft_s == 0.25 and d.finish_reason == "stop"
+
+
+def test_cut_off_turn_carries_ttft_and_finish_length(tmp_path):
+    exc = ReplyCutOff("reply hit the 1024-token limit", 16.2, 3000, 1024, ttft_s=0.4)
+    fake = StreamFake('{"thought": "go", "presses": [{"butt', exc=exc)
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(), False)
+    assert d.ttft_s == 0.4 and d.finish_reason == "length"
+
+
+def test_cut_off_after_presses_carries_ttft_and_finish_length(tmp_path):
+    cut = PRESS_REPLY.index('"expect"')
+    exc = ReplyCutOff("reply hit the 1024-token limit", 16.2, 3000, 1024, ttft_s=0.4)
+    fake = StreamFake(PRESS_REPLY, exc=exc, cut=cut + len('"expect": "mo'))
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(on_presses=lambda p: None), False)
+    assert d.ttft_s == 0.4 and d.finish_reason == "length"
+
+
+def test_plain_planner_error_has_no_ttft_or_finish_reason(tmp_path):
+    fake = StreamFake('{"thought": "go", "presses": [{"butt', exc=PlannerError("timed out"))
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(), False)
+    assert d.ttft_s is None and d.finish_reason is None
+
+
 def test_plain_planner_error_keeps_zero_latency_and_no_tokens(tmp_path):
     fake = StreamFake('{"thought": "go", "presses": [{"butt', exc=PlannerError("timed out"))
     d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(), False)

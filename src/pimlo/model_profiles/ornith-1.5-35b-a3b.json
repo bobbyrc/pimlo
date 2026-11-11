@@ -1,0 +1,5 @@
+{
+  "model": "ornith-1.5-35b-a3b",
+  "notes": "Load settings only; no sampling, so requests get the server's defaults (PR #45). Context 8192 (docs/measurements/2026-11-aspen-memory.md, F2). Full GPU offload cannot be sent: LM Studio's load API has no offload field (HTTP 400 unrecognized_keys); it comes from the per-model default config on the server (deploy/aspen/README.md).",
+  "load": {"context_length": 8192}
+}

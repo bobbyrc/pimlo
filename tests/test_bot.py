@@ -310,6 +310,25 @@ def test_turn_gets_run_dir_and_turn_start_reports_screen_changed(tmp_path):
     assert isinstance(start["screen_changed"], bool)
 
 
+def test_turn_event_and_archive_carry_ttft_and_finish_reason(tmp_path):
+    class TimedBrain(FakeBrain):
+        def take_turn(self, inp, escalate):
+            d = super().take_turn(inp, escalate)
+            d.ttft_s, d.finish_reason = 0.75, "stop"
+            d.prompt = {"t": time.time(), "system": "SYS", "user": "USER TEXT"}
+            return d
+
+    bot = Bot(FakeEmu(), TimedBrain(), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn" in kinds(tmp_path))
+    wait_until(lambda: archived(tmp_path))
+    stop_join(bot, t)
+    turn = next(e for e in events(tmp_path) if e["kind"] == "turn")
+    assert turn["ttft_s"] == 0.75 and turn["finish_reason"] == "stop"
+    rec = archived(tmp_path)[0]
+    assert rec["ttft_s"] == 0.75 and rec["finish_reason"] == "stop"
+
+
 def test_turn_event_has_expect_and_notebook_ops(tmp_path):
     brain = TurnBrain([A])
     bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
