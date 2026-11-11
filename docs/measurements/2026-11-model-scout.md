@@ -1,34 +1,119 @@
-# A bigger model for aspen: shortlist (2026-11-10, phase 1: research only)
+# A bigger model for aspen (2026-11-10)
 
 The owner asked for "a bigger, smarter model that will run on aspen but not take too long", about 15 s a
-turn instead of the single digits of Ornith and gemma. Nothing was downloaded or loaded for this page; aspen
-was only read (`lms ls`, `lms ps`, `sysctl`, LM Studio's log). Turn times below are **estimates** built from
-speeds already measured on aspen plus public benchmarks; phase 2 measures them.
+turn instead of the single digits of Ornith and gemma. Phase 1 (sections 1-4) shortlisted models from public
+data and speeds already measured on aspen. Phase 2 (section 0, below) measured two of them on aspen with
+real archived turns while the owner's run was paused (22:27-23:05), and then restored aspen.
 
 ## Answer in short
 
 Roles: the **slow model** plays every turn; the **escalation model** takes over when the bot is stuck twice
 in a row and on operator-message turns.
 
-- **Recommendation: Qwen3.8-27B** (Qwen, dense 27B: every weight is used for every token; native vision;
-  August 2026), **as the escalation model with Ornith as the slow model**. It is already on aspen as a 4-bit
-  GGUF (llama.cpp's file format; 17.6 GB + 0.9 GB vision file), so the first measurement costs no download.
-  Its own card puts it far above the previous Qwen generation for screen-driving agent work:
+- **Recommendation: Qwen3.8-27B as the escalation model, in place of gemma, with Ornith staying as the slow
+  model.** Measured next to Ornith on 16 archived turns replayed spaced apart, the way escalations come: **14.0 s
+  median, 18.0 s p90**, every reply well-formed (section 0.2), no thinking. On back-to-back turns it was 12.4 s median, and alone
+  11.5 s. It was already on aspen (a 4-bit GGUF, llama.cpp's file format, 18.5 GB with its vision file), so
+  it needs no download.
+- **Why it beats the estimate:** LM Studio runs it with multi-token prediction (the model drafts 2-3 tokens
+  per pass and checks them in one go; 52-66% of drafts accepted), so it generates at **23 tok/s**, about twice
+  the 12 tok/s that phase 1 estimated from memory bandwidth without drafting. Reading the prompt (prefill) runs at about
+  300 tok/s, so time to first token is 5.6-7.6 s (median).
+- **Smarter, by its own card:** far above the previous Qwen generation on screen-driving agent tests:
   OSWorld-Verified 84.3 vs 63.9 for Qwen3.6-27B, AndroidWorld 81.9 vs 70.3, BabyVision 65.7 vs 28.9
-  (vendor-reported).
-- **Speed (estimated): about 14-20 s at today's median reply (about 120 tokens), 26-35 s at a 300-token
-  reply.** A dense 27B reads all its 4-bit weights (16-18 GB) for every generated token, so aspen's 307 GB/s
-  limits it to about 12-13 tok/s; that, not reading the prompt, is what breaks the 15 s budget on long
-  replies. Two things can pull it toward 15 s and both need measuring: the MLX build (Apple's own model
-  format and runtime; on aspen it uses the M5 GPU's matrix units to read the prompt faster) and the model's
-  built-in multi-token prediction (it drafts several tokens per pass).
-- **Memory fits for every pairing of one big model with one partner, not for three models.** Ornith +
-  Qwen3.8-27B is about 41 GB of weights against a 55.6 GB GPU cap (the most macOS lets the GPU hold);
-  Ornith + gemma + Qwen3.8-27B (about 57 GB) does not fit. So the big model **replaces** gemma as the
-  escalation model (or replaces Ornith as the slow model); it is not added as a third.
-- No clearly smarter model meets the budget in a usable form. The bigger mixture-of-experts models
-  (Qwen3.5-122B-A10B, GLM-4.6V 106B) would be fast enough, but only fit at about 2-3 bits per weight, alone
-  on the machine, and are an older generation that scores lower than Qwen3.8-27B on the agent benchmarks.
+  (vendor-reported). Play quality in pimlo was **not** measured: these runs check speed and reply validity,
+  not whether its moves are better.
+- **Runner-up: Gemma 4 31B (MLX, 18.4 GB, downloaded):** 15.1 s median / 17.7 s p90 on spaced turns next to
+  Ornith, 12.0 s back-to-back. It reads the prompt faster than Qwen on back-to-back turns (ttft 3.8 vs 5.6 s; spaced they are
+  even, 7.9 vs 7.6 s) but generates at 15 tok/s with no drafting,
+  and the pairing pushed macOS's memory compressor to 5.4 GB and swap up by 0.5 GB; Qwen's pairing left both
+  flat.
+- **Memory:** a big model fits with **one** partner, not two. Ornith + Qwen3.8-27B left 0.8-4 GB of RAM unused
+  with 43 GB wired and no swap growth; Ornith + gemma + a big model (about 57 GB of weights, summed, not loaded) does not fit the 55.6 GB
+  GPU cap (the most macOS lets the GPU hold).
+- **As the slow model** either big model would mean about 12 s turns, about 5 a minute instead of about 19
+  with Ornith; not recommended unless the owner wants fewer, better turns.
+- Two findings from the pause are in section 0.4: pimlo no longer owns the reloaded Ornith and gemma
+  instances, and `/status` reports `turn_in_flight: true` for the whole of a pause.
+
+## 0. Measurements (phase 2, 2026-11-10 22:27-23:05)
+
+### 0.1 Method
+
+Raw per-turn rows: `docs/measurements/2026-11-model-scout-runs.jsonl` (`run` names the run). `docs/measurements/model_scout_bench.py` replays archived turns from the live run's history
+(`pure-ornith-2h-bench-20261110-201030`, segment `turns-20261111-02.jsonl`, copied from apple's archive) and
+sends each through pimlo's own `PlannerClient.complete_json`, with the same system brief, user text, 3x
+gridded screenshot (`screen.grid_png`), reply schema (`slow_brain.schema`), 1,024-token cap and
+`reasoning_effort: "none"` as a live turn. Differences from live: the user text goes as one message (live
+splits it into sections), the new models have no sampling profile (LM Studio defaults; Ornith and gemma 26B used their profiles), and the prompts are
+ordinary turn prompts rather than stuck-escalation prompts (same size). "Back-to-back" replays 21 consecutive
+turns; "spaced" replays every 50th turn (17 turns), so the server cannot reuse the previous prompt, as for
+real escalations, which come minutes apart. The first turn of each run is a warm-up and is left out. Memory
+was read with `sysctl vm.swapusage`, `top` and `kern.memorystatus_vm_pressure_level` before and after each run
+(every 5 s during the first Qwen run). Calls were sequential; nothing else used aspen.
+
+Calibration: Ornith on the same replay took 3.39 s median against 2.59 s live (`2026-11-aspen-memory.md`),
+so the replay is about 0.8 s slower than live, probably from the single user message (less prompt reuse).
+
+### 0.2 Results
+
+All runs: 0 errors, every reply parsed as a JSON object with exactly the schema's top-level keys (the
+  script checks only that; LM Studio enforces the full schema as a grammar), 0 thinking characters, 0 replies
+  cut off at the token cap. The `run` field in the raw rows is the name of the `--out` file of that run.
+Latency is the whole model call as pimlo sees it; ttft is the time to the first streamed token.
+
+| Model | Partner loaded | Turns | Latency median / p90 | ttft median / p90 | Reply tokens (median) | Generation tok/s (median) |
+|---|---|---|---|---|---|---|
+| Ornith 35B-A3B (baseline) | none | back-to-back, 20 | 3.39 / 4.23 s | 1.55 / 2.11 s | 140 | 79.5 |
+| **Qwen3.8-27B GGUF** | Ornith | back-to-back, 20 | **12.42 / 16.25 s** | 5.63 / 8.68 s | 129 | 23.4 |
+| **Qwen3.8-27B GGUF** | Ornith | **spaced, 16** | **14.02 / 17.97 s** | 7.55 / 10.71 s | 143 | 23.8 |
+| Qwen3.8-27B GGUF | none | back-to-back, 20 | 11.52 / 15.74 s | 5.65 / 8.68 s | 134 | 23.3 |
+| Gemma 4 31B MLX | Ornith | back-to-back, 20 | 11.97 / 16.31 s | 3.77 / 9.12 s | 110 | 15.0 |
+| Gemma 4 31B MLX | Ornith | spaced, 16 | 15.12 / 17.72 s | 7.92 / 11.06 s | 111 | 14.9 |
+| Gemma 4 31B MLX | none | back-to-back, 20 | 11.58 / 15.82 s | 3.73 / 8.87 s | 108 | 15.0 |
+| gemma 4 26B-A4B (today's escalation) | Ornith | spaced, 16 | 3.11 / 3.88 s | 1.60 / 2.10 s | 114 | 76.0 |
+
+From LM Studio's log (Qwen3.8-27B): prefill 288-324 tok/s; spaced turns processed 1,644-3,424 fresh prompt
+tokens (median about 2,200), back-to-back turns about 1,530-1,600; draft acceptance 0.52-0.66, 2.6-3.0 tokens
+per drafting step. At a 300-token reply Qwen would take about 13 s to generate plus 6-8 s ttft, about
+19-21 s; Gemma 4 31B about 20 s plus 4-8 s.
+
+The Qwen3.8-27B MLX build was **not** downloaded: under the agreed rule it was needed only if the GGUF missed
+a 15 s median, and the GGUF met it (14.0 s spaced).
+
+### 0.3 Memory
+
+| Loaded | RAM used / wired / unused | Swap used | Compressor | Pressure level |
+|---|---|---|---|---|
+| Ornith alone (start) | 56 / 22 / 7.5 GB | 608 MB | 0.3 GB | 1 (normal) |
+| Ornith + Qwen3.8-27B | 59-63 / 43 / 0.8-4.0 GB | 584-592 MB, flat (54 samples in the first run) | 0.3 GB | 1 throughout |
+| Qwen3.8-27B alone | 51 / 18-23 / 12 GB | 584 MB | 0.2 GB | 1 |
+| Ornith + Gemma 4 31B | 60-63 / 39-43 / 0.6-3.9 GB | 584 → 1,069 MB | 1.3 → 5.4 GB | 1 |
+| Gemma 4 31B alone | 52 / 22 / 11 GB | 666 MB | 0.8 GB | 1 |
+| Restored: Ornith + gemma 26B | 59 / 38 / 4.4 GB | 514 MB | 0.5 GB | 1 |
+
+Loads with `lms load <model> --context-length 16384 --gpu max -y` took 5 s (Qwen GGUF) and 9 s (Gemma 4 31B).
+llama-server ran both GGUF models with all layers on the GPU (`--n-gpu-layers 999999`) and MTP drafting
+(`--spec-type draft-mtp`).
+
+### 0.4 State after the measurements, and two findings
+
+- **Restored** at 23:02-23:05: `ornith-1.5-35b-a3b` (context 8192, all layers on the GPU, MTP drafting:
+  "creating MTP draft context" in the log at 23:02:45; 79.3 tok/s in a 6-turn check, as before) and
+  `google/gemma-4-26b-a4b-qat` (context 16384); nothing else loaded; swap 514 MB. Gemma 4 31B MLX stays on
+  disk (18.4 GB).
+- **pimlo no longer owns the two loaded instances.** They were reloaded with `lms load`, so they are not in
+  apple's `~/.local/share/pimlo/lmstudio_loaded.json`. pimlo never loads a model that is already loaded, so
+  play is unaffected, but on a later model switch it will **not** unload them (it only unloads instances it
+  loaded itself) unless `PIMLO_LMSTUDIO_UNLOAD_UNKNOWN=1` is set. A pimlo restart does not change this. If a
+  switch should free their memory, unload them by hand first, or let pimlo load them again from scratch.
+- **`/status` shows `turn_in_flight: true` for the whole of a pause.** The pause came during a turn
+  (apple's `runs/pure-ornith-2h-bench-20261110-201030/events.jsonl`: `turn_start` at 22:26:47.29, `paused`
+  0.15 s later). While paused, `Bot.step` returns before it collects a
+  finished turn (`src/pimlo/bot.py`, the `if self._paused: return` before `_finish_turn`), so `_turn_future`
+  stays set and the flag stays true although aspen was idle (`lms ps`: both models IDLE). The flag cannot be
+  used to tell "the last turn has finished" during a pause; LM Studio's status can.
+
 
 ## Terms
 
@@ -51,7 +136,7 @@ in a row and on operator-message turns.
 - **MTP (multi-token prediction):** extra prediction heads trained with the model; the server drafts a few
   tokens ahead and checks them in one pass. Ornith already runs this way (`--spec-type draft-mtp`).
 
-## 1. Models already on aspen
+## 1. Models already on aspen (phase 1)
 
 `ssh aspen '~/.lmstudio/bin/lms ls --json'` (sizes are on-disk bytes; all list `vision: true`):
 
@@ -106,7 +191,7 @@ How the estimates are made:
 - **MTP:** if the 4-bit build carries the MTP heads and LM Studio uses them, assume 1.6x decode (guess;
   Ornith's gain from MTP was never measured).
 
-## 3. Shortlist
+## 3. Shortlist (phase 1 estimates)
 
 Turn time = prefill + vision encode + decode, model call only (pimlo adds about 0.6 s for the presses and
 the wait for the screen to settle). All estimates except the measured Bonsai figure.
@@ -165,35 +250,54 @@ Turn rate: escalations are rare (stuck twice in a row, and operator turns), so a
 little. As the slow model, a 20 s turn would mean about 3 turns a minute instead of about 19 with Ornith
 (`2026-11-aspen-memory.md`: about 190 per 10 minutes).
 
-## 5. Phase 2 plan (needs approval; measure only while the owner's run is paused or finished)
+## 5. Phase 1 estimate vs phase 2 measurement
 
-1. Qwen3.8-27B GGUF (already on aspen): load with full GPU offload and context 16,384 next to Ornith, replay
-   about 20 real turns from `last_prompt.json` and history-archive prompts with pimlo's schema and
-   `reasoning_effort: "none"`; record prefill and decode from the LM Studio log, whole-call latency, thinking
-   tokens, schema validity, and whether llama.cpp starts with MTP drafting.
-2. If the GGUF misses 15 s at the median reply: download `lmstudio-community/Qwen3.8-27B-MLX-4bit` (~16 GB)
-   and repeat, to measure the `nax` prefill.
-3. Optionally Gemma 4 31B MLX the same way.
-4. Each kept model needs a profile in `src/pimlo/model_profiles/` (context length, sampling); not part of
-   this docs-only stream.
+| Model, partner Ornith | Estimated (120-token reply) | Measured, spaced turns (median reply 111-143) | What the estimate got wrong |
+|---|---|---|---|
+| Qwen3.8-27B GGUF | ~20 s (~17 s with MTP) | 14.0 s | MTP doubled generation (23 tok/s, not 12); fewer fresh prompt tokens (about 2,200, not 3,300); prefill 300 tok/s, not 336 |
+| Gemma 4 31B MLX | ~12-18 s | 15.1 s | generation 15 tok/s, slightly above the 11-12 estimate |
+
+## Next steps (not done in this stream)
+
+1. Add a profile `src/pimlo/model_profiles/qwen3.8-27b.json`: `load.context_length` 16384, and the
+   non-thinking sampling Qwen recommends for this family (the Bonsai 2 profiles already use temperature 0.7,
+   top_p 0.8, top_k 20, presence_penalty 1.5). These runs used LM Studio's default sampling.
+2. Switch the escalation model to `qwen3.8-27b` on the admin page; pimlo then loads it and unloads gemma, but
+   only if pimlo owns gemma's instance (section 0.4).
+3. Judge play quality on a live run (escalated turns that get the bot unstuck), which these replays do not
+   measure.
 
 ## Not checked / caveats
 
-- Every turn time above is an estimate; none of the shortlisted models except Bonsai 27B has run a pimlo turn.
-- MLX `nax` prefill for a dense 27B on the M5 Pro was not found in any public source; 500-800 tok/s is a guess.
-- Whether unsloth's UD-Q4_K_XL GGUF carries Qwen3.8's MTP heads, and whether LM Studio's MLX runtime uses
-  them, is not known (an MLX draft model `mlx-community/Qwen3.8-27B-MTP-4bit` exists).
+- Play quality was not measured; only speed, top-level reply keys and thinking.
+- Memory readings were taken by hand with the commands in 0.1 and copied into 0.3; they are not in the raw rows.
+- The replays used ordinary turn prompts, not stuck-escalation or operator prompts (same size), the user text
+  as one message, and default sampling for the new models; the Ornith calibration says the replay is about
+  0.8 s slower than live.
+- Spaced runs had 16 turns after the warm-up (the coordinator asked for at least 15); p90 from 16 values is the
+  second-largest value.
+- Phase 1 estimates (sections 2-4) are kept as written for comparison; section 0 supersedes them.
+- MLX `nax` prefill for a dense 27B was not measured (the Qwen MLX build was not downloaded). Gemma 4 31B's
+  MLX ttft (3.7 s back-to-back) suggests it is faster than llama.cpp's 300 tok/s.
 - Most public speed figures came from search snippets and community pages, not fetched primary sources.
   The Qwen3.8-27B and Gemma 4 31B benchmark numbers were read from their Hugging Face cards; they are
   vendor-reported and none is a game benchmark.
-- Download sizes for Gemma 4 31B MLX (17.5-20 GB) and Qwen3.5-122B-A10B low-bit GGUFs were not verified.
+- Download size for Qwen3.5-122B-A10B low-bit GGUFs was not verified.
 
 ## Commands
 
 ```sh
 ssh aspen '~/.lmstudio/bin/lms ls --json'                     # downloaded models, format, quant, vision
 ssh aspen '~/.lmstudio/bin/lms ps'                            # loaded models
-ssh aspen 'ls -la ~/.lmstudio/models/unsloth/*/'              # qwen3.8-27b file sizes
 ssh aspen 'cat ~/.lmstudio/.internal/backend-preferences-v1.json'   # selected runtimes
-ssh aspen 'f=$(ls -t ~/.lmstudio/server-logs/2026-11/*.log | head -1); grep -h "prompt eval time" "$f" | tail'
+ssh aspen 'f=$(ls -t ~/.lmstudio/server-logs/2026-11/*.log | head -1); grep -h -E "prompt eval time|draft acceptance" "$f" | tail'
+
+# phase 2 (only while the run is paused): load a candidate, then replay archived turns
+ssh aspen '~/.lmstudio/bin/lms load qwen3.8-27b --context-length 16384 --gpu max -y'
+scp apple:/Volumes/Data/pimlo/history/pure-ornith-2h-bench-20261110-201030/turns-20261111-02.jsonl.gz HIST/
+uv run python docs/measurements/model_scout_bench.py HIST --segment turns-20261111-02.jsonl \
+    --model qwen3.8-27b --n 21 --skip 100 --out r1.jsonl                 # back-to-back
+uv run python docs/measurements/model_scout_bench.py HIST --segment turns-20261111-02.jsonl \
+    --model qwen3.8-27b --n 17 --skip 5 --stride 50 --out r1b.jsonl      # spaced, like escalations
+uv run python docs/measurements/model_scout_bench.py --summary r1.jsonl
 ```
