@@ -87,6 +87,8 @@ class Service:
 
     def command(self, name: str, **args) -> None:
         if name == "set_models" and self.models is not None:
+            if self.bot.status().get("stopping"):  # the process is exiting: the switch worker would never apply it
+                raise admin.Unavailable("pimlo is stopping (a restart or run switch is under way); try again in a few seconds")
             self._switches.put(dict(args))
             with self._switch_lock:
                 if self._switch_worker is None:

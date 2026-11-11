@@ -624,6 +624,20 @@ def test_a_command_for_a_stopped_bot_is_refused(tmp_path):
         svc.command("pause")
 
 
+def test_a_model_switch_for_a_stopping_bot_is_refused(tmp_path):
+    class StoppingBot(FakeBot):
+        def status(self):
+            return {**super().status(), "stopping": True}
+
+    with StubLMStudio(catalog=["a", "b", "c"]) as stub:
+        bot = StoppingBot(stub)
+        svc, models = _switch_svc(tmp_path, stub, bot)
+        with pytest.raises(admin.Unavailable, match="stopping"):
+            svc.command("set_models", slow="c")
+        assert svc._switches.empty()
+        assert bot.applied_at is None
+
+
 def test_quick_switches_run_one_at_a_time_in_arrival_order(tmp_path):
     with StubLMStudio(catalog=["a", "b", "c", "d"]) as stub:
         bot = FakeBot(stub)
