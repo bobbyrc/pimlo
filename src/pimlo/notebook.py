@@ -462,7 +462,8 @@ class Notebook:
             for n, ps in self.routines.items():
                 lines.append(f"{n}: " + ", ".join(describe(p) for p in ps))
         if self.named:
-            lines.append("Named values: " + ", ".join(f"{n}=0x{a:04X}" for n, a in self.named.items()))
+            width = self.platform.address_digits if self.platform is not None else 4  # a test notebook without a platform
+            lines.append("Named values: " + ", ".join(f"{n}=0x{a:0{width}X}" for n, a in self.named.items()))
         if self.fast:
             lines.append(f"Fast question: {self.fast.question} " + json.dumps(self.fast.options))
         return "\n".join(lines)

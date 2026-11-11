@@ -48,9 +48,13 @@ from pimlo.affordances import (
     prompt_line_untried_first,
 )
 from pimlo.config import load_settings
-from pimlo.notebook import BUTTONS, named_buttons
+from pimlo.notebook import named_buttons
 from pimlo.planner_client import PlannerClient, PlannerError
-from pimlo.slow_brain import SCHEMA
+from pimlo.slow_brain import schema
+
+from pimlo.platform import Platform
+# The replayed runs played a Game Boy game: its core's buttons (old prompt order), frame rate, screen and readable memory.
+GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 59.7275, 160, 144, ((0xC000, 0x2000), (0xFF80, 0x7F)))
 
 AFF_PREFIX = "On this screen before (what each set of presses you sent from here led to, this run): "
 AFF_RE = re.compile(r"On this screen before \(what each set of presses you sent from here led to, this run\): "
@@ -122,7 +126,7 @@ def mark_lines(para: str, failed: dict[str, int]) -> tuple[str, list[str]]:
         m = ENTRY_RE.match(line)
         hit = [b for b in named_buttons(entry_text(m.group(3))) if b in failed] if m else []
         if hit:
-            b = max(hit, key=lambda x: failed[x])  # ties: first in BUTTONS order
+            b = max(hit, key=lambda x: failed[x])  # ties: first in GB.buttons order
             line += " " + prompts.fill(MARK_TEMPLATE, {"button": b, "count": str(failed[b])})
             ids.append(m.group(1))
         out.append(line)
@@ -154,7 +158,7 @@ def analyze(rec: dict) -> Case | None:
     if stats is None:
         return None
     untried = [] if m.group(2) == "none" else m.group(2).split(", ")
-    failed = contradicted(stats, BUTTONS)
+    failed = contradicted(stats, GB.buttons)
     if not failed:
         return None
     _, marked = mark_lines(paras[i_nb], failed)
@@ -182,8 +186,8 @@ def variant_paras(case: Case, v: str) -> list[str]:
     if v == "b":
         paras[case.i_nb], _ = mark_lines(paras[case.i_nb], case.failed)
     elif v == "c":
-        pressed = set(BUTTONS) - set(case.untried)
-        line = prompt_line_untried_first(case.stats, BUTTONS, AFF_TEMPLATE, pressed=pressed)
+        pressed = set(GB.buttons) - set(case.untried)
+        line = prompt_line_untried_first(case.stats, GB.buttons, AFF_TEMPLATE, pressed=pressed)
         assert line is not None  # stats is never empty for an eligible case
         paras[case.j_aff] = line
     return paras
@@ -328,8 +332,8 @@ def cmd_run(args, p: argparse.ArgumentParser) -> None:
         try:
             res = client.complete_json(variant_system(case, v),
                                        sections_of(variant_paras(case, v), case.i_nb),
-                                       screen.grid_png(decode_frame(case.frame_png)),
-                                       SCHEMA, reasoning="off")
+                                       screen.grid_png(decode_frame(case.frame_png), every=GB.grid_px),
+                                       schema(GB.buttons), reasoning="off")
         except PlannerError as e:
             row["error"] = str(e)
         else:

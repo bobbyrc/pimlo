@@ -17,9 +17,14 @@ from collections import Counter
 from pathlib import Path
 
 from pimlo.config import load_settings
-from pimlo.notebook import BUTTONS, Notebook
+from pimlo.notebook import Notebook
 from pimlo.planner_client import PlannerClient, PlannerError
-from pimlo.slow_brain import SCHEMA, SYSTEM, _PressWatcher, parse
+from pimlo.brief import player_brief
+from pimlo.slow_brain import _PressWatcher, parse, schema
+
+from pimlo.platform import Platform
+# The replayed runs played a Game Boy game: its core's buttons (old prompt order), frame rate, screen and readable memory.
+GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 59.7275, 160, 144, ((0xC000, 0x2000), (0xFF80, 0x7F)))
 
 APPLE_EVENTS = ".local/share/pimlo/runs/$(cat .local/share/pimlo/runs/current)/events.jsonl"
 GUARD_FACTOR = 2.0
@@ -107,17 +112,17 @@ def call_once(client: PlannerClient, arm: str, i: int, text: str, png: bytes) ->
     handed: list[float] = []  # filled once, when arm B's press array completes
     watcher = None
     if arm == "B":
-        watcher = _PressWatcher(Notebook(), lambda _presses: handed.append(time.monotonic() - t0))
+        watcher = _PressWatcher(Notebook(platform=GB), GB, lambda _presses: handed.append(time.monotonic() - t0))
     try:
         if arm == "B":
-            res = client.complete_json(SYSTEM, split_sections(text), png, SCHEMA,
+            res = client.complete_json(player_brief(GB), split_sections(text), png, schema(GB.buttons),
                                        reasoning="off", on_partial=watcher.feed)
         else:
-            res = client.complete_json(SYSTEM, text, png, SCHEMA, reasoning="off")
+            res = client.complete_json(player_brief(GB), text, png, schema(GB.buttons), reasoning="off")
     except PlannerError as e:
         rec["error"] = str(e)
         return rec
-    d = parse(res.data, Notebook(), BUTTONS)
+    d = parse(res.data, Notebook(platform=GB), GB)
     rec |= {"ok": True, "presses": len(d.presses), "problems": d.problems,
             "latency_s": res.latency_s, "presses_at_s": handed[0] if handed else None,
             "prompt_tokens": res.prompt_tokens, "completion_tokens": res.completion_tokens,

@@ -42,7 +42,11 @@ from pimlo import brief, prompts, replay, screen
 from pimlo.config import load_settings
 from pimlo.notebook import TOPIC, _topic_similarity
 from pimlo.planner_client import PlannerClient, PlannerError
-from pimlo.slow_brain import SCHEMA
+from pimlo.slow_brain import schema
+
+from pimlo.platform import Platform
+# The replayed runs played a Game Boy game: its core's buttons (old prompt order), frame rate, screen and readable memory.
+GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 59.7275, 160, 144, ((0xC000, 0x2000), (0xFF80, 0x7F)))
 
 # A copy of the old-name map in pimlo.progress: runs written before the look -> turn rename.
 OLD_KINDS = {"look_start": "turn_start", "look": "turn", "look_failed": "turn_failed",
@@ -240,7 +244,7 @@ def dry_run(args, rec: dict, user_a: str, user_b: str, idx: int, reminder: str, 
 def run_calls(args, system: str, user_a: str, user_b: str, frame: np.ndarray) -> None:
     s = load_settings()
     client = PlannerClient(s.planner_url, args.model, s.bonsai_server_api_key, s.planner_timeout_s)
-    png = screen.grid_png(frame)
+    png = screen.grid_png(frame, every=GB.grid_px)
     args.log.parent.mkdir(parents=True, exist_ok=True)
     total = 2 * args.n
     results = []
@@ -251,7 +255,7 @@ def run_calls(args, system: str, user_a: str, user_b: str, frame: np.ndarray) ->
                  "latency_s": None, "classification": None, "thought": None,
                  "presses": None, "error": None}
         try:
-            res = client.complete_json(system, user, png, SCHEMA, reasoning="off")
+            res = client.complete_json(system, user, png, schema(GB.buttons), reasoning="off")
             entry.update(latency_s=res.latency_s, thought=res.data.get("thought"),
                          presses=res.data.get("presses"),
                          classification=classify(res.data.get("presses")))

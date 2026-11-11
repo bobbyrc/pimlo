@@ -22,12 +22,15 @@ import numpy as np
 from PIL import Image
 
 from pimlo import motion, prompts
-from pimlo.bot import SETTLE_FRAMES
-from pimlo.buttons import REPEAT_SETTLE, Press, describe, shown
+from pimlo.buttons import Press, describe, shown
 from pimlo.config import load_settings
 from pimlo.emulator import RetroEmulator
 from pimlo.games.pokemon_red import INTEGRATION_DIR
-from pimlo.motion import CELL_PX, Move
+from pimlo.motion import Move
+
+from pimlo.platform import Platform
+# The replayed runs played a Game Boy game: its core's buttons (old prompt order), frame rate, screen and readable memory.
+GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 59.7275, 160, 144, ((0xC000, 0x2000), (0xFF80, 0x7F)))
 
 DIRS = ("UP", "DOWN", "LEFT", "RIGHT")
 BUTTON_WEIGHTS = {"UP": 0.18, "DOWN": 0.18, "LEFT": 0.18, "RIGHT": 0.18, "A": 0.12, "B": 0.08, "START": 0.04}
@@ -52,7 +55,7 @@ def read_records(path: Path):
         print(f"{path}: skipped {bad} unparseable line(s)", file=sys.stderr)
 
 
-def load_plans(paths: list[Path], valid_buttons: tuple[str, ...]) -> list[list[Press]]:
+def load_plans(paths: list[Path], platform: Platform) -> list[list[Press]]:
     plans = []
     for path in paths:
         for rec in read_records(path):
@@ -64,7 +67,7 @@ def load_plans(paths: list[Path], valid_buttons: tuple[str, ...]) -> list[list[P
                 try:
                     press = Press(frozenset(p["buttons"]), int(p.get("hold", 8)), int(p.get("wait", 4)),
                                   int(p.get("repeat", 1)))
-                    press.validate(valid_buttons)
+                    press.validate(platform)
                 except (KeyError, TypeError, ValueError):
                     continue
                 presses.append(press)
@@ -111,7 +114,7 @@ class Stepper:
             for _ in range(p.wait):
                 self.step()
             if p.repeat > 1:
-                for _ in range(REPEAT_SETTLE):
+                for _ in range(GB.repeat_settle):
                     self.step()
 
     def turn(self, plan: list[Press]) -> None:
@@ -119,7 +122,7 @@ class Stepper:
         self.feed_s = 0.0
         for p in plan:
             self.press(p)
-        for _ in range(SETTLE_FRAMES):
+        for _ in range(GB.settle_frames):
             self.step()
 
 
@@ -139,7 +142,7 @@ def emulate(args: argparse.Namespace) -> None:
         return r
 
     try:
-        plans = load_plans(args.answers, emu.buttons)
+        plans = load_plans(args.answers, GB)
         print(f"loaded {len(plans)} real press plans from {len(args.answers)} file(s)")
         rng = random.Random(args.seed)
         motion.frame_shift = spy
@@ -189,7 +192,7 @@ def emulate(args: argparse.Namespace) -> None:
                         stacked.append(
                             f"t={turn} truth({sg(tdx)},{sg(tdy)}) map {truth1[0]} | "
                             f"plan {'; '.join(row['plan'])} | "
-                            f"{motion.prompt_line(odo.summary(), texts)}")
+                            f"{motion.prompt_line(odo.summary(), texts, GB.grid_px)}")
                     truth0 = truth1
     finally:
         motion.frame_shift = orig
@@ -212,7 +215,7 @@ def category(r: dict) -> str:
 
 
 def cells(dx: int, dy: int) -> tuple[int, int]:
-    return round(dx / CELL_PX), round(dy / CELL_PX)
+    return round(dx / GB.grid_px), round(dy / GB.grid_px)
 
 
 def sign(v: int) -> int:
@@ -257,7 +260,7 @@ def report(rows: list[dict]) -> None:
             rates.append(pct(exact, len(group)))
         print(f"    map {m}: {len(group)} | B {rates[0]} | A {rates[1]}")
     truth_steps = sum(abs(truth_cells(r)[0]) + abs(truth_cells(r)[1]) for r in moved)
-    walked_cells = sum(r["b_walked"] for r in moved) / CELL_PX
+    walked_cells = sum(r["b_walked"] for r in moved) / GB.grid_px
     print(f"  steps: truth {truth_steps} cells vs B walked {walked_cells:.1f} cells")
 
     for c in ("still_dir", "still_btn"):
@@ -360,7 +363,7 @@ def archive(args: argparse.Namespace) -> None:
             shares["nonzero"] += 1
         odo.add(m, None)
         if i <= args.show:
-            print(f"t={i} presses={press_labels(frames[i - 1][0])} | {motion.prompt_line(odo.summary(), texts)}")
+            print(f"t={i} presses={press_labels(frames[i - 1][0])} | {motion.prompt_line(odo.summary(), texts, GB.grid_px)}")
 
     n = max(len(frames) - 1, 0)
     print(f"\npairs: {n}")

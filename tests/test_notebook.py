@@ -185,6 +185,15 @@ def test_named_bounded_to_24_oldest_dropped():
     assert len(n.named) == 24 and "n0" not in n.named and "n24" in n.named
 
 
+def test_named_values_use_platform_address_width():
+    n = Notebook(platform=WIDE)
+    assert n.apply([{"op": "name", "name": "x", "address": "FF0010"}], 1.0) == []
+    assert "Named values: x=0xFF0010" in n.render()
+    g = Notebook(platform=GB)
+    assert g.apply([{"op": "name", "name": "y", "address": "C000"}], 1.0) == []
+    assert "y=0xC000" in g.render()
+
+
 def test_goal_truncated_to_200():
     n = Notebook(platform=GB)
     n.apply([{"op": "goal", "text": "g" * 300}], 1.0)
