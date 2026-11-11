@@ -81,7 +81,7 @@ def test_shipped_load_settings():
     assert load_config("ternary-bonsai-2-9b") == {"context_length": 32768}
     assert load_config("ternary-bonsai-2-27b") == {"context_length": 65536}
     assert load_config("google/gemma-4-26b-a4b-qat") == {"context_length": 16384}
-    assert load_config("ornith-1.5-35b-a3b") == {"context_length": 8192}
+    assert load_config("ornith-1.5-35b-a3b") == {"context_length": 16384}
     assert load_config("qwen3.8-27b") == {"context_length": 16384}
 
 

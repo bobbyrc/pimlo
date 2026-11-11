@@ -43,6 +43,7 @@ KEEP_SNAPSHOTS = 3
 EVENTS_MAX_BYTES = 50_000_000
 BACKOFF_START_S, BACKOFF_MAX_S = 5.0, 60.0
 OPERATOR_FILE, OPERATOR_LOAD = "operator.jsonl", 50  # the operator chat log, and how much of it is loaded
+PAUSED_FILE = "paused"  # present while the owner has paused this run; a restart starts paused
 CHAT_MAX_CHARS = 1000
 MAX_PENDING, MAX_PER_TURN, MAX_CARRIES = 20, 5, 3  # operator queue: total, per turn, failed turns before history
 
@@ -88,7 +89,7 @@ class Bot:
         self.stuck = stuck or StuckFlag()
         self.frame_sink = frame_sink
         self._cmds: queue.SimpleQueue = queue.SimpleQueue()
-        self._paused = False
+        self._paused = (self.run_dir / PAUSED_FILE).exists()
         self._turn_now = False
         self._started_t = time.time()
         self._stop = threading.Event()
@@ -161,6 +162,8 @@ class Bot:
             self._started = True
             self.loop.start()
             self._resume()
+            if self._paused:  # paused before a restart: stay paused, and say so in the event log
+                self._event("paused")
             last_snapshot_t = self._now()
             while not self._stop.is_set():
                 obs = self.loop.latest()
@@ -268,6 +271,8 @@ class Bot:
             self._sink(obs.frame)
         self._apply_commands()
         if self._paused:
+            if self._turn_future is not None and self._turn_future.done():
+                self._finish_turn(obs)  # discarded: the pause set _discard_turn, and no presses run
             return
         if self.stuck.tripped():
             self._stuck_pending = True
@@ -369,7 +374,9 @@ class Bot:
             self._discard_turn = self._turn_future is not None
             self.loop.clear_queue()
             self._event("paused")
+            (self.run_dir / PAUSED_FILE).write_text("")
         elif name == "resume":
+            (self.run_dir / PAUSED_FILE).unlink(missing_ok=True)
             self._paused = False
             self._event("resumed_play")
         elif name == "turn_now":
