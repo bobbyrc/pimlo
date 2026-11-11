@@ -7,12 +7,13 @@ import numpy as np
 import pytest
 
 from pimlo import prompts
-from pimlo.brief import player_brief, without_button_labels_note, without_game_facts, without_movement_summary, without_show_removed
+from pimlo.brief import player_brief, without_button_labels_note, without_game_facts, without_movement_summary, without_press_outcomes, without_show_removed
 from pimlo.config import Settings
 from pimlo.notebook import Notebook, readable
 from pimlo.platform import Platform
 from pimlo.planner_client import PlanResult
-from pimlo.slow_brain import TurnInput, SlowBrain, Turn, build_prompt
+from pimlo import run_settings
+from pimlo.slow_brain import TurnInput, SlowBrain, Turn, build_prompt, build_sections
 
 GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 59.7275, 160, 144,
               ((0xC000, 0x2000), (0xFF80, 0x7F)))
@@ -73,9 +74,52 @@ class Recorder:
 
 def test_prompts_match_golden():
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
-    assert without_show_removed(without_game_facts(without_button_labels_note(without_movement_summary(player_brief(GB))))) == golden["system"]  # the default turn sends this
+    assert without_press_outcomes(without_show_removed(without_game_facts(without_button_labels_note(without_movement_summary(player_brief(GB)))))) == golden["system"]  # the default turn sends this
     for name, inp in _rich_inputs().items():
         assert build_prompt(inp)[0] == golden["user"][name], name
+
+
+def _sections_text(inp, **kw) -> str:
+    return "\n\n".join(build_sections(inp, **kw))
+
+
+def test_press_outcomes_mark_each_press_when_on():
+    inp = _inp(recent_turns=[Turn("t", ["C", "Y", "START"], "e", True, [], press_outcomes=(True, False, True))])
+    assert "- pressed: C (changed), Y (no change), START (changed) |" in _sections_text(inp, press_outcomes=True)
+
+
+def test_press_outcomes_off_leaves_the_line_unchanged():
+    known = _inp(recent_turns=[Turn("t", ["C", "Y", "START"], "e", True, [], press_outcomes=(True, False, True))])
+    unknown = _inp(recent_turns=[Turn("t", ["C", "Y", "START"], "e", True, [], press_outcomes=None)])
+    off = _sections_text(known, press_outcomes=False)
+    assert off == _sections_text(unknown, press_outcomes=True)
+    assert off == _sections_text(known)
+    assert "- pressed: C, Y, START |" in off
+
+
+def test_press_outcomes_length_mismatch_is_shown_unmarked():
+    inp = _inp(recent_turns=[Turn("t", ["C", "Y", "START"], "e", True, [], press_outcomes=(True,))])
+    assert "- pressed: C, Y, START |" in _sections_text(inp, press_outcomes=True)
+
+
+def test_press_outcomes_with_repeat_note():
+    inp = _inp(recent_turns=[Turn("t", ["RIGHT x8"], "e", True, [], repeats=("RIGHT x8 ran 3 of 8: x",),
+                                  press_outcomes=(True,))])
+    assert "- pressed: RIGHT x8 (changed) (RIGHT x8 ran 3 of 8: x) |" in _sections_text(inp, press_outcomes=True)
+
+
+def test_press_outcomes_brief_sentence_only_when_on(tmp_path):
+    golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    sentence = 'each press is marked "(changed)" or "(no change)"'
+    rec = Recorder()
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_inp(run_dir=run_dir), False)
+    assert sentence not in rec.calls[-1][1]
+    assert rec.calls[-1][1] == golden["system"]
+    run_settings.save(run_dir, "press_outcomes", True)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_inp(run_dir=run_dir), False)
+    assert sentence in rec.calls[-1][1]
 
 
 def test_turn_without_overrides_sends_golden_system_and_user(tmp_path):
@@ -169,8 +213,8 @@ def test_broken_overrides_fall_back_and_are_reported(tmp_path):
     (d / "player_brief.txt").write_text("B {buttons} only", encoding="utf-8")
     rec = Recorder()
     decision = SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_inp(stuck=True), False)
-    assert rec.calls[0][1] == without_show_removed(without_game_facts(without_button_labels_note(without_movement_summary(
-        player_brief(GB, prompts.defaults()["player_brief"])))))  # switch off by default
+    assert rec.calls[0][1] == without_press_outcomes(without_show_removed(without_game_facts(without_button_labels_note(
+        without_movement_summary(player_brief(GB, prompts.defaults()["player_brief"]))))))  # switch off by default
     assert "You seem stuck: what you have been doing is not working." in rec.calls[0][2]
     notes = " ".join(decision.problems)
     assert "turn_stuck" in notes and "player_brief" in notes

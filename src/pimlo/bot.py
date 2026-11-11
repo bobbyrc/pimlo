@@ -104,6 +104,8 @@ class Bot:
         self._turn_escalated = False
         self._early: queue.SimpleQueue | None = None  # presses a running turn hands over before its reply ends
         self._early_started = False  # the running turn's early presses are already in the queue
+        self._early_batch: int | None = None  # batch id of the presses a running turn started early (GameLoop.submit)
+        self._outcomes_for: int | None = None  # batch id of the newest recorded turn's presses, until its press outcomes are filled in
         self._discard_turn = False  # a turn that was in flight at pause is dropped when it finishes
         self._last_turn_t = -1e18
         self._idle_from: int | None = None  # obs.frame_no when the press queue was first seen empty
@@ -481,7 +483,7 @@ class Bot:
             if self._early_started or self._discard_turn or self._paused or not presses:
                 continue
             self.loop.clear_queue()  # the answer replaces whatever was queued from an older screen
-            self.loop.submit(self._repeat_allowed(presses), "slow")
+            self._early_batch = self.loop.submit(self._repeat_allowed(presses), "slow")
             self._idle_from = None
             self._early_started = True
 
@@ -517,6 +519,7 @@ class Bot:
         escalate = stuck_escalate or bool(new)  # operator turns get the stronger model too
         self._turn_escalated = escalate
         self._early, self._early_started = queue.SimpleQueue(), False
+        self._early_batch = None
         if escalate:
             self._event("escalate", **({"reason": "operator"} if new else {}))
         s = getattr(self.slow_brain, "settings", None)
@@ -531,8 +534,16 @@ class Bot:
             except OSError as e:
                 self._event_quiet("affordances_save_failed", error=repr(e))
         self._aff_prev, self._aff_labels = fp, []
+        press_outcomes = None  # the previous turn's presses: did the screen change over each one (run setting press_outcomes)
+        if self._outcomes_for is not None:
+            got = tuple(changed for batch, changed in self.loop.outcome_log() if batch == self._outcomes_for)
+            if self._turns and len(got) == len(self._turns[-1].buttons):
+                press_outcomes = got
+                self._turns[-1] = dataclasses.replace(self._turns[-1], press_outcomes=got)
+            self._outcomes_for = None
         self._event("turn_start", model=model, escalated=escalate, screen_changed=screen_changed,
-                    screen_new=visit.new, screen_seen=visit.seen_before)
+                    screen_new=visit.new, screen_seen=visit.seen_before,
+                    press_outcomes=None if press_outcomes is None else list(press_outcomes))
         try:
             png = self.run_dir / "turn.png"
             tmp = png.with_name("turn.tmp.png")
@@ -603,6 +614,7 @@ class Bot:
     def _finish_turn(self, obs) -> None:
         fut, self._turn_future = self._turn_future, None
         early_started, self._early, self._early_started = self._early_started, None, False
+        early_batch, self._early_batch = self._early_batch, None
         inflight, self._operator_inflight = self._operator_inflight, []
         if self._discard_turn:  # paused while this turn ran: its presses describe an old screen
             self._discard_turn = False
@@ -638,15 +650,17 @@ class Bot:
         self._feedback = d.problems + errors + self._feedback  # plus fast-loop problems that arrived while the turn ran
         self._reads = d.reads
         d.presses = self._repeat_allowed(d.presses)  # before the submit and the labels, so both match what runs
+        batch = early_batch if early_started else None
         if d.presses and not early_started:
             self.loop.clear_queue()  # the answer replaces whatever was queued from an older screen
-            self.loop.submit(d.presses, "slow")
+            batch = self.loop.submit(d.presses, "slow")
             self._idle_from = None
         self._handed_back = False
         buttons = [shown(p) for p in d.presses]
         notebook_ops = [describe_op(o) for o in d.ops]
         applied = [s for s, ok in zip(notebook_ops, self.notebook.last_applied) if ok]  # refused ops shown back got copied forward
         self._turns.append(Turn(d.thought, buttons, d.expect, None, applied, self.notebook.goal or ""))
+        self._outcomes_for = batch  # filled in at the next turn start
         self.stuck.on_turn(self.notebook.goal or "")
         if inflight:  # delivered: after a restart, operator lines up to this time are no longer pending
             self._append_chat_line({"t": time.time(), "from": "delivered", "upto": max(e["t"] for e in inflight)})

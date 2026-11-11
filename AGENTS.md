@@ -44,8 +44,8 @@ disagree, the spec wins and this file should be fixed.
    goal was set, measured from frames by phase correlation; approved 2026-11-10 under the owner's
    overnight mandate, run setting `movement_summary`, default off, for owner review). Anything else
    that helps the bot needs the owner's approval.
-   **Owner review required (built default off, 2026-11-10):** the button-labels brief sentence
-   (`button_labels_note`).
+   **Owner review required (built default off):** the button-labels brief sentence
+   (`button_labels_note`, 2026-11-10) and per-press outcomes in the recent turns (`press_outcomes`, 2026-11-11).
    **The harness never issues inputs (owner ruling 2026-11-10):** the model presses every button.
    `forced_explore` was deleted 2026-11-10. **Game facts** (rule 1's carve-out, 2026-11-10) are
    approved, per-fact switches `facts_*` (location, player marker, entities, counters, dwell, names),
@@ -116,7 +116,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - **`turn` fields:** `thought, buttons, expect, notebook_ops, goal, model, latency_s, ttft_s, finish_reason, problems`.
     `ttft_s` is the seconds until the first streamed token (a model load shows as a spike there), and
     `finish_reason` is the server's reason for ending the reply (`stop`, `length`); both are null when unknown.
-  - **`turn_start` fields:** `model, escalated, screen_changed` (whether the screen changed since the previous turn), `screen_new` (this turn's screen was never seen before), `screen_seen` (times it was seen before).
+  - **`turn_start` fields:** `model, escalated, screen_changed` (whether the screen changed since the previous turn), `screen_new` (this turn's screen was never seen before), `screen_seen` (times it was seen before), `press_outcomes` (the previous turn's presses in its `buttons` order: whether the screen changed over each one, a list of booleans; null when unknown: the first turn of a process, a turn without presses, or a count that does not match; recorded whatever the run setting says).
   - **`stuck` fields:** `reason`: `repeat` (6 identical presses), `unchanged` (20 presses without a new turn screen or a named-byte change) or `goal` (200 turns under one goal topic; rewordings count as the same goal).
   - If you add or rename a field, update `overlay.py`'s `EventFollower` and its tests in the same
     change.
@@ -254,6 +254,16 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   counts it as one press; the affordance key is the plain label). Exact equality never gave a false
   stop in 222 moves (`docs/measurements/2026-11-move-and-see.md`). On a game that animates everywhere
   the screen never repeats exactly, so repeats run to their limit (at most 16).
+- **Press outcomes** (2026-11-11, run setting `press_outcomes`, default off pending review): the game thread
+  (`GameLoop.outcome_log`) records for every press whether the screen changed over it: exact pixel equality, the
+  same comparison as the turn-level "screen changed" (an exact hash), between the frame just before the press's first
+  frame and the frame just before the next press's first frame, or, after the last press, once the queue has been
+  idle for `Platform.repeat_settle` frames (0.26 s). A repeated press counts as one press. It copies one frame per
+  press and adds no settle time. Each `submit` returns a batch id; at the next turn start the bot keeps the entries
+  of the previous turn's batch and uses them only when there is one per press (else null). Why: in the Phantasy Star
+  II bench the model only knew whether the screen changed over a whole turn and credited the wrong press ("START
+  for C,Y", a text box it believed never closed; `docs/measurements/2026-11-ps2-bench.md`). Limit: a press with a
+  short wait can show its effect during the next press, which is then marked "changed"; the brief sentence says so.
 - **Stuck flag progress and goal age** (owner-approved 2026-11-09): progress is a turn screen not
   seen before by fingerprint (`screens.py`: difference hash, same screen within 4 bits, kept in
   `runs/<id>/screens.json`), or a change in a named byte. A near-blank fingerprint (at most 4 bits
@@ -366,13 +376,13 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     back to the newest playable run. Never let it crash-loop.
   - The run that is playing can't be archived.
   - **A pause survives a restart** (2026-11-11): pausing writes the empty marker `runs/<id>/paused` and resuming deletes it; a bot that starts with the marker present starts paused and logs `paused` again after `start`/`resume`. Before, the pause lived only in memory and a deploy restart during a pause played 72 turns until someone pressed Resume. A turn in flight at pause is discarded (and archived) as soon as it finishes, still paused, so `/status` `turn_in_flight` goes false then; before, it stayed true until the resume.
-  - Per-run switches live in `runs/<id>/settings.json`. There are fourteen: `memory_diffs` (default
+  - Per-run switches live in `runs/<id>/settings.json`. There are fifteen: `memory_diffs` (default
     on: the turn prompt lists the memory bytes that changed) and `affordances` (default on: the
     turn prompt shows the "On this screen before" line; when off, the brief's sentences about it
     are removed too, `brief.AFFORDANCE_TEXT`; recording continues while it is off),
     `goal_staleness` (default on: the stale-goal line), `repeat_presses` (default on: a press may
     carry `repeat`; see the repeat-presses gotcha), `movement_summary` (default off: the movement
-    line; see the movement-summary gotcha), `button_labels_note` (default off: the brief says button
+    line; see the movement-summary gotcha), `press_outcomes` (default off: in the recent turns each press is marked "(changed)" or "(no change)", and the brief documents it in one sentence, `brief.PRESS_OUTCOMES_TEXT`; see the press-outcomes gotcha), `button_labels_note` (default off: the brief says button
     names are only labels), `show_removed` (default off: under the notebook, the turn prompt lists
     the last 5 entries that left it, newest first, with how and when; the brief's sentence about it
     is removed while off, `brief.REMOVED_TEXT`), `halve_keeps_start` (default off: a stuck halving
