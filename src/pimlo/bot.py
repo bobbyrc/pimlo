@@ -112,6 +112,8 @@ class Bot:
         self._prev_turn_memory: dict[int, int] | None = None
         self._last_turn_sig: str | None = None
         self._recent: deque = deque(maxlen=20)
+        self._idle_memory: deque = deque(maxlen=20)  # (before, after) idle windows, each holding only the bytes that changed: what changes there changes on its own
+        self._idle_start: tuple[int, dict[int, int]] | None = None  # (frame_no, memory) at the running turn's start
         self._turns: deque[Turn] = deque(maxlen=PRESS_HISTORY_TURNS)
         self._last_repeat_frame = -1  # start frame_no of the newest repeat result already handled
         self._repeat_notes: list[str] = []  # repeat outcomes not yet attached to a turn
@@ -468,10 +470,22 @@ class Bot:
     def _track_running_turn(self, obs) -> None:
         if self._turn_future is None:
             return
-        self._start_early_presses()
+        self._start_early_presses(obs)
         self._settled(obs)  # keep the settle clock running, so presses started early settle while the reply finishes
 
-    def _start_early_presses(self) -> None:
+    def _end_idle(self, obs) -> None:
+        """Close the running turn's idle window: its start memory paired with the memory now, before its first press."""
+        start, self._idle_start = self._idle_start, None
+        if start is None:
+            return
+        frame_no, memory = start
+        if self._last_press_frame >= frame_no or self.loop.pending():  # something was pressed meanwhile (fast loop): not idle
+            return
+        now = dict(obs.memory)
+        before = {a: v for a, v in memory.items() if a in now and now[a] != v}
+        self._idle_memory.append((before, {a: now[a] for a in before}))
+
+    def _start_early_presses(self, obs) -> None:
         """Presses a running turn handed over before its reply finished: start them now, once."""
         if self._early is None:
             return
@@ -482,6 +496,7 @@ class Bot:
                 return
             if self._early_started or self._discard_turn or self._paused or not presses:
                 continue
+            self._end_idle(obs)
             self.loop.clear_queue()  # the answer replaces whatever was queued from an older screen
             self._early_batch = self.loop.submit(self._repeat_allowed(presses), "slow")
             self._idle_from = None
@@ -552,6 +567,8 @@ class Bot:
         except Exception as e:  # the debug image must not stop the turn
             self._event_quiet("turn_png_failed", error=repr(e))
         memory = dict(obs.memory)
+        settled = self._idle_from is not None and obs.frame_no - self._idle_from >= self.platform.settle_frames
+        self._idle_start = (obs.frame_no, memory) if settled else None  # a press still showing is not idle
         new_ids = {id(e) for e in new}
         history = [e for e in self._chat if id(e) not in new_ids]
         latest = "" if new else next((e["text"] for e in reversed(self._chat) if e["from"] == "operator"), "")
@@ -571,6 +588,7 @@ class Bot:
             platform=self.platform,
             previous_memory=self._prev_turn_memory,
             recent_memory=list(self._recent),
+            idle_memory=list(self._idle_memory),
             notebook=copy.deepcopy(self.notebook),  # the fast loop may edit ours while the turn runs
             actions=list(self._actions),
             screen_changed=screen_changed,
@@ -612,6 +630,7 @@ class Bot:
             self._event_quiet("history_failed", error=err)
 
     def _finish_turn(self, obs) -> None:
+        self._end_idle(obs)  # a no-op once early presses closed it
         fut, self._turn_future = self._turn_future, None
         early_started, self._early, self._early_started = self._early_started, None, False
         early_batch, self._early_batch = self._early_batch, None
