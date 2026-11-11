@@ -279,12 +279,28 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   20/20)", "counter 1"). A game with no plug-in gets no facts block and no errors. An invalid probe (game not
   started) or a probe disabled by an error shows no facts. A fact whose key has no `facts_<key>` run
   setting is never shown: a new fact needs an entry in `run_settings.DEFAULTS` and a switch in
-  `admin_static/app.js`. The dwell line ("Time in this area") is product code computed from the
+  `admin_static/app.js`, in its `RUN_SETTINGS` list, with a `group` (the Experiment page section it
+  appears under) and a `def` (its default, the same as in DEFAULTS). The dwell line ("Time in this area") is product code computed from the
   plug-in's area id: it counts turns since the area id last changed and the positions over the last 200
   of them; it lives in memory, so a restart starts it again, and with no plug-in it is left out. The
   player marker reads the player sprite's screen position and is left out while the sprite is not drawn
   (image index 0xFF, e.g. under the save menu) or in battle. Facts never feed the stuck flag, action
   memory or anything else. Measurements: `docs/measurements/2026-11-game-facts.md`.
+- **Stream journey thumbnails:** the streamer keeps a small picture of the game frame each time a
+  `turn_start` says `screen_new` (the screen was never seen before). `EventFollower.poll` takes the
+  frame from the frame bus (`frame.bin`, the file the game writes each frame into and the streamer
+  reads) and does this only when that event is less than 10 s old, so a `screen_new` replayed from an
+  old events file at startup is never paired with today's frame. A picture is kept only when its
+  fingerprint (`screens.py`) has more than 4 bits set and differs from every kept one in at least 20
+  bits. Files are `runs/<id>/journey/NNNNNN.png` (frames larger than 320×288 are shrunk) plus
+  `index.json`, both written atomically. At most 128 are kept: past that, every second one is dropped,
+  and the newest always stays. The strip shows 7 spread evenly, newest marked NEW. Errors never raise:
+  the stream must keep running.
+- **Operator toast:** operator messages and pimlo's replies show as a lower third over the journey
+  strip. One shows at a time. Each starts when it arrives or when the previous one ends, whichever is
+  later, and disappears `TOAST_S` (30 s, `overlay.py`) after its last update (its arrival, or its
+  reply if that came later). Later ones queue behind it, shown as "+N waiting". A reply attaches to
+  every unanswered message sent before it. The toast never moves other content.
 - **Stream audio:** the game loop writes samples to `runs/<id>/audio.bin`; the streamer is the
   clock and writes exactly rate/fps samples per video frame through a writer thread (one thread
   writing both ffmpeg pipes can deadlock).
@@ -397,3 +413,4 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | Notebook belief vs screen evidence | `docs/measurements/2026-11-evidence-over-belief.md`, `docs/measurements/evidence_replay.py` |
 | Image scale, repeat presses | `docs/measurements/2026-11-move-and-see.md` |
 | Which models aspen keeps loaded, GPU offload, memory alerts | `deploy/aspen/README.md`, `docs/measurements/2026-11-aspen-memory.md`, `src/pimlo/lmstudio.py` (loading), the admin Models card and `models_loaded` events |
+| Stream overlay (layout, toast, journey strip) | `src/pimlo/overlay.py`, `src/pimlo/journey.py`, `docs/measurements/2026-11-stream-redesign.md` |
