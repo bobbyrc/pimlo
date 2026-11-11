@@ -62,17 +62,22 @@ def diff_memory(before: dict[int, int], after: dict[int, int]) -> list[ByteChang
     ]
 
 
-class NoiseFilter:
-    """Marks addresses that change too often during idle frames to be meaningful.
+IDLE_MIN = 3  # idle pairs that changed a byte before it is noise: 1-2 also hid cursor bytes (docs/measurements/2026-11-memory-noise.md)
 
-    Counts, per address, how many consecutive snapshot pairs changed it. An address
-    is noise when that fraction exceeds `threshold`.
+
+class NoiseFilter:
+    """Marks addresses that change on their own, not because of a press.
+
+    An address is noise when it changed in more than `threshold` of the consecutive turn
+    snapshot pairs, or in at least `idle_min` idle pairs (turn start to just before the first press).
     """
 
-    def __init__(self, threshold: float = 0.5) -> None:
+    def __init__(self, threshold: float = 0.5, idle_min: int = IDLE_MIN) -> None:
         self.threshold = threshold
+        self.idle_min = idle_min
         self._changed: defaultdict[int, int] = defaultdict(int)
         self._pairs: defaultdict[int, int] = defaultdict(int)
+        self._idle_changed: defaultdict[int, int] = defaultdict(int)
 
     def observe(self, snapshots: list[dict[int, int]]) -> None:
         for before, after in zip(snapshots, snapshots[1:]):
@@ -81,9 +86,17 @@ class NoiseFilter:
                 if before[addr] != after[addr]:
                     self._changed[addr] += 1
 
+    def observe_idle(self, pairs: list[tuple[Mapping[int, int], Mapping[int, int]]]) -> None:
+        """Count, per address, the idle pairs that changed it: (turn start, just before that turn's first press), when nothing was pressed."""
+        for before, after in pairs:
+            for addr in before.keys() & after.keys():
+                if before[addr] != after[addr]:
+                    self._idle_changed[addr] += 1
+
     def is_noise(self, address: int) -> bool:
         pairs = self._pairs.get(address, 0)
-        return pairs > 0 and self._changed[address] / pairs > self.threshold
+        rate_noise = pairs > 0 and self._changed[address] / pairs > self.threshold
+        return rate_noise or self._idle_changed.get(address, 0) >= self.idle_min
 
 
 BLOCK_GAP = 2  # unchanged bytes allowed between two changed bytes of one block (buffers hold runs of zeros)

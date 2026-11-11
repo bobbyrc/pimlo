@@ -54,6 +54,14 @@ def test_memory_flood_is_summarised_in_the_turn_prompt():
     assert "0xC000-0xC12B (300)" in text and "0xC000: 0 → 1" not in text
 
 
+def test_memory_list_hides_bytes_that_change_while_idle():
+    obs = SimpleNamespace(frame=np.zeros((144, 160, 3), np.uint8), memory={0xC000: 2, 0xC001: 2})
+    idle = [({0xC001: 0}, {0xC001: 5})] * 3  # 0xC001 changes with nothing pressed
+    text, _ = build_prompt(inp(previous_memory={0xC000: 1, 0xC001: 1}, obs=obs, recent_memory=[], idle_memory=idle))
+    assert "0xC000: 1 → 2" in text
+    assert "0xC001" not in text
+
+
 def test_parse_drops_invalid_items_and_reports_them():
     data = {"thought": "t", "presses": [
         {"buttons": ["A"], "hold": 4, "wait": 4},

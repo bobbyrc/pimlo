@@ -140,6 +140,7 @@ class TurnInput:
     run_dir: Path | None = None  # where last_prompt.json is written; None = don't write it
     on_presses: Callable[[list[Press]], None] | None = None  # called once, as soon as the reply's presses are complete
     screen_visit: Visit | None = None  # this turn's screen in the run's screen memory; None = no line
+    idle_memory: list[tuple[dict[int, int], dict[int, int]]] = field(default_factory=list)  # (before, after) memory of recent turns' idle windows (turn start to just before its first press, nothing pressed), only the bytes that changed (memory.NoiseFilter.observe_idle)
     affordances: list[ActionStats] | None = None  # press sets recorded on this turn's screen (affordances.Affordances.lookup); None or [] = no line
     goal_age: int = 0  # turns under the current goal topic (StuckFlag.goal_age)
     goal_trips: int = 0  # stuck trips under the current goal topic (StuckFlag.goal_trips)
@@ -282,6 +283,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     if memory_diffs and inp.previous_memory is not None:
         noise = NoiseFilter()
         noise.observe(inp.recent_memory)
+        noise.observe_idle(inp.idle_memory)
         changes = [c for c in diff_memory(inp.previous_memory, inp.obs.memory) if not noise.is_noise(c.address)]
         if changes:
             parts.append(prompts.fill(texts["turn_memory"], {"changes": format_changes(changes, cap=MEMORY_LIST_CAP, digits=inp.platform.address_digits)}))

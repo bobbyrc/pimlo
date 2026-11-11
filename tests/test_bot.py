@@ -270,6 +270,68 @@ def test_second_turn_gets_recent_memory(tmp_path):
     assert len(brain.inputs[1].recent_memory) == 1
 
 
+class CountingEmu(FakeEmu):
+    def __init__(self, die_after=None):
+        super().__init__(die_after)
+        self.n = 0
+        self.first_press_n = None  # frame count when the first press ran
+
+    def step(self, pressed=frozenset()):
+        if pressed and self.first_press_n is None:
+            self.first_press_n = self.n
+        super().step(pressed)
+        self.n += 1
+
+    def read_memory(self, address, length):
+        data = bytearray(length)
+        if address == 0xC000:
+            data[0] = self.n % 256  # a byte that changes every frame, with nothing pressed
+        return bytes(data)
+
+
+def test_turn_input_carries_idle_memory(tmp_path):
+    brain = RecordingBrain([A])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 3)
+    bot.stop()
+    t.join(5)
+    assert brain.inputs[0].idle_memory == []
+    assert len(brain.inputs[1].idle_memory) == 1
+    assert len(brain.inputs[2].idle_memory) == 2
+    for pair in brain.inputs[2].idle_memory:
+        assert isinstance(pair, tuple) and len(pair) == 2
+        assert all(isinstance(m, dict) for m in pair)
+        assert pair == ({}, {})  # memory never changes here, so nothing changed on its own
+
+
+def test_idle_memory_pairs_turn_start_with_a_later_memory(tmp_path):
+    brain = EarlyNoWaitBrain([A])  # its presses start early, through _start_early_presses
+    emu = CountingEmu()
+    bot = Bot(emu, brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2)
+    bot.stop()
+    t.join(5)
+    assert len(brain.inputs[1].idle_memory) == 1
+    pair = brain.inputs[1].idle_memory[0]
+    assert 0xC000 in pair[0]
+    assert pair[1][0xC000] != pair[0][0xC000]  # the byte changes every frame, so it is recorded
+    # the second memory was read no later than the first press
+    assert (emu.first_press_n - pair[1][0xC000]) % 256 < 128
+
+
+def test_no_idle_memory_while_the_fast_loop_presses(tmp_path):
+    brain = RecordingBrain([], delay=0.3)  # a turn in flight gives the fast loop its frames, as in test_fast_question_failure_reaches_the_next_turn_not_the_notebook
+    bot = Bot(FakeEmu(), brain, FakeFast(), tmp_path, realtime=False)
+    bot.notebook.fast = FastQuestion("q", {"B": "b"})
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 3, timeout=10)
+    bot.stop()
+    t.join(5)
+    assert all(i.idle_memory == [] for i in brain.inputs)
+
+
 class TurnBrain(RecordingBrain):
     def take_turn(self, inp, escalate):
         super().take_turn(inp, escalate)
@@ -976,7 +1038,7 @@ def test_blank_reply_is_not_stored(tmp_path):
 
 def test_turn_screen_new_then_seen_and_screens_file_written(tmp_path):
     bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
-    obs = SimpleNamespace(frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
+    obs = SimpleNamespace(frame_no=0, frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
     bot._start_turn(obs, time.monotonic())
     bot._turn_future.result(5)
     assert (tmp_path / "screens.json").exists()
@@ -998,7 +1060,7 @@ def test_new_turn_screen_resets_stuck_trips(tmp_path):
     bot.stuck._trip("unchanged")
     bot.stuck._trip("unchanged")
     bot._stuck_pending = True
-    obs = SimpleNamespace(frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
+    obs = SimpleNamespace(frame_no=0, frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
     bot._start_turn(obs, time.monotonic())  # never-seen screen: progress, so no escalation
     bot._turn_future.result(5)
     assert not any(e["kind"] == "escalate" for e in _events_so_far(tmp_path))
@@ -1007,7 +1069,7 @@ def test_new_turn_screen_resets_stuck_trips(tmp_path):
 
 def test_repeated_turn_screen_with_two_trips_escalates(tmp_path):
     bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
-    obs = SimpleNamespace(frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
+    obs = SimpleNamespace(frame_no=0, frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
     bot.screens.visit(fingerprint(obs.frame))  # this screen was already visited
     bot.stuck._trip("unchanged")
     bot.stuck._trip("unchanged")
@@ -1171,9 +1233,25 @@ def _add_lessons(bot, votes):
 
 
 def _start_one_turn(bot):
-    obs = SimpleNamespace(frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
+    obs = SimpleNamespace(frame_no=0, frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
     bot._start_turn(obs, time.monotonic())
     bot._turn_future.result(5)
+
+
+def test_no_idle_window_when_a_turn_starts_unsettled(tmp_path):
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    bot._idle_from = 100
+    obs = SimpleNamespace(frame_no=100 + SETTLE_FRAMES - 1, frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
+    bot._start_turn(obs, time.monotonic())
+    bot._turn_future.result(5)
+    assert bot._idle_start is None  # a press may still be showing
+
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
+    bot._idle_from = 100
+    obs = SimpleNamespace(frame_no=100 + SETTLE_FRAMES, frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={})
+    bot._start_turn(obs, time.monotonic())
+    bot._turn_future.result(5)
+    assert bot._idle_start is not None
 
 
 def test_stuck_escalation_halves_notebook_votes(tmp_path):
@@ -1549,7 +1627,7 @@ def test_early_presses_dropped_when_turn_is_discarded(tmp_path):
     bot._early = queue.SimpleQueue()
     bot._discard_turn = True
     bot._early.put([A])
-    bot._start_early_presses()
+    bot._start_early_presses(_obs(0))
     assert bot.loop.pending() == 0 and bot._early_started is False
 
 
@@ -1558,7 +1636,7 @@ def test_early_presses_dropped_when_paused(tmp_path):
     bot._early = queue.SimpleQueue()
     bot._paused = True
     bot._early.put([A])
-    bot._start_early_presses()
+    bot._start_early_presses(_obs(0))
     assert bot.loop.pending() == 0 and bot._early_started is False
 
 
@@ -1569,7 +1647,7 @@ def test_early_presses_submitted_only_once(tmp_path):
     bot._early = queue.SimpleQueue()
     bot._early.put([A])
     bot._early.put([A])
-    bot._start_early_presses()
+    bot._start_early_presses(_obs(0))
     assert bot.loop.pending() == ref.loop.pending() == 1
 
 
