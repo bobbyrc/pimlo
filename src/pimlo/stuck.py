@@ -77,10 +77,13 @@ class StuckFlag:
             return True
         return False
 
-    def limit(self, reason: str) -> int:
-        """The count that trips the flag for this reason: identical presses in a row ("repeat"), presses without
-        progress ("unchanged") or turns under one goal topic ("goal"). Counters reset on a trip, so a trip is always at the limit."""
-        return {"repeat": self.repeat_limit, "unchanged": self.unchanged_limit, "goal": self.goal_limit}[reason]
+    def count(self) -> int:
+        """The count behind the last trip (self.reason): identical presses in a row and presses without progress trip at
+        their limit (the counters reset on a trip); for "goal", the turns under the current goal topic (goal_age), which a
+        goal trip does not reset. 0 before any trip."""
+        if self.reason == "goal":
+            return self.goal_age
+        return {"repeat": self.repeat_limit, "unchanged": self.unchanged_limit}.get(self.reason, 0)
 
     def signature(self, frame: np.ndarray) -> str:
         return hashlib.sha1(frame.tobytes()).hexdigest()

@@ -402,7 +402,7 @@ def test_stuck_line_states_facts_without_instructions():
 
 @pytest.mark.parametrize("reason, count, why", [
     ("repeat", 6, "you sent the same press 6 times in a row."),
-    ("unchanged", 20, "your last 20 presses reached no screen you had not seen before and changed no named byte."),
+    ("unchanged", 20, "in your last 20 presses, no turn started on a screen you had not seen before and no named byte changed."),
     ("goal", 200, "your goal has been on one topic for 200 turns in a row (rewordings count as the same goal)."),
     (None, 0, "your recent presses repeated, reached no new screen, or stayed under one goal for many turns."),
 ])

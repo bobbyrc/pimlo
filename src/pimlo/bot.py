@@ -635,7 +635,7 @@ class Bot:
             goal_age=self.stuck.goal_age,
             goal_trips=self.stuck.goal_trips,
             stuck_reason=self.stuck.reason if stuck else None,
-            stuck_count=self.stuck.limit(self.stuck.reason) if stuck and self.stuck.reason else 0,
+            stuck_count=self.stuck.count() if stuck else 0,
             motion=self.odometer.summary(),
             game_facts=list(self.progress.facts),
             dwell=self.dwell.summary() if spot is not None else None,

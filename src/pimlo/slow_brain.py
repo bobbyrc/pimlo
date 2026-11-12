@@ -190,7 +190,7 @@ class TurnInput:
     goal_age: int = 0  # turns under the current goal topic (StuckFlag.goal_age)
     goal_trips: int = 0  # stuck trips under the current goal topic (StuckFlag.goal_trips)
     stuck_reason: str | None = None  # why the stuck flag tripped (StuckFlag.reason: "repeat", "unchanged" or "goal"); None = not known, a generic line
-    stuck_count: int = 0  # the count that tripped it (StuckFlag.limit)
+    stuck_count: int = 0  # the count that tripped it (StuckFlag.count)
     motion: MotionSummary | None = None  # the view's movement over recent turns (motion.Odometer.summary); None = no line
     game_facts: list[dict] = field(default_factory=list)  # the game plug-in's typed fact records (probe "facts"; see game_facts); each shown while run setting facts_<key> is on
     previous_frame: object = None  # the frame the model saw on its previous finished turn; None when there is none, e.g. the first turn of a process; shown first when run setting before_after is on
