@@ -105,3 +105,19 @@ UNTIL_DEFAULT = 16
 STEPS_MAX = 12
 PY_CPU_S = 5
 PY_WALL_S = 30
+
+# Phase 0b (iteration): what the builder is told after its tool ran, appended as a new user message after its
+# own reply. Only generic, measured facts: no decoded game text ever goes here.
+FEEDBACK = """WHAT YOUR TOOL DID
+The player called it as you said. It ran from the screen in the image before, and the image below is the screen after it ran.
+Stop: {stop}
+Presses: {presses}
+For each press: whether the screen changed over it, and up to 8 memory bytes that changed over it (smallest change first; bytes that also change while nothing is pressed are left out):
+{lines}"""
+FEEDBACK_REFUSED = """WHAT YOUR TOOL DID
+Nothing ran: your reply could not be used ({refusal}). The image below is the screen now."""
+CUT_OFF = "it was cut off at the reply limit before the JSON ended"
+FIX_CLOSING = ("Fix your tool or build a better one for what the player is trying to do, and say how the player should "
+               "call it now. Reply in the same JSON form as before.")
+PER_PRESS_BYTES = 8
+IDLE_PROBE_FRAMES = 60

@@ -117,3 +117,74 @@ What this means for the design (`2026-11-12-framework-mode-design.md`, section 8
 
 The credential is read on apple from `~/.config/pimlo/secrets.env` by the call script and is never printed or
 stored; the cases hold no credential.
+
+## Phase 0b: iteration from run results (2026-11-12)
+
+**Result: iteration got one tool to type the right name, but not by watching anything.** Over 4 chains ×
+3 fix rounds (12 requests), one chain ended a round with a correct name: the declarative builder at the second
+player-name state typed "pimlo" in round 2. Its tool was still a fixed macro. What changed was that it read the
+cursor's real position off the screen and took the exact error from round 1. No builder used the per-press
+memory changes: the bytes that track the cursor (one moves by 2 per LEFT or RIGHT, one by 1 per UP or DOWN)
+were in the Python chain's feedback in every round, and no tool ever read or named them. The gate in the design
+spec ("a tool that types a correct letter by watching memory or the screen") is **not met**.
+
+### Method
+
+- **Chained rounds, no going back.** Each round's tool runs from the emulator state the previous round's tool
+  left behind. After each run the builder gets its own reply back, then a new message
+  (`framework_authoring_texts.FEEDBACK`): the stop reason, the press count, and for each press whether the
+  screen changed and up to 8 memory bytes that changed over it (smallest change first; bytes that change during
+  60 idle frames before the run are left out), with the screen after the run as an image. The closing line asks
+  it to fix the tool or build a better one. A refused reply gets the refusal ("cut off at the reply limit…").
+  Named bytes carry from round to round. No decoded game text is ever in the feedback.
+- **Chains:** the round-0 tools from phase 0 for the three states × {declarative thinking off, Python 2,048}.
+  The two Python chains at the player-name states had pressed START at the end of their round-0 macro, which
+  accepted a wrong name and left the screen; that cannot be undone, so those chains end at round 0. The 12
+  requests went to the 4 remaining chains, 3 rounds each.
+- Thinking off throughout (the live run has thinking on and long turns; the guard never paused, 0 errors,
+  8–39 s per request).
+- Scorer fix found on the way: "repaired" now requires that only wrong letters were deleted (an early version
+  counted retyping different wrong letters as a repair).
+
+### Per chain (name on screen after each round; round 0 is phase 0's tool)
+
+| Chain | Round 0 | Round 1 | Round 2 | Round 3 |
+|---|---|---|---|---|
+| state 1 (player, cursor "r"), declarative | "" (B ×7) | "j" (`until` RIGHT on byte DFD9 == 112, held by chance, then A) | "jj" (gave up: a tool that only presses A) | "jj" (`until` on byte C3D4, never held after 16) |
+| state 2 (player, cursor "o"), declarative | "" (B ×7) | "" (refused at run: `times_from` given 0) | **"pimlo"** (12-step macro from the real cursor) | "pimlo," (tried to reach End, typed ",") |
+| state 3 (rival, cursor "b"), declarative | cut off | cut off | cut off | cut off |
+| state 3, Python | "qanlp♀" | "gECG;" | "J!" (64-press limit) | "A.?♂?/" (64-press limit) |
+| state 1, Python | left the screen with a wrong name | — | — | — |
+| state 2, Python | left the screen with a wrong name | — | — | — |
+
+Tools that typed a correct letter: 1 of 12 in phase 0b (0 of 14 in phase 0). Tools that watched memory or the
+screen: 2 of 12 (both on bytes that are not the cursor).
+
+### What the builder did with the feedback (quotes)
+
+- State 2, declarative, round 2, the success: "The previous tool failed because 'times_from' expects a
+  positive integer (1-16), but I passed 0 for 'row' and 'col'. The cursor is currently on 'o' (Row 2, Col 6).
+  … since the starting position is known (on 'o'), I can just hardcode the sequence for 'pimlo' into a single
+  tool". It used the refusal and the screen, and dropped the parameters altogether.
+- State 3, Python, round 1: "The previous tool failed because it assumed a fixed starting cursor position
+  and didn't account for the current state of the name field." Its fix pressed UP ×5 and LEFT ×10 to "reset"
+  the cursor to the top left. On this keyboard LEFT wraps inside a row and UP from the top row goes to the case
+  switch, so the reset itself was wrong. The per-press lines that showed this were in the feedback, but the
+  builder did not use them. Rounds 2 and 3 added a case toggle and ran into the 64-press limit.
+- State 1, declarative, round 2: "The previous tool accidentally typed 'j' because the memory byte 0xDFD9 did
+  not correspond to the character 'p' as expected. … I will instead build a tool that simply presses A".
+  Round 3 tried another wrong byte.
+- State 3, declarative: every round was cut off at 1,024 tokens while planning letter by letter inside
+  `thought`, and the "cut off" feedback did not change that.
+
+### Commands (in addition to the ones above)
+
+    uv run python docs/measurements/framework_authoring_iterate.py step --round 0 --cases $SP/cases_all.jsonl \
+        --replies $SP/replies.jsonl --run $IE/run --decoder $SP/ie/input_effects.py --work $SP/iter \
+        --chains 1794503931-dsl,1794504231-dsl,1794504531-dsl,1794504531-py_long
+    # on apple, for K = 1, 2, 3: send $SP/iter/cases_rK.jsonl with input_effects_call.py (log replies_rK.jsonl,
+    # --gap 20 --max-calls 4, same --live-events), copy replies_rK.jsonl back to $SP/iter/, then:
+    uv run python docs/measurements/framework_authoring_iterate.py step --round K --cases $SP/iter/cases_rK.jsonl \
+        --replies $SP/iter/replies_rK.jsonl --run $IE/run --decoder $SP/ie/input_effects.py --work $SP/iter \
+        --chains 1794503931-dsl,1794504231-dsl,1794504531-dsl,1794504531-py_long
+    uv run python docs/measurements/framework_authoring_iterate.py summary --work $SP/iter

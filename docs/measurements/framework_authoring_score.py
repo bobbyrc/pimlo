@@ -55,9 +55,9 @@ OUTCOMES = ["typed correct", "repaired", "wrong letter", "other", "no change", "
 
 # The child program: runs the model's code with a small builtins table; game calls go to the parent.
 CHILD = '''import builtins, json, sys, traceback
-SAFE_NAMES = ["range", "len", "int", "abs", "min", "max", "enumerate", "list", "dict", "tuple", "bool", "str",
-              "sum", "any", "all", "zip", "sorted", "reversed", "isinstance", "round", "divmod", "Exception", "ValueError"]
-SAFE = {n: getattr(builtins, n) for n in SAFE_NAMES}
+EXCLUDED = {"__import__", "eval", "exec", "compile", "input", "breakpoint", "globals", "vars", "open", "getattr",
+            "setattr", "delattr", "help", "exit", "quit", "memoryview", "__loader__", "__spec__"}
+SAFE = {n: getattr(builtins, n) for n in dir(builtins) if n not in EXCLUDED}
 SAFE.update({"True": True, "False": False, "None": None, "print": lambda *a, **k: None})
 
 
@@ -510,7 +510,7 @@ def outcome(before, after):
         return "no change"
     if cp(a) > cp(b) and wrong(a) == 0:
         return "typed correct"
-    if cp(a) == cp(b) and wrong(a) < wrong(b):
+    if cp(a) == cp(b) and wrong(a) < wrong(b) and b.startswith(a):
         return "repaired"
     if wrong(a) > 0 and not b.startswith(a):
         return "wrong letter"
@@ -701,6 +701,8 @@ def selftest(ctx):
     check("8 py read outside memory is an error",
           (row["stop"] or "").startswith("error:") and "readable memory" in row["stop"], f"stop={row['stop']}")
 
+    got = outcome({"name": "qanlp♀"}, {"name": "gECG;"})
+    check("10 pure outcome: wrong letters not only deletions is wrong letter", got == "wrong letter", f"got={got}")
     if ctx.sandbox != "sandbox-exec":
         print(f"SKIP 9 sandbox OS checks: sandbox is {ctx.sandbox}")
     else:

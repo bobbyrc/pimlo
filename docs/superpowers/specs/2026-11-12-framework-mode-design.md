@@ -189,6 +189,16 @@ form produced a working tool on the first try, and the Python form failed more o
 not about the game (reply length, a missing builtin). **Whichever option is chosen, build no further than
 phase 1 until phase 0b shows that a builder can fix a tool from its run result** (section 7).
 
+**After phase 0b (same day): build nothing yet.** On qwen3.8-flash-next the builder improved once in 12
+rounds, by reading the screen better, never by using what its tools measured. That is the same help a second
+look by the single agent with thinking on gives (3 of 8 in the input-effects replay), at the cost of two more
+roles. Next, the cheapest test of whether the design or the model is the limit: rerun phase 0b's 12 requests
+with a stronger builder (a remote model under the daily cap, a few cents). If a strong builder writes tools
+that watch the cursor bytes from the per-press feedback, the design holds and the question is which model can
+fill the role; if it does not, the tool feedback is not usable and the design must change. The preference for
+declarative tools over Python stands: in 0b the Python chain made no progress and two Python macros
+committed a wrong name.
+
 ## 2. The agents
 
 Three roles, at most three concurrent requests (the friend's limit is the parent plus 3 sub-agents, 4
@@ -415,7 +425,7 @@ Every phase merges on its own behind `framework_mode` (off = byte-identical, tes
 | Phase | What | Files | Depends on |
 |---|---|---|---|
 | 0 | Authoring experiment, first attempt (done, section 8) | `docs/measurements/framework_authoring_*` | — |
-| 0b | **Gate.** Iteration: feed each phase-0 tool's run result back (stop reason, screen after, per-press memory changes) for 2 fix rounds; 3 states × 2 forms × 2 rounds = 12 requests. Go on if at least one state ends with a tool that types a correct letter by watching memory or the screen. Then the same with the coordinator writing the request and the player choosing the call | `docs/measurements/framework_authoring_*` | 0 |
+| 0b | **Gate (run 2026-11-12 on qwen3.8-flash-next: not met, section 8; rerun with a stronger builder next).** Iteration: feed each phase-0 tool's run result back (stop reason, screen after, per-press memory changes) for 2 fix rounds; 3 states × 2 forms × 2 rounds = 12 requests. Go on if at least one state ends with a tool that types a correct letter by watching memory or the screen. Then the same with the coordinator writing the request and the player choosing the call | `docs/measurements/framework_authoring_*` | 0 |
 | 1 | Tool language (may start before 0b; it is small and needed by 0b's scorer anyway): schema fragment (compact, no `anyOf`), validator, pure step-machine interpreter, recognisers over fingerprints and regions, library store (atomic, versioned) | `src/pimlo/framework/tools.py`, `library.py`, tests | — |
 | 2 | Player side: `{"tool": …}` press form when on; tool runs in the game thread (generalising `_Repeat` in `runtime.py`); result line in the turn prompt; tool list in the prompt; `tool_run*` events; switch | `runtime.py`, `slow_brain.py`, `brief.py`, `prompts.py`, `run_settings.py`, `app.js` (switch only), `overlay.py` (`EventFollower` reads the new `turn` field and `tool_run*` events, per the events contract), tests | 1 (frozen: `ToolCall`, `Library.lookup`, `Interpreter.next_press(obs) -> Press | Stop`) |
 | 3 | Role runner: a generic role turn (prompt, schema, never-raise apply, events), capacity from `max_concurrent`, sequential mode; the builder role | `src/pimlo/framework/roles.py`, `builder.py`, `bot.py` (hooks only), `model_profiles/` (`max_concurrent`), `prompts.py` (builder texts), tests | 1; parallel with 2 if the hook names are frozen |
@@ -466,9 +476,20 @@ stopped after 17 presses. Identical prompts gave identical replies, so a builder
 input never changes its tool. The sandbox held: the selftest blocked a network connect, a file write, an
 import and a runaway loop (CPU limit); one real tool died on a builtin our allow-list left out.
 
+**Phase 0b, iteration (12 more requests, same guard).** Chained rounds: each fix ran from where the last
+tool left the game, and the builder saw its own reply, the stop reason, and per press whether the screen
+changed and which bytes changed. Over 4 chains × 3 rounds, **one tool typed the right name** ("pimlo", the
+declarative builder at the second state, round 2). It was still a fixed macro: the builder used round 1's
+refusal and read the cursor's real position off the screen. **No builder used the per-press memory
+changes**, although the two cursor bytes (one moving by 2 per LEFT/RIGHT, one by 1 per UP/DOWN) were in the
+Python chain's feedback every round. The Python chain made no progress in 3 rounds (two runs hit the 64-press
+limit), the rival-screen declarative chain was cut off at the reply cap in all 4 rounds, and two Python
+round-0 macros had already accepted a wrong name, which cannot be undone. **The gate below is not met.**
+
 **What changed in this design because of it:** run results carry per-press memory changes (section 1a); the
 Python tier needs a 2,048-token reply cap and the full builtins minus the dangerous ones (section 1b); and
-phase 0b, iteration from run results, gates every phase after 1 (section 7).
+phase 0b, iteration from run results, gates every phase after 1 (section 7). After 0b, the gate is not met
+on this model; the recommendation in section 1 changes accordingly.
 
 ## 9. Decisions for the owner
 
