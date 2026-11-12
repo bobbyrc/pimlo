@@ -151,6 +151,24 @@ def test_reasoning_always_off(tmp_path):
     assert f.calls[0][1] == "off"
 
 
+def test_thinking_setting_turns_reasoning_on_and_raises_the_limit(tmp_path):
+    from pimlo.slow_brain import THINKING_MAX_TOKENS
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    run_settings.save(run_dir, "thinking", True)
+    f = Fake()
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=run_dir), False)
+    assert f.calls[0][1] == "on" and f.max_tokens_seen == [THINKING_MAX_TOKENS]
+
+
+def test_no_settings_file_keeps_reasoning_off_and_the_reply_limit(tmp_path):
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    f = Fake()
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=run_dir), False)
+    assert f.calls[0][1] == "off" and f.max_tokens_seen == [MAX_REPLY_TOKENS]
+
+
 def test_serve_reads_unmapped():
     assert serve_reads({0xC000: 0xAB, 0xC001: 1}, [(0xC000, 3)], 4) == "C000: AB 01 unmapped"
 
@@ -1028,6 +1046,99 @@ def test_take_turn_removed_switch_default_off_then_on(tmp_path):
     assert "Recently removed from your notebook" in rec.users[-1]
 
 
+class ImgFake(Fake):
+    def __init__(self):
+        super().__init__()
+        self.imgs, self.users, self.systems = [], [], []
+
+    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None, max_tokens=None):
+        self.imgs.append(img)
+        self.users.append("\n\n".join(user) if isinstance(user, list) else user)
+        self.systems.append(system)
+        return PlanResult({"thought": "x", "presses": []}, None, 1.5, 7, 9, None)
+
+
+def _pair_closing():
+    return prompts.fill(prompts.defaults()["turn_closing_pair"], {"grid_px": str(GB.grid_px)})
+
+
+def test_before_after_sends_previous_and_current_screen(tmp_path):
+    run_settings.save(tmp_path, "before_after", True)
+    prev = np.full((144, 160, 3), 255, np.uint8)
+    f = ImgFake()
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path, previous_frame=prev), False)
+    img = f.imgs[0]
+    assert isinstance(img, list) and len(img) == 2 and all(isinstance(b, bytes) for b in img)
+    assert img[0] != img[1]  # the earlier screen first, then the current one
+    assert f.users[0].endswith(_pair_closing())
+
+
+def test_before_after_without_earlier_screen_sends_one_image(tmp_path):
+    run_settings.save(tmp_path, "before_after", True)
+    f = ImgFake()
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path, previous_frame=None), False)
+    assert isinstance(f.imgs[0], bytes)
+    assert f.users[0].endswith(prompts.fill(prompts.defaults()["turn_closing"], {"grid_px": str(GB.grid_px)}))
+
+
+def test_before_after_off_sends_one_image_and_no_pair_text(tmp_path):
+    prev = np.full((144, 160, 3), 255, np.uint8)
+    f = ImgFake()
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path, previous_frame=prev), False)
+    assert isinstance(f.imgs[0], bytes)
+    assert "two images" not in f.systems[0]
+    assert not f.users[0].endswith(_pair_closing())
+
+
+def test_reflect_lists_every_recent_turn_and_closes_with_review_request():
+    turns = [_turn(i) for i in range(10)]
+    head = "Your recent turns (oldest first; they show earlier screens, not this one):\n"
+    text = "\n\n".join(build_sections(inp(recent_turns=turns), reflect=True))
+    assert len(text.split(head)[1].split("\n\n")[0].split("\n")) == 10
+    assert text.endswith(prompts.fill(prompts.defaults()["turn_reflect"], {"turns": "10"}))
+    assert "last 10 turns" in text
+    text_off = "\n\n".join(build_sections(inp(recent_turns=turns)))
+    assert len(text_off.split(head)[1].split("\n\n")[0].split("\n")) == 6
+    assert text_off.endswith(prompts.fill(prompts.defaults()["turn_closing"], {"grid_px": str(GB.grid_px)}))
+
+
+def test_reflect_turn_asks_only_for_thought_and_notebook(tmp_path):
+    f = Fake()
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(reflect=True), True)
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(), False)
+    assert set(f.schemas[0]["properties"]) == {"thought", "notebook"}
+    assert "presses" in f.schemas[1]["properties"]
+
+
+def test_reflect_turn_never_hands_over_presses_even_if_the_reply_has_them(tmp_path):
+    reply = '{"thought": "t", "presses": [{"buttons": ["A"]}]}'  # a server ignoring the review schema
+    review, plain = [], []
+    SlowBrain(StreamFake(reply), Settings(data_dir=tmp_path)).take_turn(
+        inp(reflect=True, on_presses=lambda p: review.append(p)), False)
+    SlowBrain(StreamFake(reply), Settings(data_dir=tmp_path)).take_turn(
+        inp(reflect=False, on_presses=lambda p: plain.append(p)), False)
+    assert review == [] and len(plain) == 1
+
+
+class SystemFake(Fake):
+    def __init__(self):
+        super().__init__()
+        self.systems = []
+
+    def complete_json(self, system, user, img, schema, **kw):
+        self.systems.append(system)
+        return super().complete_json(system, user, img, schema, **kw)
+
+
+def test_reflect_sentence_follows_the_switch(tmp_path):
+    f = SystemFake()
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path), False)
+    assert "review turn" not in f.systems[-1]
+    run_settings.save(tmp_path, "reflect", True)
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path), False)
+    assert "review turn" in f.systems[-1]
+
+
 def _walk_objects(node):
     if isinstance(node, dict):
         if node.get("type") == "object" and isinstance(node.get("properties"), dict):
@@ -1052,6 +1163,14 @@ def test_strict_schema_lists_every_property_as_required():
     first = s["properties"]["presses"]["items"]["anyOf"][0]
     assert list(first["required"]) == ["buttons", "hold", "wait", "repeat"]
     assert first["properties"]["hold"]["type"] == ["integer", "null"]
+
+
+def test_strict_review_schema_lists_every_property_as_required_and_has_no_presses():
+    from pimlo.slow_brain import reflect_schema
+    s = reflect_schema(GB.buttons, strict=True)
+    assert list(s["properties"]) == ["thought", "notebook"]
+    for d in _walk_objects(s):
+        assert list(d["required"]) == list(d["properties"]) and d["additionalProperties"] is False
 
 
 def test_strict_schema_keeps_reply_required_on_operator_turns():

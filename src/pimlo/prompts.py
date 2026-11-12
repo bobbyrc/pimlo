@@ -151,6 +151,13 @@ REGISTRY: tuple[_Spec, ...] = (
     _Spec("turn_closing", "Closing request", "The last line of every slow turn: what to answer.",
           ("grid_px",),
           "Choose up to 12 button presses (or run a saved routine), update your notebook, and optionally ask to read memory next time. Vote on an entry only when this screen shows whether what you expected happened. The image is the current screen with a faint grid every {grid_px} pixels. Base your \"thought\" on this screen: what it shows now, not what your recent turns saw."),
+    _Spec("turn_closing_pair", "Closing request (two images)",
+          "The last line of a slow turn that carries two images (run setting before_after).",
+          ("grid_px",),
+          "Choose up to 12 button presses (or run a saved routine), update your notebook, and optionally ask to read memory next time. Vote on an entry only when this screen shows whether what you expected happened. There are two images, each with a faint grid every {grid_px} pixels: the first is the screen as you saw it on your previous turn, the second is the current screen. Compare them to see what your last presses did. Base your \"thought\" on the second image: what it shows now, not what your recent turns saw."),
+    _Spec("turn_reflect", "Review turn request", "The last line of a review turn (run setting reflect): notebook operations only, no presses.",
+          ("turns",),
+          "This is a review turn: you send no presses now. Your recent turns above list your last {turns} turns: what you pressed, what you expected, and whether the screen changed afterwards. Check your notebook against them. Add what they showed that your notebook does not hold yet, edit or vote down entries they contradict, merge entries that say the same thing, and set your goal again if those turns show you are not reaching it. Write only what those turns and this screen show. Reply with \"thought\" (one short sentence) and \"notebook\"."),
 )
 _BY_ID = {s.id: s for s in REGISTRY}
 

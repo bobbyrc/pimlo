@@ -100,6 +100,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - **Kinds:**
     - lifecycle: `start, resume, snapshot, fatal`;
     - turns: `turn_start, turn, turn_failed, turn_discarded, escalate` (escalate has `reason` when it is `operator`);
+    - review turns: `reflect` (`ops`: notebook operations in a review turn's reply; logged right before that turn's `turn` event; logged only, the overlay ignores it; a review turn uses the escalation model without an `escalate` event);
     - fast layer: `fast, handback`;
     - harness: `explore` (`button`, `turns`; old runs only; nothing writes it since 2026-11-10);
     - stuck flag and notebook: `stuck, notebook_drop`;
@@ -378,18 +379,18 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     back to the newest playable run. Never let it crash-loop.
   - The run that is playing can't be archived.
   - **A pause survives a restart** (2026-11-11): pausing writes the empty marker `runs/<id>/paused` and resuming deletes it; a bot that starts with the marker present starts paused and logs `paused` again after `start`/`resume`. Before, the pause lived only in memory and a deploy restart during a pause played 72 turns until someone pressed Resume. A turn in flight at pause is discarded (and archived) as soon as it finishes, still paused, so `/status` `turn_in_flight` goes false then; before, it stayed true until the resume.
-  - Per-run switches live in `runs/<id>/settings.json`. There are fifteen: `memory_diffs` (default
+  - Per-run switches live in `runs/<id>/settings.json`. There are eighteen: `memory_diffs` (default
     on: the turn prompt lists the memory bytes that changed) and `affordances` (default on: the
     turn prompt shows the "On this screen before" line; when off, the brief's sentences about it
     are removed too, `brief.AFFORDANCE_TEXT`; recording continues while it is off),
     `goal_staleness` (default on: the stale-goal line), `repeat_presses` (default on: a press may
     carry `repeat`; see the repeat-presses gotcha), `movement_summary` (default off: the movement
-    line; see the movement-summary gotcha), `press_outcomes` (default off: in the recent turns each press is marked "(changed)" or "(no change)", and the brief documents it in one sentence, `brief.PRESS_OUTCOMES_TEXT`; see the press-outcomes gotcha), `button_labels_note` (default off: the brief says button
+    line; see the movement-summary gotcha), `press_outcomes` (default off: in the recent turns each press is marked "(changed)" or "(no change)", and the brief documents it in one sentence, `brief.PRESS_OUTCOMES_TEXT`; see the press-outcomes gotcha), `thinking` (default off: the model reasons before it answers; the request sends reasoning on and the reply limit rises from 1024 to `slow_brain.THINKING_MAX_TOKENS`, 4096, because LM Studio counts reasoning tokens against the limit; applies to the slow and the escalation model alike), `before_after` (default off: each turn sends two images, the screen the model saw on its previous finished turn and the current screen, and the closing line is `turn_closing_pair`; the brief's sentence about it is removed while off, `brief.BEFORE_AFTER_TEXT`; the first turn of a process has no earlier screen and sends one image), `button_labels_note` (default off: the brief says button
     names are only labels), `show_removed` (default off: under the notebook, the turn prompt lists
     the last 5 entries that left it, newest first, with how and when; the brief's sentence about it
     is removed while off, `brief.REMOVED_TEXT`), `halve_keeps_start` (default off: a stuck halving
     never lowers an entry below the 2 votes it started with; see Stuck escalations halve votes),
-    and the six game-fact switches `facts_location`, `facts_player_marker`, `facts_entities`,
+    `reflect` (default off: every `notebook.REFLECT_EVERY`, 50, turns is a review turn by the escalation model: the prompt lists all recent turns and closes with `turn_reflect`, the reply schema holds only a thought and notebook operations (`slow_brain.reflect_schema`), and no presses run; the count lives in memory, so a restart starts it again; the brief's sentence about it is removed while off, `brief.REFLECT_TEXT`), and the six game-fact switches `facts_location`, `facts_player_marker`, `facts_entities`,
     `facts_counters`, `facts_dwell` and `facts_names`, all default off (see the Game
     facts gotcha). `run_settings.DEFAULTS` is the authoritative list. Saved values win over the
     defaults, so older runs keep what they saved. A `settings.json` that still holds a deleted key
@@ -485,6 +486,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | What each press did on a screen | `src/pimlo/affordances.py`, `runs/<id>/affordances.json`, `docs/measurements/2026-11-affordances.md` |
 | Notebook belief vs screen evidence | `docs/measurements/2026-11-evidence-over-belief.md`, `docs/measurements/evidence_replay.py` |
 | Image scale, repeat presses | `docs/measurements/2026-11-move-and-see.md` |
+| Whether a model can see what a press did; comparing settings over several short runs | `docs/measurements/eye_test.py`, `docs/measurements/short_bench.py`, `docs/measurements/2026-11-sight-first.md` (never bench against the model the live stream is using: they share its context) |
 | Which models aspen keeps loaded, GPU offload, memory alerts | `deploy/aspen/README.md`, `docs/measurements/2026-11-aspen-memory.md`, `src/pimlo/lmstudio.py` (loading), the admin Models card and `models_loaded` events |
 | Stream overlay (layout, toast, journey strip) | `src/pimlo/overlay.py`, `src/pimlo/journey.py`, `docs/measurements/2026-11-stream-redesign.md` |
 | Remote models, cost, daily cap | `src/pimlo/model_profiles/` (provider, price), `src/pimlo/planner_client.py`, `src/pimlo/spend.py`, `<data_dir>/spend.json`, docs/measurements/2026-11-frontier-fixes.md (strict schema, caching) |

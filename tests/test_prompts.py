@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from pimlo import prompts
-from pimlo.brief import player_brief, without_button_labels_note, without_game_facts, without_movement_summary, without_press_outcomes, without_show_removed
+from pimlo.brief import player_brief, without_before_after, without_button_labels_note, without_game_facts, without_movement_summary, without_press_outcomes, without_reflect, without_show_removed
 from pimlo.config import Settings
 from pimlo.notebook import Notebook, readable
 from pimlo.platform import Platform
@@ -25,7 +25,7 @@ IDS = [
     "turn_screen_new", "turn_game_facts", "turn_fact_location", "turn_fact_player_marker", "turn_fact_entities",
     "turn_fact_counter", "turn_fact_dwell", "turn_motion", "turn_motion_cut", "turn_motion_goal", "turn_motion_since_cut",
     "turn_affordances", "turn_stuck", "turn_goal_stale", "turn_memory",
-    "turn_reads", "turn_problems", "turn_closing",
+    "turn_reads", "turn_problems", "turn_closing", "turn_closing_pair", "turn_reflect",
 ]
 GAME_WORDS = re.compile(r"pok[eé]mon|game ?boy|nintendo|pallet|\boak\b|\bgym|badge|trainer", re.I)
 
@@ -74,7 +74,7 @@ class Recorder:
 
 def test_prompts_match_golden():
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
-    assert without_press_outcomes(without_show_removed(without_game_facts(without_button_labels_note(without_movement_summary(player_brief(GB)))))) == golden["system"]  # the default turn sends this
+    assert without_reflect(without_before_after(without_press_outcomes(without_show_removed(without_game_facts(without_button_labels_note(without_movement_summary(player_brief(GB)))))))) == golden["system"]  # the default turn sends this
     for name, inp in _rich_inputs().items():
         assert build_prompt(inp)[0] == golden["user"][name], name
 
@@ -213,8 +213,8 @@ def test_broken_overrides_fall_back_and_are_reported(tmp_path):
     (d / "player_brief.txt").write_text("B {buttons} only", encoding="utf-8")
     rec = Recorder()
     decision = SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_inp(stuck=True), False)
-    assert rec.calls[0][1] == without_press_outcomes(without_show_removed(without_game_facts(without_button_labels_note(
-        without_movement_summary(player_brief(GB, prompts.defaults()["player_brief"]))))))  # switch off by default
+    assert rec.calls[0][1] == without_reflect(without_before_after(without_press_outcomes(without_show_removed(without_game_facts(without_button_labels_note(
+        without_movement_summary(player_brief(GB, prompts.defaults()["player_brief"]))))))))  # switch off by default
     assert "You seem stuck: what you have been doing is not working." in rec.calls[0][2]
     notes = " ".join(decision.problems)
     assert "turn_stuck" in notes and "player_brief" in notes

@@ -4,7 +4,7 @@ Placeholders are filled with str.replace, so the literal JSON braces in the text
 The text never names a console: other games run on other systems.
 """
 
-from pimlo.notebook import NO_MEMORY, readable
+from pimlo.notebook import NO_MEMORY, REFLECT_EVERY, readable
 
 # The sentence the affordance switch (run setting affordances) adds to the EVIDENCE section and removes again.
 _AFFORDANCE_SENTENCE = (
@@ -44,12 +44,19 @@ _REMOVED_SENTENCE = (
     "or dropped), newest first. They are gone: add one again only if this screen shows it holds."
 )
 
+# The sentence the reflect switch (run setting reflect) adds under NOTEBOOK and removes again.
+_REFLECT_SENTENCE = (f"Every {REFLECT_EVERY} turns you get a review turn: you send no presses, only notebook operations, "
+                     "and you see a longer list of your recent turns to check your notebook against.")
+
 # The sentence the press-outcomes switch (run setting press_outcomes) adds to the EVIDENCE section and removes again.
 _PRESS_OUTCOMES_SENTENCE = (
     'In your recent turns each press is marked "(changed)" or "(no change)": whether the screen just before your '
     "next press (or, after the last press of a turn, a quarter second after it) differed from the screen just "
     "before this press, with a repeated press counted as one, so an effect that shows late is marked on the press after it."
 )
+
+# The sentence the before-after switch (run setting before_after) adds to the EVIDENCE section and removes again.
+_BEFORE_AFTER_SENTENCE = ("You get two images whenever there is an earlier one: the first is the screen as you saw it on your previous turn, the second is the screen now. What differs between them happened in between: your last presses, and the game running on its own.")
 
 # The sentence the repeat switch (run setting repeat_presses) adds under CONTROLS and removes again.
 _REPEAT_SENTENCE = (
@@ -77,7 +84,7 @@ The game may ignore presses while it is busy, for example while something on scr
 EVIDENCE
 Much of what changes on screen is the game running, not your presses: things move and animate on their own. "Screen changed: yes" only means some pixels differ; it does not show that your presses did what you wanted. In the same way, many memory bytes change whenever anything moves or animates, so a long list of changed bytes is normal and is not a sign of a special effect.
 Judge a turn by your "expect": did the screen show what you said it would? That, not "something changed", is your evidence.
-""" + _PRESS_OUTCOMES_SENTENCE + "\n" + _AFFORDANCE_SENTENCE + "\n" + _MOTION_SENTENCE + "\n" + _FACTS_SENTENCE + """
+""" + _BEFORE_AFTER_SENTENCE + "\n" + _PRESS_OUTCOMES_SENTENCE + "\n" + _AFFORDANCE_SENTENCE + "\n" + _MOTION_SENTENCE + "\n" + _FACTS_SENTENCE + """
 To test an idea, change one thing at a time and repeat it. Then do the opposite, or leave the change out: if the result is the same either way, the idea was wrong.
 
 NOTEBOOK
@@ -85,7 +92,7 @@ Your notebook is your only memory between turns. Keep it short and truthful. Cha
 {"op": "add", "kind": "belief" | "lesson" | "place", "text": "...", "evidence": "..." (optional)} adds an entry. Beliefs are how you think the game works, lessons are what worked or failed, places are where or when something is found in the game. Write a belief only after you have tested it, and say in evidence what you saw and how many times. New entries start with 2 votes. Adding something you already know adds nothing; vote for it instead. An add about the same thing as an entry of the same kind is refused: edit that entry to hold what you learned, so there is one entry per topic. Votes stop at 20, so a belief that keeps failing can always be voted out. Add at most 2 new entries per turn; the 5 newest are kept while you test them, and after that the lowest-voted, least recently confirmed entries are dropped when the notebook is full. Write entries as plain statements of what you saw: an add, edit or merge whose text or evidence asks a question or thinks aloud (a "?", a sentence starting with "Wait", "let me", "maybe I should") is refused, and so is a text that is only a name or an id. The notebook shows each entry's id and votes itself; do not write them into the text.
 {"op": "vote", "id": "b3", "delta": 1} when you relied on an entry and what you expected happened, or "delta": -1 when it did not. Doing the same thing again is not a reason to vote. An entry at 0 votes is deleted.
 {"op": "forget", "id": "b3"} deletes an entry.
-""" + _REMOVED_SENTENCE + """
+""" + _REMOVED_SENTENCE + "\n" + _REFLECT_SENTENCE + """
 {"op": "edit", "id": "l3", "text": "...", "evidence": "..."} rewrites an entry you got partly wrong; it keeps its votes.
 {"op": "merge", "ids": ["l3", "l7"], "text": "...", "evidence": "..."} combines entries that say the same thing into the first one.
 {"op": "goal", "text": "..."} sets your current goal.
@@ -144,8 +151,12 @@ FACTS_TEXT: tuple[tuple[str, str], ...] = (
 # (run setting button_labels_note).
 LABELS_TEXT: tuple[tuple[str, str], ...] = (("\n" + _LABELS_SENTENCE, ""),)
 REMOVED_TEXT: tuple[tuple[str, str], ...] = (("\n" + _REMOVED_SENTENCE, ""),)
+# The brief's sentence about review turns, with its replacement for when the switch is off (run setting reflect).
+REFLECT_TEXT: tuple[tuple[str, str], ...] = (("\n" + _REFLECT_SENTENCE, ""),)
 # The brief's sentence about press outcomes, with its replacement for when the switch is off (run setting press_outcomes).
 PRESS_OUTCOMES_TEXT: tuple[tuple[str, str], ...] = (("\n" + _PRESS_OUTCOMES_SENTENCE, ""),)
+# The brief's sentence about the earlier screen, with its replacement for when the switch is off (run setting before_after).
+BEFORE_AFTER_TEXT: tuple[tuple[str, str], ...] = (("\n" + _BEFORE_AFTER_SENTENCE, ""),)
 
 _FAST = """You are pimlo, an AI playing a video game on an emulator. Your goal is to beat the game: make as much progress as you can. Nobody will tell you the rules; you learn by trying things and watching the screen. Each turn you see the current screen and your recent buttons, each marked with whether the screen changed after it. Pick the single next button: {buttons}, each pressed briefly, or NONE to wait. Reply in JSON."""
 
@@ -227,9 +238,23 @@ def without_show_removed(brief: str) -> str:
     return brief
 
 
+def without_reflect(brief: str) -> str:
+    """The brief without the review-turn sentence (REFLECT_TEXT), for when the switch is off."""
+    for on, off in REFLECT_TEXT:
+        brief = brief.replace(on, off)
+    return brief
+
+
 def without_press_outcomes(brief: str) -> str:
     """The brief without the press-outcomes sentence (PRESS_OUTCOMES_TEXT), for when the switch is off."""
     for on, off in PRESS_OUTCOMES_TEXT:
+        brief = brief.replace(on, off)
+    return brief
+
+
+def without_before_after(brief: str) -> str:
+    """The brief without the before-after sentence (BEFORE_AFTER_TEXT), for when the switch is off."""
+    for on, off in BEFORE_AFTER_TEXT:
         brief = brief.replace(on, off)
     return brief
 

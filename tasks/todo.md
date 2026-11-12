@@ -1,5 +1,24 @@
 # pimlo — work tracker
 
+## Sight-first harness (2026-11-11, owner approved all five)
+Why: the models cannot see what their presses did (one still picture per turn, thinking off, notebook
+rarely written), and every past comparison was one run per arm. New switches are built default off
+so the short benchmark can compare them.
+- [x] U1 Eye test: `docs/measurements/eye_test.py` (before/after picture questions, truth from RAM);
+      `PlannerClient.complete_json` accepts a list of images.
+- [x] U2 Run setting `thinking` (default off): reasoning on, reply limit 4096 tokens.
+- [x] U3 Run setting `before_after` (default off): the previous turn's screen is sent with the current one.
+- [x] U4 Short benchmark: `docs/measurements/short_bench.py` (N short runs from the in-game start state, summary per label).
+- [x] U5 Run setting `reflect` (default off): every 50 turns a notebook-only review turn by the escalation model.
+- [x] Final: full suite green (1783 passed; rom 22 passed, 1 xfailed), eye test on the one model loaded on aspen, stub smoke runs of the bench with all three switches.
+- [ ] **Owner:** run the real bench arms (base vs `before_after`, then `reflect`) with the live run paused or on a model the stream is not using. Commands in `docs/measurements/2026-11-sight-first.md`.
+- [ ] Eye test on the other models (gemma, Ornith, Bonsai): each needs loading on aspen, which unloads the live model.
+- [ ] `thinking`: check per model that reasoning plus the turn schema gives valid JSON; on the live Qwen merge it was slow (31-126 s), timed out twice in 9 calls and broke a free-text field.
+- Review: results and limits in `docs/measurements/2026-11-sight-first.md`. Nothing here measures play yet.
+- Ruling R1: all three switches default off — nothing is measured yet, and the bench needs a clean baseline — cost if wrong: the live run does not benefit until the owner flips them.
+- Ruling R2: `thinking` applies to both roles and the reply cap rises to 4096 only while it is on — LM Studio counts reasoning tokens against max_tokens — cost if wrong: cut-off turns, visible as finish_reason "length".
+- Ruling R3: the short bench starts from the integration's in-game start state via a seeded snapshot file, not power-on — 20 minutes from power-on is spent in the intro — cost if wrong: it does not measure the title and naming screens.
+
 Spec: docs/superpowers/specs/2026-11-08-pimlo-emulator-bot-design.md (revision 2, approved)
 
 ## Plans

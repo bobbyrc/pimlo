@@ -17,9 +17,9 @@ from pimlo import game_facts, prompts, run_settings
 from pimlo.screens import Visit, prompt_line
 from pimlo.motion import MotionSummary, prompt_line as motion_line
 from pimlo.affordances import ActionStats, prompt_line as affordance_line
-from pimlo.brief import (player_brief, without_affordances, without_button_labels_note, without_game_facts,
-                         without_memory_diffs, without_movement_summary, without_press_outcomes, without_repeat,
-                         without_show_removed)
+from pimlo.brief import (player_brief, without_affordances, without_before_after, without_button_labels_note,
+                         without_game_facts, without_memory_diffs, without_movement_summary, without_press_outcomes,
+                         without_reflect, without_repeat, without_show_removed)
 from pimlo.buttons import Press
 from pimlo.game_facts import DwellSummary
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
@@ -31,6 +31,7 @@ from pimlo.screen import grid_png
 MAX_READ_BYTES = 2048
 TRAILING_TEXT_PROBLEM = "your reply had text after the JSON; it was ignored"
 MAX_REPLY_TOKENS = 1024  # longest valid reply in 6,558 bench replies: 720 tokens; a runaway now stops at ~17 s, not the 180 s timeout
+THINKING_MAX_TOKENS = 4096  # reply limit while run setting thinking is on: the server counts reasoning tokens against max_tokens
 CUT_OFF_TAIL_CHARS = 1000  # end of a cut-off reply's streamed text kept in the archived answer, to show what a runaway repeats
 MAX_RECENT_TURNS = 6
 PRESS_HISTORY_TURNS = 50  # recent turns kept for the press counts line
@@ -100,6 +101,21 @@ def _strict(s):
         out["required"] = order
         out["additionalProperties"] = False
     return out
+
+
+def reflect_schema(buttons: tuple[str, ...], strict: bool = False) -> dict:
+    """The reply schema of a review turn (run setting reflect): a thought and notebook operations, no presses.
+    strict is the form remote endpoints need (_strict)."""
+    s = {
+        "type": "object",
+        "properties": {
+            "thought": {"type": "string"},
+            "notebook": {"type": "array", "items": _notebook_op(buttons, strict)},
+        },
+        "required": ["thought", "notebook"],
+        "additionalProperties": False,
+    }
+    return _strict(s) if strict else s
 
 
 def schema(buttons: tuple[str, ...], strict: bool = False, reply: bool = False) -> dict:
@@ -175,6 +191,8 @@ class TurnInput:
     goal_trips: int = 0  # stuck trips under the current goal topic (StuckFlag.goal_trips)
     motion: MotionSummary | None = None  # the view's movement over recent turns (motion.Odometer.summary); None = no line
     game_facts: list[dict] = field(default_factory=list)  # the game plug-in's typed fact records (probe "facts"; see game_facts); each shown while run setting facts_<key> is on
+    previous_frame: object = None  # the frame the model saw on its previous finished turn; None when there is none, e.g. the first turn of a process; shown first when run setting before_after is on
+    reflect: bool = False  # this is a review turn (run setting reflect): the reply may hold only a thought and notebook operations, and the prompt lists all recent turns
     dwell: DwellSummary | None = None  # time and positions in the current area (game_facts.Dwell.summary); shown while facts_dwell is on
 
 
@@ -242,7 +260,8 @@ def _press_counts(turns: list[Turn], buttons: tuple[str, ...]) -> str:
 def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_diffs: bool = True,
                    affordances: bool = True, goal_staleness: bool = True,
                    movement_summary: bool = False, facts_on: frozenset[str] = frozenset(),
-                   show_removed: bool = False, facts_names: bool = False, press_outcomes: bool = False) -> list[str]:
+                   show_removed: bool = False, facts_names: bool = False, press_outcomes: bool = False,
+                   before_after: bool = False, reflect: bool = False) -> list[str]:
     """The turn prompt as up to three groups (operator, notebook, the rest), each joined by a blank line.
     memory_diffs=False leaves out the memory bytes that changed (an admin-page switch).
     affordances=False leaves out the "on this screen before" line (an admin-page switch).
@@ -250,6 +269,8 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     movement_summary=True adds the view movement line (an admin-page switch).
     show_removed=True lists the last 5 entries that left the notebook, under it (an admin-page switch).
     press_outcomes=True marks each press in the recent turns with whether the screen changed over it (an admin-page switch).
+    before_after=True closes with the two-image request (turn_closing_pair) because this turn carries two images.
+    reflect=True lists all recent turns and closes with the review-turn request (turn_reflect).
     facts_on: the fact keys whose run setting facts_<key> is on; their game facts (and the time-here line for "dwell") are shown as one block.
     facts_names: show the names the game supplies instead of neutral ids."""
     texts = prompts.defaults() if texts is None else texts
@@ -280,7 +301,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
         parts.append(prompts.fill(texts["turn_removed"], {"removed": removed}))
     nb_end = len(parts)
     if inp.recent_turns:
-        recent = inp.recent_turns[-MAX_RECENT_TURNS:]
+        recent = inp.recent_turns if reflect else inp.recent_turns[-MAX_RECENT_TURNS:]
         parts.append(prompts.fill(texts["turn_recent"], {"turns": "\n".join(_turn_line(t, texts, press_outcomes) for t in recent)}))
         goal, goal_turns = inp.notebook.goal or "", 0
         for t in reversed(inp.recent_turns):
@@ -320,7 +341,11 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
         parts.append(prompts.fill(texts["turn_reads"], {"reads": inp.read_results}))
     if inp.feedback:
         parts.append(prompts.fill(texts["turn_problems"], {"problems": "\n".join(inp.feedback)}))
-    parts.append(prompts.fill(texts["turn_closing"], {"grid_px": str(inp.platform.grid_px)}))
+    if reflect:
+        parts.append(prompts.fill(texts["turn_reflect"], {"turns": str(len(inp.recent_turns))}))
+    else:
+        closing = "turn_closing_pair" if before_after else "turn_closing"
+        parts.append(prompts.fill(texts[closing], {"grid_px": str(inp.platform.grid_px)}))
     groups = [parts[:op_end], parts[op_end:nb_end], parts[nb_end:]]
     return ["\n\n".join(g) for g in groups if g]
 
@@ -544,6 +569,9 @@ class SlowBrain:
         movement_summary = settings["movement_summary"]
         show_removed = settings["show_removed"]
         press_outcomes = settings["press_outcomes"]
+        before_after = settings["before_after"]
+        reflect = inp.reflect
+        thinking = settings["thinking"]
         facts_on = game_facts.enabled(settings)
         facts_names = game_facts.names_on(settings)
         if not memory_diffs:
@@ -562,14 +590,22 @@ class SlowBrain:
             system = without_show_removed(system)
         if not press_outcomes:
             system = without_press_outcomes(system)
+        if not before_after:
+            system = without_before_after(system)
+        if not settings["reflect"]:
+            system = without_reflect(system)
         if self.system is None:
             system = player_brief(inp.platform, system)
+        pair = before_after and inp.previous_frame is not None  # this turn sends two images
         sections = build_sections(inp, texts, memory_diffs, affordances, goal_staleness,
                                   movement_summary=movement_summary, facts_on=facts_on, show_removed=show_removed,
-                                  facts_names=facts_names, press_outcomes=press_outcomes)
+                                  facts_names=facts_names, press_outcomes=press_outcomes,
+                                  before_after=pair, reflect=reflect)
         text = "\n\n".join(sections)
         prompt = {"t": time.time(), "system": system, "user": text}
         png = grid_png(inp.obs.frame, every=inp.platform.grid_px)
+        if pair:  # the earlier screen first, then the current one
+            png = [grid_png(inp.previous_frame, every=inp.platform.grid_px), png]
         if inp.run_dir is not None:  # the exact prompt of the latest turn, for the admin page
             record = {"t": prompt["t"], "model": model, "system": system, "user": text}
             try:
@@ -577,11 +613,14 @@ class SlowBrain:
             except (OSError, ValueError) as e:  # ValueError: a lone surrogate in operator text
                 prompt_problems.append(f"could not write last_prompt.json: {e}")
         # an operator message must get a "reply"; a profile with strict_schema gets the strict form (every key listed, optional ones nullable)
-        call_schema = schema(inp.platform.buttons, strict=strict_schema(model), reply=bool(inp.operator_new))
-        watcher = _PressWatcher(inp.notebook, inp.platform, inp.on_presses)
+        strict = strict_schema(model)
+        call_schema = (reflect_schema(inp.platform.buttons, strict=strict) if reflect
+                       else schema(inp.platform.buttons, strict=strict, reply=bool(inp.operator_new)))
+        watcher = _PressWatcher(inp.notebook, inp.platform, None if inp.reflect else inp.on_presses)  # a review turn never presses, even if a reply ignores its schema
         try:
-            res = client.complete_json(system, sections, png, call_schema, reasoning="off", on_partial=watcher.feed,
-                                       max_tokens=MAX_REPLY_TOKENS)
+            res = client.complete_json(system, sections, png, call_schema, reasoning="on" if thinking else "off",
+                                       on_partial=watcher.feed,
+                                       max_tokens=THINKING_MAX_TOKENS if thinking else MAX_REPLY_TOKENS)
         except PlannerError as e:
             # a cut-off reply still reports how long the call ran and what the server counted
             lat, pt, ct = (e.latency_s, e.prompt_tokens, e.completion_tokens) if isinstance(e, ReplyCutOff) \
