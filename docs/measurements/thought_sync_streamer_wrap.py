@@ -44,7 +44,9 @@ def compose(panels, frame, *a, **k):
         row.update(turn_t=None, thinking_since=None, thought=None, buttons=None, turns=None, turn_error=None)
     else:
         row.update(turn_t=st.turn_t, thinking_since=st.thinking_since, thought=(st.thought or "")[:80],
-                   buttons=list(st.buttons), turns=st.turns, turn_error=st.turn_error)
+                   buttons=list(st.buttons), turns=st.turns, turn_error=st.turn_error,
+                   decision_start=getattr(st, "decision_start", None),
+                   shot=getattr(st, "decision_shot", None) is not None)
     rows.append(row)
     return _compose(panels, frame, *a, **k)
 
