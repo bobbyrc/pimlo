@@ -439,11 +439,15 @@ its default.
   waits 12 s before SIGKILL so the streamer can reap ffmpeg first.
 - **Threads at exit:** turns run on daemon threads and the planner deadline timer is a daemon;
   non-daemon threads held the process open for up to 180 s.
-- **Journey thumbnails** (`journey.py`): kept on a `turn_start` with `screen_new` only when that event
-  is under 10 s old, so a replayed old event is never paired with today's frame; a fingerprint with
-  more than 4 bits set and at least 20 bits from every kept one. Files `runs/<id>/journey/NNNNNN.png`
-  plus `index.json`, atomic; at most 128 (then every second one is dropped, the newest stays); the strip
-  shows 7. Errors never raise.
+- **Layout** (owner pick "Lanes" + strip A, 2026-11-12, `docs/measurements/2026-11-team-panel.md`): the
+  side panel is a stack of lanes (`overlay.LANES`, one drawing unit per role, each returns its bottom),
+  then the goal and "What it figured out" (the 3 newest notebook entries). Today there is one lane, the
+  player's; framework mode adds coordinator and builder lanes above it (approved target
+  `docs/measurements/2026-11-team-mockups/team-A-team.png`). The run counters (play time, turns, stuck,
+  big model; screens is not shown) live in the strip under the game, each moving one with a bar per 5
+  minutes over the last hour (`OverlayState.hour_bins`, from `turn`, `stuck` and `escalate` events). The
+  journey thumbnail strip was removed with `journey.py`: nothing writes `runs/<id>/journey/` any more,
+  and old runs' folders are left alone (nothing reads them).
 - **Thought bubble** (`overlay._draw_bubble`, `_draw_actions`; owner pick B, 2026-11-12,
   `docs/measurements/2026-11-thought-sync.md`): while a turn has no decision yet (`thinking_now`: a
   `turn_start` with no `turn_early` or `turn` after it) the bubble is violet with "THINKING n s", "usually
@@ -457,7 +461,7 @@ its default.
   progress.json gives the frame rate (`frames / emulated_s`); without them, or when they are malformed, no
   press is lit. The streamer re-renders when the THINKING second, the decision's age or the running press
   changes (`streamer._marks`).
-- **Operator toast:** messages and replies show as a lower third over the journey strip, one at a
+- **Operator toast:** messages and replies show as a lower third over the counter strip, one at a
   time, each for `overlay.TOAST_S` (30 s) after its last update; later ones queue as "+N waiting". A
   reply attaches to every unanswered message sent before it.
 
@@ -497,5 +501,5 @@ its default.
 | What each press did on a screen | `src/pimlo/affordances.py`, `runs/<id>/affordances.json`, `docs/measurements/2026-11-affordances.md` |
 | Notebook health, belief vs evidence | `docs/measurements/2026-11-notebook-wipe.md` (`notebook_wipe.py`), `2026-11-evidence-over-belief.md` (`evidence_replay.py`) |
 | aspen: loaded models, GPU offload, memory alerts | `deploy/aspen/README.md`, `docs/measurements/2026-11-aspen-memory.md`, `src/pimlo/lmstudio.py`, admin Models card, `models_loaded` events |
-| Stream overlay (layout, toast, journey strip) | `src/pimlo/overlay.py`, `src/pimlo/journey.py`, `docs/measurements/2026-11-stream-redesign.md` |
+| Stream overlay (layout, lanes, counter strip, toast) | `src/pimlo/overlay.py`, `docs/measurements/2026-11-team-panel.md`, `docs/measurements/2026-11-stream-redesign.md` |
 | Remote models, cost, daily cap | `src/pimlo/planner_client.py`, `src/pimlo/spend.py`, `<data_dir>/spend.json`, `docs/measurements/2026-11-frontier-fixes.md` |
