@@ -613,6 +613,25 @@ def test_remote_request_shape(remote):
     assert body["reasoning"] == {"effort": "medium"} and "reasoning_effort" not in body
 
 
+def test_remote_request_asks_for_strict_schema(remote, profiles):
+    path = profiles / "test__remote-model.json"
+    data = json.loads(path.read_text())
+    data["strict_schema"] = True
+    path.write_text(json.dumps(data))
+    remote_client().complete_json("sys", "hi", None, {}, reasoning="off")
+    assert remote.requests[-1][2]["response_format"]["json_schema"]["strict"] is True
+
+
+def test_remote_request_without_strict_profile_has_no_strict_key(remote):
+    remote_client().complete_json("sys", "hi", None, {}, reasoning="off")
+    assert "strict" not in remote.requests[-1][2]["response_format"]["json_schema"]
+
+
+def test_local_request_has_no_strict_key(fake_server):
+    PlannerClient(fake_server.url, "m", "k", 5).complete_json("sys", "hi", None, {})
+    assert "strict" not in fake_server.last.json["response_format"]["json_schema"]
+
+
 def test_remote_nonstreaming_and_streaming(remote):
     remote.content = '{"goal": "x"}'
     r = remote_client().complete_json("s", "u", None, {})
@@ -737,3 +756,95 @@ def test_key_echoed_in_http_error_is_redacted(remote):
         remote_client().complete_json("s", "u", None, {})
     assert "<redacted>" in str(exc.value)
     assert REMOTE_KEY not in str(exc.value)
+
+
+# --- lenient JSON, error details and prompt caching ---
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_trailing_text_after_the_json_object_is_ignored(fake_server, streaming):
+    content = '{"thought": "t", "presses": []} assistant to=x {"thought": "t"}'
+    client = PlannerClient(fake_server.url, "m", None, 5)
+    if streaming:
+        fake_server.reply_raw([SSE_HEAD, sse_line(delta(content)), b"data: [DONE]\n\n"])
+        r = client.complete_json("s", "u", None, {}, on_partial=lambda _: None)
+    else:
+        fake_server.reply(envelope(content))
+        r = client.complete_json("s", "u", None, {})
+    assert r.data == {"thought": "t", "presses": []} and r.trailing_text is True
+
+
+@pytest.mark.parametrize("content", ['{"thought": "t"}', '\n  {"thought": "t"}\n'])
+def test_clean_reply_has_no_trailing_text(fake_server, content):
+    fake_server.reply(envelope(content))
+    r = PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
+    assert r.data == {"thought": "t"} and r.trailing_text is False
+
+
+def test_first_value_must_be_a_json_object(fake_server):
+    fake_server.reply(envelope("[1, 2] {}"))
+    with pytest.raises(PlannerError, match="not a JSON object"):
+        PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
+    fake_server.reply(envelope("hello"))
+    with pytest.raises(PlannerError, match="not JSON"):
+        PlannerClient(fake_server.url, "m", None, 5).complete_json("s", "u", None, {})
+
+
+OPENROUTER_RAW_ERROR = json.dumps({"error": {
+    "message": "Provider returned error", "code": 400,
+    "metadata": {"raw": json.dumps({"error": {"message": "Invalid schema for response_format 'plan': Missing 'hold'."}},
+                                   indent=2),
+                 "provider_name": "OpenAI"},
+}}).encode()
+
+
+def test_http_error_shows_the_provider_raw_reason(remote):
+    remote.status, remote.error_body = 400, OPENROUTER_RAW_ERROR
+    with pytest.raises(PlannerError) as exc:
+        remote_client().complete_json("s", "u", None, {})
+    text = str(exc.value)
+    assert "Provider returned error" in text and "OpenAI" in text and "Missing 'hold'" in text
+    assert "\n" not in text
+
+
+def test_http_error_redacts_the_key_echoed_in_metadata(remote):
+    remote.status = 400
+    remote.error_body = json.dumps({"error": {
+        "message": "Provider returned error",
+        "metadata": {"raw": f"upstream said {REMOTE_KEY}"},
+    }}).encode()
+    with pytest.raises(PlannerError) as exc:
+        remote_client().complete_json("s", "u", None, {})
+    assert REMOTE_KEY not in str(exc.value) and "<redacted>" in str(exc.value)
+
+
+def test_http_error_json_encodes_a_dict_raw_reason(remote):
+    remote.status = 400
+    remote.error_body = json.dumps({"error": {
+        "message": "Provider returned error", "metadata": {"raw": {"reason": "bad schema"}}}}).encode()
+    with pytest.raises(PlannerError) as exc:
+        remote_client().complete_json("s", "u", None, {})
+    assert '{"reason": "bad schema"}' in str(exc.value)
+
+
+def test_streamed_error_chunk_shows_detail_and_redacts_key(fake_server):
+    error = {"error": {"message": "boom", "metadata": {"raw": f"upstream said {REMOTE_KEY}"}}}
+    fake_server.reply_raw([SSE_HEAD, sse_line(error), b"data: [DONE]\n\n"])
+    with pytest.raises(PlannerError) as exc:
+        PlannerClient(fake_server.url, "m", REMOTE_KEY, 5).complete_json(
+            "s", "u", None, {}, on_partial=lambda _: None)
+    text = str(exc.value)
+    assert "boom" in text and "upstream said" in text and "<redacted>" in text
+    assert REMOTE_KEY not in text
+
+
+def test_system_prompt_carries_the_profile_cache_marker(remote, profiles):
+    remote_client().complete_json("sys", "hi", None, {}, reasoning="off")
+    assert remote.requests[-1][2]["messages"][0]["content"] == "sys"  # no marker in this profile
+    path = profiles / "test__remote-model.json"
+    data = json.loads(path.read_text())
+    data["system_cache_control"] = {"type": "ephemeral"}
+    path.write_text(json.dumps(data))
+    remote_client().complete_json("sys", "hi", None, {}, reasoning="off")
+    assert remote.requests[-1][2]["messages"][0]["content"] == [
+        {"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}]

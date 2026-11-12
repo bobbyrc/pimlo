@@ -451,6 +451,20 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   spend can pass the cap by the cost of that turn. A call that fails before the provider reports usage (a
   timeout, a dropped stream, or a turn cut short by a restart) is not counted at all, so the provider's own
   dashboard is the authority.
+- **Remote schema, trailing text, provider errors, caching** (2026-11-12): a profile with
+  `"strict_schema": true` gets the strict form of the reply schema (`slow_brain._strict`: every key
+  listed in `required`, optional ones nullable, the fast question's options one field per button) and
+  `json_schema.strict: true`; OpenAI's strict mode refuses the plain schema with HTTP 400, and Anthropic
+  refuses the strict one ("compiled grammar is too large"), so it is per profile, never for every remote
+  model. Every model's parser reads null as absent (`_drop_nulls`). A reply whose first JSON object is
+  followed by more text uses that object and the turn gets "your reply had text after the JSON; it was
+  ignored" (`PlanResult.trailing_text`); nothing else is salvaged. HTTP and stream errors show
+  OpenRouter's `error.metadata.raw` (the provider's real reason; OpenRouter's own message is often only
+  "Provider returned error"), key redacted. `system_cache_control` in a profile puts that
+  `cache_control` on the system prompt: Anthropic models on OpenRouter cache only with an explicit
+  marker (haiku: 5,361 of 6,807 prompt tokens cached, $0.00027 a turn). gpt-6-luna is not working yet:
+  even on OpenAI in strict mode 2 of 4 replies were not fully valid
+  (`docs/measurements/2026-11-frontier-fixes.md`).
 
 ## Where to look
 
@@ -473,4 +487,4 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | Image scale, repeat presses | `docs/measurements/2026-11-move-and-see.md` |
 | Which models aspen keeps loaded, GPU offload, memory alerts | `deploy/aspen/README.md`, `docs/measurements/2026-11-aspen-memory.md`, `src/pimlo/lmstudio.py` (loading), the admin Models card and `models_loaded` events |
 | Stream overlay (layout, toast, journey strip) | `src/pimlo/overlay.py`, `src/pimlo/journey.py`, `docs/measurements/2026-11-stream-redesign.md` |
-| Remote models, cost, daily cap | `src/pimlo/model_profiles/` (provider, price), `src/pimlo/planner_client.py`, `src/pimlo/spend.py`, `<data_dir>/spend.json` |
+| Remote models, cost, daily cap | `src/pimlo/model_profiles/` (provider, price), `src/pimlo/planner_client.py`, `src/pimlo/spend.py`, `<data_dir>/spend.json`, docs/measurements/2026-11-frontier-fixes.md (strict schema, caching) |

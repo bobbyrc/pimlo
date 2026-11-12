@@ -1,8 +1,9 @@
 {
   "model": "openai/gpt-6-luna",
-  "notes": "Remote via OpenRouter. Ids and prices from https://openrouter.ai/api/v1/models, read 2026-11-12 00:16 UTC: input $0.10, output $0.50, cached input $0.01 per million tokens. Prices rise above 272k prompt tokens (pimlo's prompts are about 6k). The listing shows image input, structured_outputs, response_format and reasoning effort none. pimlo records the cost OpenRouter reports in usage.cost; the prices here are only the fallback when it sends none.",
+  "notes": "NOT WORKING YET (2026-11-12): even routed to OpenAI with strict_schema, 2 of 4 replies were fully valid, 1 had text after the JSON and 1 was not JSON (docs/measurements/2026-11-frontier-fixes.md). Remote via OpenRouter, routed to OpenAI only (order [\"openai\"], no fallbacks): Amazon Bedrock accepted the response schema without enforcing it, and 8 of 15 replies had text after the JSON or ran to the token cap (docs/measurements/2026-11-frontier-smoke.md). OpenAI enforces the strict schema pimlo sends to remote models. Prices from https://openrouter.ai/api/v1/models, read 2026-11-12: input $0.10, output $0.50, cached input $0.01, cache write $0.125 per million tokens. Input is set to $0.125 because OpenRouter billed every uncached luna call's prompt tokens at that rate in the frontier smoke (each one is a cache write). Prices rise above 272k prompt tokens (pimlo's prompts are about 6k). pimlo records the cost OpenRouter reports in usage.cost; the prices here are only the fallback when it sends none. strict_schema is on: OpenAI enforces the schema only with json_schema.strict and every key listed in required; without it, 4 of 4 replies routed to OpenAI had text after the JSON (2026-11-12).",
   "provider": {"base_url": "https://openrouter.ai/api/v1", "api_key_env": "OPENROUTER_API_KEY"},
-  "price": {"input_per_m": 0.10, "output_per_m": 0.50, "cached_input_per_m": 0.01},
-  "reasoning_off": {"reasoning": {"effort": "none"}, "provider": {"require_parameters": true}},
-  "reasoning_on": {"reasoning": {"effort": "medium"}, "provider": {"require_parameters": true}}
+  "price": {"input_per_m": 0.125, "output_per_m": 0.5, "cached_input_per_m": 0.01},
+  "strict_schema": true,
+  "reasoning_off": {"reasoning": {"effort": "none"}, "provider": {"order": ["openai"], "allow_fallbacks": false, "require_parameters": true}},
+  "reasoning_on": {"reasoning": {"effort": "medium"}, "provider": {"order": ["openai"], "allow_fallbacks": false, "require_parameters": true}}
 }
