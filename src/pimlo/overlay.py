@@ -160,6 +160,7 @@ class OverlayState:
 
 
 HOUR_BINS, BIN_S = 12, 300  # the strip's bars: 5-minute counts over the last hour
+PREVIOUS_TAIL_BYTES = 4_000_000  # read of events.jsonl.1 at startup, for the bars: an hour of events is ~2 MB
 
 
 def _bins(times, now: float) -> tuple[int, ...]:
@@ -332,6 +333,7 @@ class EventFollower:
         self._seen_ms: set[str] | None = None  # milestone ids seen; None until the first valid doc
         self._milestone: tuple[str, float, float] | None = None
         self._hour: dict[str, deque[float]] = {k: deque(maxlen=5000) for k in (EV_TURN, "stuck", "escalate")}
+        self._load_previous_hour()
         self._open_start: float | None = None  # t of the newest turn_start
         self._decision_start: float | None = None  # turn_start t of the decision shown
         self._press_t0: float | None = None
@@ -411,7 +413,7 @@ class EventFollower:
             stuck_total=self._stuck_total,
             escalations_total=self._esc_total,
             toast=_toast(self._exchanges, now),
-            hour_bins=tuple(_bins(self._hour[k], now) for k in (EV_TURN, "stuck", "escalate")),
+            hour_bins=self._hour_bins(now),
             decision_start=self._decision_start,
             press_t0=self._press_t0,
             press_frames=self._press_frames,
@@ -419,6 +421,32 @@ class EventFollower:
             usual_s=self._usual(),
             decision_shot=self._shots.get(self._decision_start) if self._decision_start is not None else None,
         )
+
+    def _hour_bins(self, now: float) -> tuple[tuple[int, ...], ...]:
+        cutoff = now - HOUR_BINS * BIN_S
+        for q in self._hour.values():  # events arrive in time order: drop what left the hour, so a poll stays cheap
+            while q and q[0] < cutoff:
+                q.popleft()
+        return tuple(_bins(self._hour[k], now) for k in (EV_TURN, "stuck", "escalate"))
+
+    def _load_previous_hour(self) -> None:
+        """After the bot rotates events.jsonl, the last hour starts in events.jsonl.1: take the bars' events from
+        its tail, so a streamer restart does not show empty bars."""
+        try:
+            with (self.run_dir / "events.jsonl.1").open("rb") as f:
+                size = f.seek(0, 2)
+                f.seek(max(0, size - PREVIOUS_TAIL_BYTES))
+                lines = f.read().split(b"\n")
+        except OSError:
+            return
+        for line in lines[1:] if size > PREVIOUS_TAIL_BYTES else lines:  # the first line of a tail is cut
+            try:
+                ev = json.loads(line)
+                kind, t = event_kind(ev.get("kind")), _num(ev.get("t"))
+            except (ValueError, AttributeError, TypeError):
+                continue
+            if kind in self._hour and t is not None:
+                self._hour[kind].append(t)
 
     def _apply_press_cut(self) -> None:
         """After a pause, forget the shown presses' timing if they were still running when the queue was cleared

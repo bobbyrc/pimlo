@@ -701,7 +701,7 @@ def test_turns_from_progress_doc_unchanged_without_turn_events(tmp_path):
 
 # -- the honest bubble: thinking vs decided, running press, screenshot, game tag (2026-11-thought-sync) ----------
 
-from pimlo.overlay import (OverlayState, VIOLET, AMBER, animate, compose,  # noqa: E402
+from pimlo.overlay import (OverlayState, VIOLET, VIOLET_BG, AMBER, animate, compose,  # noqa: E402
                            render_layer, running_press, thinking_now)
 
 
@@ -879,6 +879,46 @@ def test_hour_bins_count_turns_stuck_and_escalations_per_five_minutes(tmp_path):
     assert stuck[-2] == 1 and sum(stuck) == 1 and esc[0] == 1
 
 
-def test_one_lane_today_the_player():
-    from pimlo.overlay import LANES, _draw_player_lane
-    assert LANES == (_draw_player_lane,)
+def test_the_player_lane_draws_the_bubble_and_returns_its_bottom():
+    from pimlo.overlay import LANES, Layer
+    img = Image.new("RGB", (1920, 1080))
+    s = OverlayState(thought="T", turn_t=100.0, buttons=["A"], decision_start=95.0, thinking_since=110.0)
+    bottoms = [lane(img, s, 113.0, Layer(img=None), 136) for lane in LANES]
+    assert bottoms == [448]  # one lane today; the goal starts 30 px below it
+    assert np.array(img)[150, 1500].tolist() == [int(VIOLET_BG[i:i + 2], 16) for i in (1, 3, 5)]  # thinking bubble
+
+
+def test_old_bar_events_are_dropped_as_the_hour_moves_on(tmp_path):
+    now = 100_000.0
+    _ev(tmp_path / "events.jsonl", *[{"t": now - 7200 + k, "kind": "turn"} for k in range(300)],
+        {"t": now - 60, "kind": "turn"}, {"t": now - 30, "kind": "stuck"})
+    f = EventFollower(tmp_path)
+    s = f.poll(now=now)
+    assert sum(s.hour_bins[0]) == 1 and len(f._hour["turn"]) == 1 and len(f._hour["stuck"]) == 1
+    assert sum(f.poll(now=now + 3600).hour_bins[0]) == 0 and len(f._hour["turn"]) == 0
+
+
+def test_bars_survive_a_rotation_of_the_events_file(tmp_path):
+    now = 100_000.0
+    _ev(tmp_path / "events.jsonl.1", {"t": now - 5000, "kind": "turn"}, {"t": now - 600, "kind": "turn"},
+        {"t": now - 300, "kind": "escalate"}, {"t": now - 200, "kind": "look"})  # "look" is the old name of turn
+    (tmp_path / "events.jsonl.1").open("a").write("not json\n")
+    _ev(tmp_path / "events.jsonl", {"t": now - 10, "kind": "turn"})
+    turns, _stuck, esc = EventFollower(tmp_path).poll(now=now).hour_bins
+    assert sum(turns) == 3 and sum(esc) == 1
+
+
+def test_counter_strip_returns_when_the_toast_ends(tmp_path, monkeypatch):
+    import pimlo.overlay as ov
+    _ev(tmp_path / "events.jsonl", {"t": 1000.0, "kind": "operator", "text": "go up"})
+    f = EventFollower(tmp_path)
+    labels = []
+    real = ov._spaced
+    monkeypatch.setattr(ov, "_spaced", lambda d, xy, text, *a, **k: labels.append(text) or real(d, xy, text, *a, **k))
+    render_layer(f.poll(now=1005.0), 1005.0)
+    assert "PLAY TIME" not in labels  # the toast holds the strip
+    labels.clear()
+    s = f.poll(now=1000.0 + 31)
+    assert s.toast is None
+    render_layer(s, 1031.0)
+    assert "PLAY TIME" in labels
