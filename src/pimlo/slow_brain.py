@@ -99,7 +99,7 @@ def _notebook_op(buttons: tuple[str, ...], strict: bool = False, compact: bool =
 def _strict(s):
     """The strict-mode form of a schema: every object lists all its properties in "required" (the required ones
     first in their order, then the rest in order: the order a local grammar writes them) and the optional ones
-    become nullable. Null is read as absent (_drop_nulls)."""
+    become nullable (an enum gains null). Null is read as absent (_drop_nulls)."""
     if isinstance(s, list):
         return [_strict(x) for x in s]
     if not isinstance(s, dict):
@@ -111,7 +111,12 @@ def _strict(s):
         props = {}
         for k in order:
             p = out["properties"][k]
-            props[k] = p if k in req else {**p, "type": [p["type"], "null"]}
+            if k in req:
+                props[k] = p
+            else:  # nullable; an enum gains null too, or a strict endpoint still refuses null
+                props[k] = {**p, "type": [p["type"], "null"]}
+                if "enum" in p and None not in p["enum"]:
+                    props[k]["enum"] = [*p["enum"], None]
         out["properties"] = props
         out["required"] = order
         out["additionalProperties"] = False
