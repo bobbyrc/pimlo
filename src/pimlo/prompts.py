@@ -130,10 +130,17 @@ REGISTRY: tuple[_Spec, ...] = (
           ("actions", "untried"),
           "On this screen before (what each set of presses you sent from here led to, this run): {actions}. "
           "Buttons not pressed on their own on this screen yet: {untried}."),
-    _Spec("turn_stuck", "Stuck line", "Shown when the stuck flag is set.",
-          (), "You seem stuck: what you have been doing is not working. Check the one or two notebook entries you relied on in "
-          "your recent turns: if one of them led you here, vote it -1 or edit it, and leave every other entry as it is. "
-          "An entry at [1] is deleted by a single -1. If your goal led you here, set a new one."),
+    _Spec("turn_stuck", "Stuck line", "Shown when the stuck flag is set: which condition set it ({why}, one of the four lines below).",
+          ("why",), "You are flagged as stuck: {why} An entry at [1] is deleted by a single -1."),
+    _Spec("turn_stuck_repeat", "Stuck reason: repeated press", "The stuck line's {why} when the same press was sent too many times in a row.",
+          ("count",), "you sent the same press {count} times in a row."),
+    _Spec("turn_stuck_unchanged", "Stuck reason: no progress",
+          "The stuck line's {why} when too many presses in a row went by with no turn starting on a new screen and no named-byte change.",
+          ("count",), "in your last {count} presses, no turn started on a screen you had not seen before and no named byte changed."),
+    _Spec("turn_stuck_goal", "Stuck reason: long goal", "The stuck line's {why} when one goal topic held for too many turns.",
+          ("count",), "your goal has been on one topic for {count} turns in a row (rewordings count as the same goal)."),
+    _Spec("turn_stuck_generic", "Stuck reason: unknown", "The stuck line's {why} when the reason is not known.",
+          (), "your recent presses repeated, reached no new screen, or stayed under one goal for many turns."),
     _Spec("turn_goal_stale", "Stale goal",
           "Shown on every turn once the bot has been stuck several times under one goal (rewordings count as the same goal): "
           "how long the goal has held and how often the bot was stuck under it.",

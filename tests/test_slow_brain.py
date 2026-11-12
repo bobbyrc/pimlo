@@ -35,7 +35,7 @@ def test_prompt_sections_and_no_game_words():
     text, png = build_prompt(inp())
     assert png[:4] == b"\x89PNG"
     for h in ("Your notebook:", "Your last actions:", "Screen changed since your last turn: yes",
-              "You seem stuck: what you have been doing is not working.", "Memory bytes that changed",
+              "You are flagged as stuck:", "Memory bytes that changed",
               "Bytes you asked to read:\nC000: 01", "Problems with your last answer:\nbad",
               "Choose up to 12 button presses"):
         assert h in text
