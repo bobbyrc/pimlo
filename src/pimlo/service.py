@@ -23,6 +23,8 @@ from pimlo import admin, bot as botmod, lmstudio, prompts, run_settings
 from pimlo.audiobus import AudioBus
 from pimlo.config import load_settings
 from pimlo.framebus import FrameBus
+from pimlo.model_profiles import remote_models
+from pimlo.spend import Spend
 from pimlo.progress import load_probe
 from pimlo.runs import Game, RunStore, game_roots, list_games, match_game
 from pimlo.runtime import GameLoopError
@@ -168,14 +170,20 @@ class Service:
 
     def list_models(self) -> list[str]:
         base, key = self.settings.planner_url.rstrip("/"), self.settings.bonsai_server_api_key
+        ids: list[str] = []
         try:
-            return [m["id"] for m in _get_data(f"{base}/api/v0/models", key) if m.get("type") == "vlm"]
+            ids = [m["id"] for m in _get_data(f"{base}/api/v0/models", key) if m.get("type") == "vlm"]
         except Exception:
-            pass
-        try:
-            return [m["id"] for m in _get_data(f"{base}/v1/models", key)]
-        except Exception:
-            return []
+            try:
+                ids = [m["id"] for m in _get_data(f"{base}/v1/models", key)]
+            except Exception:
+                ids = []
+        return ids + [m for m in remote_models() if m not in ids]
+
+    def set_budget_cap(self, cap_usd: float) -> dict:
+        self.bot.spend.set_cap(cap_usd)  # ValueError or OSError goes to the admin page as an error
+        self.bot._event_quiet("setting", name="daily_cap_usd", value=float(cap_usd))
+        return self.bot.spend.snapshot()
 
     # -- runs -----------------------------------------------------------------------------
     def _store(self) -> RunStore:
@@ -380,8 +388,9 @@ def main(argv: list[str] | None = None, ready: Callable[[Service, object], None]
     probe = load_probe(botmod._integration_dir(s, integration_dir))
     bus = FrameBus(run_dir / "frame.bin", create=True)
     abus = AudioBus(run_dir / "audio.bin", create=True, rate=int(emu.audio_rate))
+    spend = Spend(s.data_dir / "spend.json", run_dir.name)
     bot = botmod.Bot(emu, brain, fast_loop, run_dir, realtime=not args.fast, frame_sink=bus.write,
-                     audio_sink=abus.write, progress_probe=probe)
+                     audio_sink=abus.write, progress_probe=probe, spend=spend)
     models = lmstudio.ModelManager(s.planner_url, s.bonsai_server_api_key, s.data_dir / "lmstudio_loaded.json",
                                    unload_unknown=s.lmstudio_unload_unknown, on_event=bot._event_quiet)
     # before the first turn, so no turn runs against a half-loaded model; on failure turns use LM Studio's JIT load

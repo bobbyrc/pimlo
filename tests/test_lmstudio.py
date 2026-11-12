@@ -6,6 +6,7 @@ import time
 import pytest
 from lmstudio_stub import StubLMStudio
 
+from pimlo import lmstudio
 from pimlo.lmstudio import ModelManager
 
 
@@ -229,3 +230,22 @@ def test_unreadable_profile_is_an_error_string_in_ensure_and_snapshot(tmp_path, 
         assert len(errors) == 1 and "profile unreadable" in errors[0]
         m._loading = "a"  # a load in progress while the profile cannot be read
         assert m.snapshot()["loaded"][0]["context_length"] is None
+
+
+def test_remote_models_are_never_loaded_or_unloaded(tmp_path, profiles, events, monkeypatch):
+    monkeypatch.setattr(lmstudio, "is_remote", lambda m, d=None: m.startswith("remote/"))
+    with StubLMStudio(catalog=["a"]) as stub:
+        m = make(tmp_path, stub, profiles, events)
+        assert m.ensure(["remote/a", "remote/b"]) == []
+        assert m.prune(["remote/a"]) == []
+        assert stub.requests == []  # all remote: no call at all
+        assert m.ensure(["remote/a", "a"]) == []
+        assert loads(stub) == ["a"]  # only the local one is loaded
+
+
+def test_prune_of_nothing_still_unloads_pimlo_owned_models(tmp_path, profiles, events):
+    with StubLMStudio(catalog=["a"]) as stub:
+        m = make(tmp_path, stub, profiles, events)
+        m.ensure(["a"])
+        assert m.prune([]) == []
+        assert "a" not in stub.loaded

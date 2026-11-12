@@ -91,6 +91,10 @@ class FakeController:
         self._record("set_run_setting", name, value)
         return {name: value}
 
+    def set_budget_cap(self, cap_usd):
+        self._record("set_budget_cap", cap_usd)
+        return {"day": "2026-11-11", "today_usd": 0.0, "run_usd": 0.0, "cap_usd": cap_usd}
+
     def reset_prompt(self, prompt_id):
         self._record("reset_prompt", prompt_id)
 
@@ -799,6 +803,7 @@ GUARDED_POSTS = [
     ("/runs/switch", {"id": "r1"}),
     ("/prompts/set", {"id": "player_brief", "text": "new {buttons} {fps}"}),
     ("/settings", {"name": "memory_diffs", "value": False}),
+    ("/budget", {"cap_usd": 2.5}),
 ]
 
 
@@ -1180,3 +1185,45 @@ def test_real_page_has_workspace_pages_and_keeps_every_control():
     assert "Sound starts muted" in page  # owner ruling: the sound hint stays
     assert js.count("review: true") == 7  # goal_staleness, movement_summary, press_outcomes, thinking, button_labels_note, before_after, reflect
     assert '"awaiting review"' in js
+
+
+def test_budget_post_forwards_cap_and_returns_spend(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    status, _, body = post_json(base, "/budget", {"cap_usd": 2.5})
+    assert status == 200
+    assert json.loads(body) == {"ok": True, "spend": {"day": "2026-11-11", "today_usd": 0.0,
+                                                      "run_usd": 0.0, "cap_usd": 2.5}}
+    assert ctl.calls[-1] == ("set_budget_cap", 2.5)
+
+
+def test_budget_post_rejects_bad_caps_without_calling(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    for obj in [{"cap_usd": True}, {"cap_usd": "3"}, {"cap_usd": -1}, {"cap_usd": 10001},
+                {"cap_usd": None}, {}, [], {"cap_usd": float("nan")}]:
+        status, _, body = post_json(base, "/budget", obj)
+        assert status == 400 and "cap_usd must be a number from 0 to 10000" in json.loads(body)["error"], obj
+    assert ctl.calls == []
+
+
+def test_budget_post_errors_map_to_400_and_500(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    ctl.fail = ValueError("bad cap")
+    status, _, body = post_json(base, "/budget", {"cap_usd": 1})
+    assert status == 400 and json.loads(body) == {"error": "bad cap"}
+    ctl.fail = OSError("disk full")
+    status, _, body = post_json(base, "/budget", {"cap_usd": 1})
+    assert status == 500
+    assert "could not save the cap" in json.loads(body)["error"]
+
+
+def test_budget_post_huge_integer_is_400_without_calling(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    body = b'{"cap_usd": 1' + b'0' * 400 + b'}'
+    status, raw = post_with_headers(base, "/budget", body, {"Content-Type": "application/json"})
+    assert status == 400
+    assert "cap_usd must be a number from 0 to 10000" in json.loads(raw)["error"]
+    assert ctl.calls == []

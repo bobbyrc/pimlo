@@ -53,7 +53,7 @@ disagree, the spec wins and this file should be fixed.
 7. **Models:** Bonsai 2 9B is the default slow brain. The escalation model is Gemma 4 26B
    (`google/gemma-4-26b-a4b-qat`, set by the owner), used when the bot is stuck twice in a row and on
    every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
-   The admin page hot-swaps models per role without a restart.
+   The admin page hot-swaps models per role without a restart. Remote frontier models (OpenRouter first) may be used in either role for comparison (owner, 2026-11-11), under a daily dollar cap that pauses the run (default $10, editable in the admin).
 8. **Operator steering is the owner's channel.** Guidance typed in the admin chat is the only
    sanctioned way game-specific help reaches the model, and it is shown on stream. Product code still
    never hardcodes game knowledge.
@@ -107,16 +107,18 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     - repeat presses: `repeat` (`buttons`, `of`, `ran`, `stopped`: unchanged|limit; one per repeat press, logged when it ends; logged only, the overlay ignores it).
     - admin commands: `command, command_failed, paused, resumed_play, run_switch, prompt_edit,
       setting` (`prompt_edit` has `id` and `action` set|reset; `setting` has `name` and `value`,
-      one per flip of a per-run switch; both logged only, never shown on stream);
+      one per flip of a per-run switch, and `daily_cap_usd` (a number `value`) when the daily cap changes; all logged only, never shown on stream);
     - operator chat: `operator, reply, operator_dropped, operator_undeliverable`.
     - history archive: `history_failed` (`error`; logged once per outage, e.g. the archive drive is not mounted).
     - model loading: `models_loaded` (`models`: list of {`model`, `instance_id`, `context_length`, `by_pimlo`}; `loaded`: model ids this step loaded; `unloaded`: instance ids it unloaded; logged once at startup and whenever the set of loaded instances changes), `models_load_failed` (`model` or null, `error`). Both logged only; the overlay ignores them.
+    - budget: `budget_paused` (`day`, `today_usd`, `run_usd`, `cap_usd`; today's remote spend reached the daily cap while a role uses a remote model; followed by `paused`), `spend_save_failed` (`error`).
   - Runs written before the look → turn rename (2026-11-09) use `look_start, look, look_failed,
     look_discarded`; product readers map them with `progress.event_kind` (the standalone scripts in
     `docs/measurements/` keep their own copy of the map), and old files are never rewritten.
-  - **`turn` fields:** `thought, buttons, expect, notebook_ops, goal, model, latency_s, ttft_s, finish_reason, problems`.
+  - **`turn` fields:** `thought, buttons, expect, notebook_ops, goal, model, latency_s, ttft_s, finish_reason, problems, cost_usd`.
     `ttft_s` is the seconds until the first streamed token (a model load shows as a spike there), and
     `finish_reason` is the server's reason for ending the reply (`stop`, `length`); both are null when unknown.
+    `cost_usd` is the dollars for the turn's planner calls (provider-reported `usage.cost`, else profile prices; 0 for local models).
   - **`turn_start` fields:** `model, escalated, screen_changed` (whether the screen changed since the previous turn), `screen_new` (this turn's screen was never seen before), `screen_seen` (times it was seen before), `press_outcomes` (the previous turn's presses in its `buttons` order: whether the screen changed over each one, a list of booleans; null when unknown: the first turn of a process, a turn without presses, or a count that does not match; recorded whatever the run setting says).
   - **`stuck` fields:** `reason`: `repeat` (6 identical presses), `unchanged` (20 presses without a new turn screen or a named-byte change) or `goal` (200 turns under one goal topic; rewordings count as the same goal).
   - If you add or rename a field, update `overlay.py`'s `EventFollower` and its tests in the same
@@ -435,6 +437,35 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   all graphics data.
 - **Archived frames** keep every game pixel up to 640×480 (`history.MAX_THUMB_W/H`); the old 256×240 cap
   stored 320×224 screens at 160×112.
+- **Remote models and spend** (2026-11-11): a profile with `provider` and `price` makes its model remote
+  (`model_profiles.is_remote`). Calls go to the profile's `base_url`; the model is never loaded or unloaded
+  on LM Studio, and `ModelManager` makes no HTTP call when every role is remote. The profile names the
+  key's environment variable (`api_key_env`), never the key: the value is read on each call from the
+  environment, then `~/.config/pimlo/secrets.env`, and is never logged, put in an event or shown in an
+  error. Remote requests send no `reasoning_effort` (the LM Studio thinking gotcha above does not apply);
+  they send the profile's `reasoning_off`/`reasoning_on` fields only. The examples send
+  `provider: {require_parameters: true}` so OpenRouter routes only to providers that honour
+  `response_format`; a provider that rejects the schema shows as "planner returned HTTP 400: <message>".
+  Each call's dollars go to `Spend` (`src/pimlo/spend.py`, `<data_dir>/spend.json`, per UTC day and per
+  run). Before a turn starts, `_tick` logs `budget_paused` and then `paused` (the existing pause marker)
+  when today's total has reached the cap and a role is remote. A turn already running still finishes, so
+  spend can pass the cap by the cost of that turn. A call that fails before the provider reports usage (a
+  timeout, a dropped stream, or a turn cut short by a restart) is not counted at all, so the provider's own
+  dashboard is the authority.
+- **Remote schema, trailing text, provider errors, caching** (2026-11-12): a profile with
+  `"strict_schema": true` gets the strict form of the reply schema (`slow_brain._strict`: every key
+  listed in `required`, optional ones nullable, the fast question's options one field per button) and
+  `json_schema.strict: true`; OpenAI's strict mode refuses the plain schema with HTTP 400, and Anthropic
+  refuses the strict one ("compiled grammar is too large"), so it is per profile, never for every remote
+  model. Every model's parser reads null as absent (`_drop_nulls`). A reply whose first JSON object is
+  followed by more text uses that object and the turn gets "your reply had text after the JSON; it was
+  ignored" (`PlanResult.trailing_text`); nothing else is salvaged. HTTP and stream errors show
+  OpenRouter's `error.metadata.raw` (the provider's real reason; OpenRouter's own message is often only
+  "Provider returned error"), key redacted. `system_cache_control` in a profile puts that
+  `cache_control` on the system prompt: Anthropic models on OpenRouter cache only with an explicit
+  marker (haiku: 5,361 of 6,807 prompt tokens cached, $0.00027 a turn). gpt-6-luna is not working yet:
+  even on OpenAI in strict mode 2 of 4 replies were not fully valid
+  (`docs/measurements/2026-11-frontier-fixes.md`).
 
 ## Where to look
 
@@ -458,3 +489,4 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 | Whether a model can see what a press did; comparing settings over several short runs | `docs/measurements/eye_test.py`, `docs/measurements/short_bench.py`, `docs/measurements/2026-11-sight-first.md` (never bench against the model the live stream is using: they share its context) |
 | Which models aspen keeps loaded, GPU offload, memory alerts | `deploy/aspen/README.md`, `docs/measurements/2026-11-aspen-memory.md`, `src/pimlo/lmstudio.py` (loading), the admin Models card and `models_loaded` events |
 | Stream overlay (layout, toast, journey strip) | `src/pimlo/overlay.py`, `src/pimlo/journey.py`, `docs/measurements/2026-11-stream-redesign.md` |
+| Remote models, cost, daily cap | `src/pimlo/model_profiles/` (provider, price), `src/pimlo/planner_client.py`, `src/pimlo/spend.py`, `<data_dir>/spend.json`, docs/measurements/2026-11-frontier-fixes.md (strict schema, caching) |

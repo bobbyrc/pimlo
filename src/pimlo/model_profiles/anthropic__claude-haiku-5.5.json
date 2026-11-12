@@ -1,0 +1,9 @@
+{
+  "model": "anthropic/claude-haiku-5.5",
+  "notes": "Remote via OpenRouter. Ids and prices from https://openrouter.ai/api/v1/models, read 2026-11-12 00:16 UTC: input $0.10, output $0.50, cached input $0.01 per million tokens. The listing shows image input, structured_outputs, response_format and reasoning effort none. pimlo records the cost OpenRouter reports in usage.cost; the prices here are only the fallback when it sends none. The system prompt carries cache_control {type: ephemeral}: on OpenRouter, Anthropic models cache only with an explicit marker (https://openrouter.ai/docs/guides/best-practices/prompt-caching; minimum 512 tokens for this model). Cache writes cost $0.125 and reads $0.01 per million tokens.",
+  "provider": {"base_url": "https://openrouter.ai/api/v1", "api_key_env": "OPENROUTER_API_KEY"},
+  "price": {"input_per_m": 0.1, "output_per_m": 0.5, "cached_input_per_m": 0.01},
+  "system_cache_control": {"type": "ephemeral"},
+  "reasoning_off": {"reasoning": {"effort": "none"}, "provider": {"require_parameters": true}},
+  "reasoning_on": {"reasoning": {"effort": "medium"}, "provider": {"require_parameters": true}}
+}

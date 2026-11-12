@@ -22,6 +22,7 @@ from pimlo.fast_brain import FastQuestion
 from pimlo.fast_loop import FastOutcome
 from pimlo.motion import MotionSummary, MotionTracker, Odometer
 from pimlo.platform import Platform
+from pimlo.spend import Spend
 from pimlo.runtime import GameLoopError
 from pimlo.screens import fingerprint
 from pimlo.slow_brain import PRESS_HISTORY_TURNS, SlowDecision
@@ -2012,3 +2013,101 @@ def test_reflect_setting_off_never_makes_a_review_turn(tmp_path, monkeypatch):
     stop_join(bot, t)
     assert not any(i.reflect for i in brain.inputs)
     assert not any(e["kind"] == "reflect" for e in events(tmp_path))
+
+
+class CostBrain(SettingsBrain):
+    """Reports each cost through the client's on_cost hook, as PlannerClient does, then answers or raises."""
+
+    def __init__(self, costs=(), fail=False):
+        super().__init__([Press(frozenset({"B"}), 1, 0)])
+        self.client = SimpleNamespace(on_cost=None)
+        self.costs, self.fail = list(costs), fail
+
+    def take_turn(self, inp, escalate):
+        for usd in self.costs:
+            self.client.on_cost("m", usd)
+        if self.fail:
+            raise RuntimeError("boom")
+        return super().take_turn(inp, escalate)
+
+
+def test_turn_cost_is_on_the_turn_event_and_the_spend_file(tmp_path):
+    bot = Bot(FakeEmu(), CostBrain([0.25]), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn" in kinds(tmp_path))
+    stop_join(bot, t)
+    turn = next(e for e in events(tmp_path) if e["kind"] == "turn")
+    assert turn["cost_usd"] == 0.25
+    assert Spend(tmp_path / "spend.json", tmp_path.name).today() == 0.25
+
+
+def test_local_turn_costs_nothing_and_writes_no_spend_file(tmp_path):
+    bot = Bot(FakeEmu(), SettingsBrain([Press(frozenset({"B"}), 1, 0)]), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn" in kinds(tmp_path))
+    stop_join(bot, t)
+    assert next(e for e in events(tmp_path) if e["kind"] == "turn")["cost_usd"] == 0.0
+    assert not (tmp_path / "spend.json").exists()
+
+
+def test_cost_of_a_failed_turn_still_counts(tmp_path):
+    bot = Bot(FakeEmu(), CostBrain([0.1], fail=True), None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn_failed" in kinds(tmp_path))
+    stop_join(bot, t)
+    assert Spend(tmp_path / "spend.json", tmp_path.name).today() == pytest.approx(0.1)
+
+
+def test_remote_model_over_daily_cap_pauses_instead_of_starting_a_turn(tmp_path, monkeypatch):
+    from pimlo import bot as bot_module
+    monkeypatch.setattr(bot_module, "is_remote", lambda m, *a: True)
+    spend = Spend(tmp_path / "spend.json", "r")
+    spend.set_cap(0)
+    brain = SettingsBrain([Press(frozenset({"B"}), 1, 0)])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False, spend=spend)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "paused" in kinds(tmp_path))
+    stop_join(bot, t)
+    assert (tmp_path / "paused").exists()
+    assert "turn_start" not in kinds(tmp_path) and brain.calls == []
+    bp = next(e for e in events(tmp_path) if e["kind"] == "budget_paused")
+    assert set(bp) >= {"t", "kind", "day", "today_usd", "run_usd", "cap_usd"}
+    assert bp["cap_usd"] == 0
+
+
+def test_local_model_over_daily_cap_still_runs_turns(tmp_path, monkeypatch):
+    from pimlo import bot as bot_module
+    monkeypatch.setattr(bot_module, "is_remote", lambda m, *a: False)
+    spend = Spend(tmp_path / "spend.json", "r")
+    spend.set_cap(0)
+    bot = Bot(FakeEmu(), SettingsBrain([Press(frozenset({"B"}), 1, 0)]), None, tmp_path, realtime=False, spend=spend)
+    t = run_bg(bot)
+    wait_until(lambda: (tmp_path / "events.jsonl").exists() and "turn" in kinds(tmp_path))
+    stop_join(bot, t)
+    assert "budget_paused" not in kinds(tmp_path)
+
+
+def test_status_reports_spend_snapshot(tmp_path):
+    bot = Bot(FakeEmu(), SettingsBrain(), None, tmp_path, realtime=False)
+    assert set(bot.status()["spend"]) == {"day", "today_usd", "run_usd", "cap_usd"}
+
+
+def test_main_keeps_spend_in_the_data_dir(tmp_path, monkeypatch):
+    from pimlo import bot as bot_mod
+    seen = {}
+
+    class FakeBot:
+        def __init__(self, *args, spend, **kwargs):
+            seen["spend"] = spend
+
+        def run(self, seconds):
+            pass
+
+    monkeypatch.setattr("pimlo.config.load_settings", lambda: SimpleNamespace(data_dir=tmp_path / "data"))
+    monkeypatch.setattr(bot_mod, "build_parts", lambda *a, **k: (None, None, None))
+    monkeypatch.setattr(bot_mod, "load_probe", lambda *a: None)
+    monkeypatch.setattr(bot_mod, "_integration_dir", lambda *a: None)
+    monkeypatch.setattr(bot_mod, "Bot", FakeBot)
+    monkeypatch.setattr(bot_mod.signal, "signal", lambda *a: None)
+    bot_mod.main(["--run-dir", str(tmp_path / "runs" / "r1")])
+    assert seen["spend"].path == tmp_path / "data" / "spend.json"
