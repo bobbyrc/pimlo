@@ -24,7 +24,8 @@ IDS = [
     "turn_recent", "turn_line", "turn_presses", "turn_actions", "turn_screen_changed", "turn_screen_seen",
     "turn_screen_new", "turn_game_facts", "turn_fact_location", "turn_fact_player_marker", "turn_fact_entities",
     "turn_fact_counter", "turn_fact_dwell", "turn_motion", "turn_motion_cut", "turn_motion_goal", "turn_motion_since_cut",
-    "turn_affordances", "turn_stuck", "turn_goal_stale", "turn_memory",
+    "turn_affordances", "turn_stuck", "turn_stuck_repeat", "turn_stuck_unchanged", "turn_stuck_goal", "turn_stuck_generic",
+    "turn_goal_stale", "turn_memory",
     "turn_reads", "turn_problems", "turn_closing", "turn_closing_pair", "turn_reflect",
 ]
 GAME_WORDS = re.compile(r"pok[eé]mon|game ?boy|nintendo|pallet|\boak\b|\bgym|badge|trainer", re.I)
@@ -148,7 +149,7 @@ def test_override_round_trip_and_file_location(tmp_path):
 
 
 def test_reset_removes_override_and_second_reset_is_noop(tmp_path):
-    prompts.set_prompt(tmp_path, "turn_stuck", "calm down {x}")
+    prompts.set_prompt(tmp_path, "turn_stuck", "calm down {x} {why}")
     prompts.reset_prompt(tmp_path, "turn_stuck")
     assert not (tmp_path / "prompts" / "turn_stuck.txt").exists()
     prompts.reset_prompt(tmp_path, "turn_stuck")
@@ -215,7 +216,7 @@ def test_broken_overrides_fall_back_and_are_reported(tmp_path):
     decision = SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(_inp(stuck=True), False)
     assert rec.calls[0][1] == without_reflect(without_before_after(without_press_outcomes(without_show_removed(without_game_facts(without_button_labels_note(
         without_movement_summary(player_brief(GB, prompts.defaults()["player_brief"]))))))))  # switch off by default
-    assert "You seem stuck: what you have been doing is not working." in rec.calls[0][2]
+    assert "You are flagged as stuck:" in rec.calls[0][2]
     notes = " ".join(decision.problems)
     assert "turn_stuck" in notes and "player_brief" in notes
     listed = {p.id: p for p in prompts.list_prompts(tmp_path)}
@@ -294,8 +295,8 @@ def test_lone_surrogate_in_operator_text_is_reported_not_raised(tmp_path):
 
 
 def test_set_prompt_twice_leaves_only_the_prompt_file(tmp_path):
-    prompts.set_prompt(tmp_path, "turn_stuck", "calm {x}")
-    prompts.set_prompt(tmp_path, "turn_stuck", "calm again")
+    prompts.set_prompt(tmp_path, "turn_stuck", "calm {x} {why}")
+    prompts.set_prompt(tmp_path, "turn_stuck", "calm again {why}")
     assert sorted(p.name for p in (tmp_path / "prompts").iterdir()) == ["turn_stuck.txt"]
 
 
@@ -390,9 +391,25 @@ def test_affordances_off_drops_line_and_brief_sentence(tmp_path):
 
 
 
-def test_stuck_line_scopes_the_audit_and_states_the_vote_fact():
-    t = prompts.defaults()["turn_stuck"]
-    assert t.startswith("You seem stuck: what you have been doing is not working.")
-    assert "one or two notebook entries you relied on" in t and "leave every other entry as it is" in t
-    assert "An entry at [1] is deleted by a single -1." in t
-    assert "vote them down or forget them" not in t
+def test_stuck_line_states_facts_without_instructions():
+    d = prompts.defaults()
+    for pid in ("turn_stuck", "turn_stuck_repeat", "turn_stuck_unchanged", "turn_stuck_goal", "turn_stuck_generic"):
+        low = d[pid].lower()
+        for word in ("vote it", "vote them", "edit it", "forget", "set a new", "check ", "leave every", "should", " try "):
+            assert word not in low, (pid, word)
+    assert "An entry at [1] is deleted by a single -1." in d["turn_stuck"]
+
+
+@pytest.mark.parametrize("reason, count, why", [
+    ("repeat", 6, "you sent the same press 6 times in a row."),
+    ("unchanged", 20, "your last 20 presses reached no screen you had not seen before and changed no named byte."),
+    ("goal", 200, "your goal has been on one topic for 200 turns in a row (rewordings count as the same goal)."),
+    (None, 0, "your recent presses repeated, reached no new screen, or stayed under one goal for many turns."),
+])
+def test_stuck_line_names_the_reason_and_count(reason, count, why):
+    text = _sections_text(_inp(stuck=True, stuck_reason=reason, stuck_count=count))
+    assert f"You are flagged as stuck: {why} An entry at [1] is deleted by a single -1." in text
+
+
+def test_no_stuck_line_when_not_stuck():
+    assert "flagged as stuck" not in _sections_text(_inp(stuck=False, stuck_reason="repeat", stuck_count=6))

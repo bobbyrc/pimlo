@@ -189,6 +189,8 @@ class TurnInput:
     affordances: list[ActionStats] | None = None  # press sets recorded on this turn's screen (affordances.Affordances.lookup); None or [] = no line
     goal_age: int = 0  # turns under the current goal topic (StuckFlag.goal_age)
     goal_trips: int = 0  # stuck trips under the current goal topic (StuckFlag.goal_trips)
+    stuck_reason: str | None = None  # why the stuck flag tripped (StuckFlag.reason: "repeat", "unchanged" or "goal"); None = not known, a generic line
+    stuck_count: int = 0  # the count that tripped it (StuckFlag.limit)
     motion: MotionSummary | None = None  # the view's movement over recent turns (motion.Odometer.summary); None = no line
     game_facts: list[dict] = field(default_factory=list)  # the game plug-in's typed fact records (probe "facts"; see game_facts); each shown while run setting facts_<key> is on
     previous_frame: object = None  # the frame the model saw on its previous finished turn; None when there is none, e.g. the first turn of a process; shown first when run setting before_after is on
@@ -325,7 +327,9 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
         if line is not None:
             parts.append(line)
     if inp.stuck:
-        parts.append(prompts.fill(texts["turn_stuck"], {}))
+        why_id = f"turn_stuck_{inp.stuck_reason}" if inp.stuck_reason in ("repeat", "unchanged", "goal") else "turn_stuck_generic"
+        why = prompts.fill(texts[why_id], {"count": str(inp.stuck_count)})
+        parts.append(prompts.fill(texts["turn_stuck"], {"why": why}))
     stale_goal = " ".join((inp.notebook.goal or "").split())
     if goal_staleness and stale_goal and inp.goal_trips >= GOAL_STALE_TRIPS:
         parts.append(prompts.fill(texts["turn_goal_stale"], {

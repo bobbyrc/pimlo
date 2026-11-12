@@ -237,3 +237,8 @@ def test_reworded_goal_from_a_real_run_keeps_its_count():
         flag.on_turn("Select badge #2")
     assert flag.goal_age == 159 + 553
     assert flag.goal_trips == trips
+
+
+def test_limit_is_the_threshold_for_each_reason():
+    flag = StuckFlag(repeat_limit=3, unchanged_limit=4, goal_limit=5)
+    assert (flag.limit("repeat"), flag.limit("unchanged"), flag.limit("goal")) == (3, 4, 5)
