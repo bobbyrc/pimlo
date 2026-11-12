@@ -1,5 +1,20 @@
 # pimlo — work tracker
 
+## Sight-first harness (2026-11-11, owner approved all five)
+Why: the models cannot see what their presses did (one still picture per turn, thinking off, notebook
+rarely written), and every past comparison was one run per arm. New switches are built default off
+so the short benchmark can compare them.
+- [ ] U1 Eye test: `docs/measurements/eye_test.py` (before/after picture questions, truth from RAM);
+      `PlannerClient.complete_json` accepts a list of images.
+- [ ] U2 Run setting `thinking` (default off): reasoning on, reply limit 4096 tokens.
+- [ ] U3 Run setting `before_after` (default off): the previous turn's screen is sent with the current one. After U1, U2.
+- [ ] U4 Short benchmark: `docs/measurements/short_bench.py` (N short runs from the in-game start state, summary per label).
+- [ ] U5 Run setting `reflect` (default off): every 50 turns a notebook-only review turn by the escalation model. After U3.
+- [ ] Final: full suite (`uv run pytest -q` and `-m rom`), eye test on the models loaded on aspen, one short bench arm.
+- Ruling R1: all three switches default off — nothing is measured yet, and the bench needs a clean baseline — cost if wrong: the live run does not benefit until the owner flips them.
+- Ruling R2: `thinking` applies to both roles and the reply cap rises to 4096 only while it is on — LM Studio counts reasoning tokens against max_tokens — cost if wrong: cut-off turns, visible as finish_reason "length".
+- Ruling R3: the short bench starts from the integration's in-game start state via a seeded snapshot file, not power-on — 20 minutes from power-on is spent in the intro — cost if wrong: it does not measure the title and naming screens.
+
 Spec: docs/superpowers/specs/2026-11-08-pimlo-emulator-bot-design.md (revision 2, approved)
 
 ## Plans
