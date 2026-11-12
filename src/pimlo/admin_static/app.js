@@ -1092,6 +1092,8 @@
       helper: "Each press in the recent turns, marked with whether the screen changed over it." },
     { name: "thinking", group: "turn", label: "Model thinking", def: false, review: true,
       helper: "The model reasons before it answers. Turns take longer; the reply limit rises from 1024 to 4096 tokens." },
+    { name: "before_after", group: "turn", label: "Before and after pictures", def: false, review: true,
+      helper: "Each turn sends two images: the screen pimlo saw on its previous turn, then the current one." },
     { name: "repeat_presses", group: "controls", label: "Repeat presses", def: true,
       helper: "A press may repeat up to 16 times; it stops when the screen stops changing." },
     { name: "button_labels_note", group: "controls", label: "Button names are labels", def: false, review: true,

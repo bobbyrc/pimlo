@@ -1044,3 +1044,47 @@ def test_take_turn_removed_switch_default_off_then_on(tmp_path):
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
     assert _REMOVED_SENTENCE in rec.systems[-1]
     assert "Recently removed from your notebook" in rec.users[-1]
+
+
+class ImgFake(Fake):
+    def __init__(self):
+        super().__init__()
+        self.imgs, self.users, self.systems = [], [], []
+
+    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None, max_tokens=None):
+        self.imgs.append(img)
+        self.users.append("\n\n".join(user) if isinstance(user, list) else user)
+        self.systems.append(system)
+        return PlanResult({"thought": "x", "presses": []}, None, 1.5, 7, 9, None)
+
+
+def _pair_closing():
+    return prompts.fill(prompts.defaults()["turn_closing_pair"], {"grid_px": str(GB.grid_px)})
+
+
+def test_before_after_sends_previous_and_current_screen(tmp_path):
+    run_settings.save(tmp_path, "before_after", True)
+    prev = np.full((144, 160, 3), 255, np.uint8)
+    f = ImgFake()
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path, previous_frame=prev), False)
+    img = f.imgs[0]
+    assert isinstance(img, list) and len(img) == 2 and all(isinstance(b, bytes) for b in img)
+    assert img[0] != img[1]  # the earlier screen first, then the current one
+    assert f.users[0].endswith(_pair_closing())
+
+
+def test_before_after_without_earlier_screen_sends_one_image(tmp_path):
+    run_settings.save(tmp_path, "before_after", True)
+    f = ImgFake()
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path, previous_frame=None), False)
+    assert isinstance(f.imgs[0], bytes)
+    assert f.users[0].endswith(prompts.fill(prompts.defaults()["turn_closing"], {"grid_px": str(GB.grid_px)}))
+
+
+def test_before_after_off_sends_one_image_and_no_pair_text(tmp_path):
+    prev = np.full((144, 160, 3), 255, np.uint8)
+    f = ImgFake()
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path, previous_frame=prev), False)
+    assert isinstance(f.imgs[0], bytes)
+    assert "two images" not in f.systems[0]
+    assert not f.users[0].endswith(_pair_closing())

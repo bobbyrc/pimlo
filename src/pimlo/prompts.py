@@ -151,6 +151,10 @@ REGISTRY: tuple[_Spec, ...] = (
     _Spec("turn_closing", "Closing request", "The last line of every slow turn: what to answer.",
           ("grid_px",),
           "Choose up to 12 button presses (or run a saved routine), update your notebook, and optionally ask to read memory next time. Vote on an entry only when this screen shows whether what you expected happened. The image is the current screen with a faint grid every {grid_px} pixels. Base your \"thought\" on this screen: what it shows now, not what your recent turns saw."),
+    _Spec("turn_closing_pair", "Closing request (two images)",
+          "The last line of a slow turn that carries two images (run setting before_after).",
+          ("grid_px",),
+          "Choose up to 12 button presses (or run a saved routine), update your notebook, and optionally ask to read memory next time. Vote on an entry only when this screen shows whether what you expected happened. There are two images, each with a faint grid every {grid_px} pixels: the first is the screen as you saw it on your previous turn, the second is the current screen. Compare them to see what your last presses did. Base your \"thought\" on the second image: what it shows now, not what your recent turns saw."),
 )
 _BY_ID = {s.id: s for s in REGISTRY}
 

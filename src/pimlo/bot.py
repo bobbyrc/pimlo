@@ -84,6 +84,7 @@ class Bot:
         root = getattr(getattr(slow_brain, "settings", None), "history_dir", None)
         self.history = HistoryArchive(self.run_dir, Path(root) if isinstance(root, (str, os.PathLike)) else None)
         self._turn_frame = None  # the frame a running turn's prompt was built from, for the archive
+        self._seen_frame = None  # the frame of the last turn that finished; the next turn shows it first (run setting before_after)
         self.progress = ProgressCollector(
             self.run_dir, progress_probe,
             on_error=lambda msg: self._event_quiet("progress_failed", error=msg), fps=self.platform.fps)
@@ -608,6 +609,7 @@ class Bot:
             motion=self.odometer.summary(),
             game_facts=list(self.progress.facts),
             dwell=self.dwell.summary() if spot is not None else None,
+            previous_frame=self._seen_frame,
         )
         self._last_turn_sig, self._prev_turn_memory = self._last_sig, memory
         self._recent.append(memory)
@@ -657,6 +659,7 @@ class Bot:
         self._fails = 0
         self._retry_at = 0.0
         self._archive_turn(d)
+        self._seen_frame = self._turn_frame
         errors = self.notebook.apply(d.ops, time.time())
         dropped = self.notebook.enforce_cap()
         if dropped:

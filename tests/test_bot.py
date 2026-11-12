@@ -1972,3 +1972,13 @@ def test_turn_without_presses_has_no_press_outcomes(tmp_path):
     stop_join(bot, t)
     assert all(e["press_outcomes"] is None for e in events(tmp_path) if e["kind"] == "turn_start")
     assert brain.inputs[1].recent_turns[-1].press_outcomes is None
+
+
+def test_second_turn_shows_the_frame_the_first_turn_saw(tmp_path):
+    brain = RecordingBrain([])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2)
+    stop_join(bot, t)
+    assert brain.inputs[0].previous_frame is None
+    assert brain.inputs[1].previous_frame is brain.inputs[0].obs.frame

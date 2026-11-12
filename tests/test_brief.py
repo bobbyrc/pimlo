@@ -379,3 +379,12 @@ def test_brief_without_memory_map():
 def test_example_button_without_A():
     text = player_brief(Platform(("BUTTON", "UP", "DOWN", "LEFT", "RIGHT"), 60.0, 160, 144))
     assert '"buttons": ["BUTTON"]' in text
+
+
+def test_without_before_after_removes_only_its_sentence():
+    from pimlo.brief import PLAYER, _BEFORE_AFTER_SENTENCE, without_before_after
+    assert _BEFORE_AFTER_SENTENCE in PLAYER
+    off = without_before_after(PLAYER)
+    assert "two images" not in off
+    assert off == PLAYER.replace("\n" + _BEFORE_AFTER_SENTENCE, "")
+    assert "Judge a turn by your" in off
