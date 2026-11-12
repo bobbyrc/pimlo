@@ -148,8 +148,9 @@ def test_brief_has_edit_and_merge_after_forget():
     lines = player_brief(GB).split("\n")
     i = lines.index('{"op": "forget", "id": "b3"} deletes an entry.')
     assert lines[i + 1].startswith('Under your notebook, "Recently removed"')  # the show_removed sentence
-    assert lines[i + 2] == EDIT_LINE
-    assert lines[i + 3] == MERGE_LINE
+    assert lines[i + 2].startswith("Every 50 turns you get a review turn")  # the reflect sentence
+    assert lines[i + 3] == EDIT_LINE
+    assert lines[i + 4] == MERGE_LINE
 
 
 HYGIENE = (' Write entries as plain statements of what you saw: an add, edit or merge whose text or evidence asks a '
@@ -335,13 +336,13 @@ def test_brief_movement_summary_sentence_is_game_agnostic():
 
 
 def test_brief_without_show_removed_removes_only_its_sentence():
-    from pimlo.brief import _REMOVED_SENTENCE
+    from pimlo.brief import _REFLECT_SENTENCE, _REMOVED_SENTENCE
     base = player_brief(GB)
     assert base.count(_REMOVED_SENTENCE) == 1
     off = without_show_removed(base)
     assert off == base.replace("\n" + _REMOVED_SENTENCE, "")
     assert len(base) - len(off) == len("\n" + _REMOVED_SENTENCE)
-    assert "deletes an entry.\n{\"op\": \"edit\"" in off
+    assert "deletes an entry.\n" + _REFLECT_SENTENCE + "\n{\"op\": \"edit\"" in off  # the reflect sentence stays
     assert _REMOVED_SENTENCE not in off
 
 
@@ -379,6 +380,15 @@ def test_brief_without_memory_map():
 def test_example_button_without_A():
     text = player_brief(Platform(("BUTTON", "UP", "DOWN", "LEFT", "RIGHT"), 60.0, 160, 144))
     assert '"buttons": ["BUTTON"]' in text
+
+
+def test_without_reflect_removes_only_its_sentence():
+    from pimlo.brief import PLAYER, _REFLECT_SENTENCE, without_reflect
+    assert _REFLECT_SENTENCE in PLAYER
+    off = without_reflect(PLAYER)
+    assert "review turn" not in off
+    assert off == PLAYER.replace("\n" + _REFLECT_SENTENCE, "")
+    assert "Your notebook is your only memory" in off
 
 
 def test_without_before_after_removes_only_its_sentence():

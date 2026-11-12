@@ -4,7 +4,7 @@ Placeholders are filled with str.replace, so the literal JSON braces in the text
 The text never names a console: other games run on other systems.
 """
 
-from pimlo.notebook import NO_MEMORY, readable
+from pimlo.notebook import NO_MEMORY, REFLECT_EVERY, readable
 
 # The sentence the affordance switch (run setting affordances) adds to the EVIDENCE section and removes again.
 _AFFORDANCE_SENTENCE = (
@@ -43,6 +43,10 @@ _REMOVED_SENTENCE = (
     'Under your notebook, "Recently removed" lists the last 5 entries that left it (voted out, forgotten, merged '
     "or dropped), newest first. They are gone: add one again only if this screen shows it holds."
 )
+
+# The sentence the reflect switch (run setting reflect) adds under NOTEBOOK and removes again.
+_REFLECT_SENTENCE = (f"Every {REFLECT_EVERY} turns you get a review turn: you send no presses, only notebook operations, "
+                     "and you see a longer list of your recent turns to check your notebook against.")
 
 # The sentence the press-outcomes switch (run setting press_outcomes) adds to the EVIDENCE section and removes again.
 _PRESS_OUTCOMES_SENTENCE = (
@@ -88,7 +92,7 @@ Your notebook is your only memory between turns. Keep it short and truthful. Cha
 {"op": "add", "kind": "belief" | "lesson" | "place", "text": "...", "evidence": "..." (optional)} adds an entry. Beliefs are how you think the game works, lessons are what worked or failed, places are where or when something is found in the game. Write a belief only after you have tested it, and say in evidence what you saw and how many times. New entries start with 2 votes. Adding something you already know adds nothing; vote for it instead. An add about the same thing as an entry of the same kind is refused: edit that entry to hold what you learned, so there is one entry per topic. Votes stop at 20, so a belief that keeps failing can always be voted out. Add at most 2 new entries per turn; the 5 newest are kept while you test them, and after that the lowest-voted, least recently confirmed entries are dropped when the notebook is full. Write entries as plain statements of what you saw: an add, edit or merge whose text or evidence asks a question or thinks aloud (a "?", a sentence starting with "Wait", "let me", "maybe I should") is refused, and so is a text that is only a name or an id. The notebook shows each entry's id and votes itself; do not write them into the text.
 {"op": "vote", "id": "b3", "delta": 1} when you relied on an entry and what you expected happened, or "delta": -1 when it did not. Doing the same thing again is not a reason to vote. An entry at 0 votes is deleted.
 {"op": "forget", "id": "b3"} deletes an entry.
-""" + _REMOVED_SENTENCE + """
+""" + _REMOVED_SENTENCE + "\n" + _REFLECT_SENTENCE + """
 {"op": "edit", "id": "l3", "text": "...", "evidence": "..."} rewrites an entry you got partly wrong; it keeps its votes.
 {"op": "merge", "ids": ["l3", "l7"], "text": "...", "evidence": "..."} combines entries that say the same thing into the first one.
 {"op": "goal", "text": "..."} sets your current goal.
@@ -147,6 +151,8 @@ FACTS_TEXT: tuple[tuple[str, str], ...] = (
 # (run setting button_labels_note).
 LABELS_TEXT: tuple[tuple[str, str], ...] = (("\n" + _LABELS_SENTENCE, ""),)
 REMOVED_TEXT: tuple[tuple[str, str], ...] = (("\n" + _REMOVED_SENTENCE, ""),)
+# The brief's sentence about review turns, with its replacement for when the switch is off (run setting reflect).
+REFLECT_TEXT: tuple[tuple[str, str], ...] = (("\n" + _REFLECT_SENTENCE, ""),)
 # The brief's sentence about press outcomes, with its replacement for when the switch is off (run setting press_outcomes).
 PRESS_OUTCOMES_TEXT: tuple[tuple[str, str], ...] = (("\n" + _PRESS_OUTCOMES_SENTENCE, ""),)
 # The brief's sentence about the earlier screen, with its replacement for when the switch is off (run setting before_after).
@@ -228,6 +234,13 @@ def without_button_labels_note(brief: str) -> str:
 def without_show_removed(brief: str) -> str:
     """The brief without the removed-entries sentence (REMOVED_TEXT), for when the switch is off."""
     for on, off in REMOVED_TEXT:
+        brief = brief.replace(on, off)
+    return brief
+
+
+def without_reflect(brief: str) -> str:
+    """The brief without the review-turn sentence (REFLECT_TEXT), for when the switch is off."""
+    for on, off in REFLECT_TEXT:
         brief = brief.replace(on, off)
     return brief
 

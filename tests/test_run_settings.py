@@ -11,7 +11,7 @@ DEFAULT = {"memory_diffs": True, "affordances": True, "goal_staleness": True,
            "show_removed": False, "halve_keeps_start": False,
            "facts_location": False, "facts_player_marker": False, "facts_entities": False,
            "facts_counters": False, "facts_dwell": False, "facts_names": False, "thinking": False,
-           "before_after": False}
+           "before_after": False, "reflect": False}
 
 
 def test_no_file_gives_defaults(tmp_path):
@@ -115,6 +115,13 @@ def test_before_after_defaults_off_and_round_trips(tmp_path):
     assert save(tmp_path, "before_after", True) == {**DEFAULT, "before_after": True}
     assert load(tmp_path) == {**DEFAULT, "before_after": True}
     assert save(tmp_path, "before_after", False) == DEFAULT
+
+
+def test_reflect_defaults_off_and_round_trips(tmp_path):
+    assert load(None)["reflect"] is False
+    assert save(tmp_path, "reflect", True) == {**DEFAULT, "reflect": True}
+    assert load(tmp_path) == {**DEFAULT, "reflect": True}
+    assert save(tmp_path, "reflect", False) == DEFAULT
 
 
 def test_press_outcomes_defaults_off_and_round_trips(tmp_path):

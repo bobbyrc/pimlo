@@ -1088,3 +1088,52 @@ def test_before_after_off_sends_one_image_and_no_pair_text(tmp_path):
     assert isinstance(f.imgs[0], bytes)
     assert "two images" not in f.systems[0]
     assert not f.users[0].endswith(_pair_closing())
+
+
+def test_reflect_lists_every_recent_turn_and_closes_with_review_request():
+    turns = [_turn(i) for i in range(10)]
+    head = "Your recent turns (oldest first; they show earlier screens, not this one):\n"
+    text = "\n\n".join(build_sections(inp(recent_turns=turns), reflect=True))
+    assert len(text.split(head)[1].split("\n\n")[0].split("\n")) == 10
+    assert text.endswith(prompts.fill(prompts.defaults()["turn_reflect"], {"turns": "10"}))
+    assert "last 10 turns" in text
+    text_off = "\n\n".join(build_sections(inp(recent_turns=turns)))
+    assert len(text_off.split(head)[1].split("\n\n")[0].split("\n")) == 6
+    assert text_off.endswith(prompts.fill(prompts.defaults()["turn_closing"], {"grid_px": str(GB.grid_px)}))
+
+
+def test_reflect_turn_asks_only_for_thought_and_notebook(tmp_path):
+    f = Fake()
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(reflect=True), True)
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(), False)
+    assert set(f.schemas[0]["properties"]) == {"thought", "notebook"}
+    assert "presses" in f.schemas[1]["properties"]
+
+
+def test_reflect_turn_never_hands_over_presses_even_if_the_reply_has_them(tmp_path):
+    reply = '{"thought": "t", "presses": [{"buttons": ["A"]}]}'  # a server ignoring the review schema
+    review, plain = [], []
+    SlowBrain(StreamFake(reply), Settings(data_dir=tmp_path)).take_turn(
+        inp(reflect=True, on_presses=lambda p: review.append(p)), False)
+    SlowBrain(StreamFake(reply), Settings(data_dir=tmp_path)).take_turn(
+        inp(reflect=False, on_presses=lambda p: plain.append(p)), False)
+    assert review == [] and len(plain) == 1
+
+
+class SystemFake(Fake):
+    def __init__(self):
+        super().__init__()
+        self.systems = []
+
+    def complete_json(self, system, user, img, schema, **kw):
+        self.systems.append(system)
+        return super().complete_json(system, user, img, schema, **kw)
+
+
+def test_reflect_sentence_follows_the_switch(tmp_path):
+    f = SystemFake()
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path), False)
+    assert "review turn" not in f.systems[-1]
+    run_settings.save(tmp_path, "reflect", True)
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path), False)
+    assert "review turn" in f.systems[-1]

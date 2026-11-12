@@ -19,7 +19,7 @@ from pimlo.motion import MotionSummary, prompt_line as motion_line
 from pimlo.affordances import ActionStats, prompt_line as affordance_line
 from pimlo.brief import (player_brief, without_affordances, without_before_after, without_button_labels_note,
                          without_game_facts, without_memory_diffs, without_movement_summary, without_press_outcomes,
-                         without_repeat, without_show_removed)
+                         without_reflect, without_repeat, without_show_removed)
 from pimlo.buttons import Press
 from pimlo.game_facts import DwellSummary
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
@@ -76,6 +76,19 @@ def _notebook_op(buttons: tuple[str, ...]) -> dict:
             options={"type": "object", "additionalProperties": _S}),  # button -> text
         _op("clear_fast", ()),
     ]}
+
+
+def reflect_schema(buttons: tuple[str, ...]) -> dict:
+    """The reply schema of a review turn (run setting reflect): a thought and notebook operations, no presses."""
+    return {
+        "type": "object",
+        "properties": {
+            "thought": {"type": "string"},
+            "notebook": {"type": "array", "items": _notebook_op(buttons)},
+        },
+        "required": ["thought", "notebook"],
+        "additionalProperties": False,
+    }
 
 
 def schema(buttons: tuple[str, ...]) -> dict:
@@ -148,6 +161,7 @@ class TurnInput:
     motion: MotionSummary | None = None  # the view's movement over recent turns (motion.Odometer.summary); None = no line
     game_facts: list[dict] = field(default_factory=list)  # the game plug-in's typed fact records (probe "facts"; see game_facts); each shown while run setting facts_<key> is on
     previous_frame: object = None  # the frame the model saw on its previous finished turn; None when there is none, e.g. the first turn of a process; shown first when run setting before_after is on
+    reflect: bool = False  # this is a review turn (run setting reflect): the reply may hold only a thought and notebook operations, and the prompt lists all recent turns
     dwell: DwellSummary | None = None  # time and positions in the current area (game_facts.Dwell.summary); shown while facts_dwell is on
 
 
@@ -216,7 +230,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
                    affordances: bool = True, goal_staleness: bool = True,
                    movement_summary: bool = False, facts_on: frozenset[str] = frozenset(),
                    show_removed: bool = False, facts_names: bool = False, press_outcomes: bool = False,
-                   before_after: bool = False) -> list[str]:
+                   before_after: bool = False, reflect: bool = False) -> list[str]:
     """The turn prompt as up to three groups (operator, notebook, the rest), each joined by a blank line.
     memory_diffs=False leaves out the memory bytes that changed (an admin-page switch).
     affordances=False leaves out the "on this screen before" line (an admin-page switch).
@@ -225,6 +239,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     show_removed=True lists the last 5 entries that left the notebook, under it (an admin-page switch).
     press_outcomes=True marks each press in the recent turns with whether the screen changed over it (an admin-page switch).
     before_after=True closes with the two-image request (turn_closing_pair) because this turn carries two images.
+    reflect=True lists all recent turns and closes with the review-turn request (turn_reflect).
     facts_on: the fact keys whose run setting facts_<key> is on; their game facts (and the time-here line for "dwell") are shown as one block.
     facts_names: show the names the game supplies instead of neutral ids."""
     texts = prompts.defaults() if texts is None else texts
@@ -255,7 +270,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
         parts.append(prompts.fill(texts["turn_removed"], {"removed": removed}))
     nb_end = len(parts)
     if inp.recent_turns:
-        recent = inp.recent_turns[-MAX_RECENT_TURNS:]
+        recent = inp.recent_turns if reflect else inp.recent_turns[-MAX_RECENT_TURNS:]
         parts.append(prompts.fill(texts["turn_recent"], {"turns": "\n".join(_turn_line(t, texts, press_outcomes) for t in recent)}))
         goal, goal_turns = inp.notebook.goal or "", 0
         for t in reversed(inp.recent_turns):
@@ -295,8 +310,11 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
         parts.append(prompts.fill(texts["turn_reads"], {"reads": inp.read_results}))
     if inp.feedback:
         parts.append(prompts.fill(texts["turn_problems"], {"problems": "\n".join(inp.feedback)}))
-    closing = "turn_closing_pair" if before_after else "turn_closing"
-    parts.append(prompts.fill(texts[closing], {"grid_px": str(inp.platform.grid_px)}))
+    if reflect:
+        parts.append(prompts.fill(texts["turn_reflect"], {"turns": str(len(inp.recent_turns))}))
+    else:
+        closing = "turn_closing_pair" if before_after else "turn_closing"
+        parts.append(prompts.fill(texts[closing], {"grid_px": str(inp.platform.grid_px)}))
     groups = [parts[:op_end], parts[op_end:nb_end], parts[nb_end:]]
     return ["\n\n".join(g) for g in groups if g]
 
@@ -511,6 +529,7 @@ class SlowBrain:
         show_removed = settings["show_removed"]
         press_outcomes = settings["press_outcomes"]
         before_after = settings["before_after"]
+        reflect = inp.reflect
         thinking = settings["thinking"]
         facts_on = game_facts.enabled(settings)
         facts_names = game_facts.names_on(settings)
@@ -532,13 +551,15 @@ class SlowBrain:
             system = without_press_outcomes(system)
         if not before_after:
             system = without_before_after(system)
+        if not settings["reflect"]:
+            system = without_reflect(system)
         if self.system is None:
             system = player_brief(inp.platform, system)
         pair = before_after and inp.previous_frame is not None  # this turn sends two images
         sections = build_sections(inp, texts, memory_diffs, affordances, goal_staleness,
                                   movement_summary=movement_summary, facts_on=facts_on, show_removed=show_removed,
                                   facts_names=facts_names, press_outcomes=press_outcomes,
-                                  before_after=pair)
+                                  before_after=pair, reflect=reflect)
         text = "\n\n".join(sections)
         prompt = {"t": time.time(), "system": system, "user": text}
         png = grid_png(inp.obs.frame, every=inp.platform.grid_px)
@@ -550,10 +571,10 @@ class SlowBrain:
                 _write_last_prompt(inp.run_dir / "last_prompt.json", record)
             except (OSError, ValueError) as e:  # ValueError: a lone surrogate in operator text
                 prompt_problems.append(f"could not write last_prompt.json: {e}")
-        call_schema = schema(inp.platform.buttons)
+        call_schema = reflect_schema(inp.platform.buttons) if reflect else schema(inp.platform.buttons)
         if inp.operator_new:  # an operator message must get a "reply"; copied so the schema stays unchanged
             call_schema = {**call_schema, "required": [*call_schema["required"], "reply"]}
-        watcher = _PressWatcher(inp.notebook, inp.platform, inp.on_presses)
+        watcher = _PressWatcher(inp.notebook, inp.platform, None if inp.reflect else inp.on_presses)  # a review turn never presses, even if a reply ignores its schema
         try:
             res = client.complete_json(system, sections, png, call_schema, reasoning="on" if thinking else "off",
                                        on_partial=watcher.feed,

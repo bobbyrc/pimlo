@@ -31,6 +31,7 @@ PROTECTED = 5  # the newest entries enforce_cap keeps while any older one remain
 TOMBSTONES = 32  # removed entries remembered, so a vote or edit on a gone id gets a useful answer
 REMOVED_SHOWN = 5  # removed entries the show_removed switch lists under the notebook
 HALVE_EVERY = 100  # halve_votes() acts at most once per this many apply() calls (turns)
+REFLECT_EVERY = 50  # with run setting reflect on, every this many turns is a review turn: notebook operations only, no presses
 REPEAT_TURNS = 100  # an add on the same topic as an entry voted out this recently gets a reminder
 _ID_IN_TEXT = re.compile(r"\b[blp]\d+\b")  # an entry id cited inside text or evidence; used for feedback only, never to refuse
 _ID = re.compile(r"([blp])(\d+)")

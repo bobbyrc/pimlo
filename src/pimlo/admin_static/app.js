@@ -1102,6 +1102,8 @@
       helper: "Under the notebook: the last 5 entries that left it, how and when." },
     { name: "halve_keeps_start", group: "notebook", label: "Halving keeps 2 votes", def: false,
       helper: "A stuck halving never lowers an entry below the 2 votes it started with." },
+    { name: "reflect", group: "notebook", label: "Review turns", def: false, review: true,
+      helper: "Every 50 turns the escalation model reviews the notebook against the recent turns: notebook operations only, no presses." },
     { name: "facts_location", group: "facts", label: "Location", def: false,
       helper: "Area id and position." },
     { name: "facts_player_marker", group: "facts", label: "Which figure is pimlo", def: false,

@@ -100,6 +100,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   - **Kinds:**
     - lifecycle: `start, resume, snapshot, fatal`;
     - turns: `turn_start, turn, turn_failed, turn_discarded, escalate` (escalate has `reason` when it is `operator`);
+    - review turns: `reflect` (`ops`: notebook operations in a review turn's reply; logged right before that turn's `turn` event; logged only, the overlay ignores it; a review turn uses the escalation model without an `escalate` event);
     - fast layer: `fast, handback`;
     - harness: `explore` (`button`, `turns`; old runs only; nothing writes it since 2026-11-10);
     - stuck flag and notebook: `stuck, notebook_drop`;
@@ -376,7 +377,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     back to the newest playable run. Never let it crash-loop.
   - The run that is playing can't be archived.
   - **A pause survives a restart** (2026-11-11): pausing writes the empty marker `runs/<id>/paused` and resuming deletes it; a bot that starts with the marker present starts paused and logs `paused` again after `start`/`resume`. Before, the pause lived only in memory and a deploy restart during a pause played 72 turns until someone pressed Resume. A turn in flight at pause is discarded (and archived) as soon as it finishes, still paused, so `/status` `turn_in_flight` goes false then; before, it stayed true until the resume.
-  - Per-run switches live in `runs/<id>/settings.json`. There are seventeen: `memory_diffs` (default
+  - Per-run switches live in `runs/<id>/settings.json`. There are eighteen: `memory_diffs` (default
     on: the turn prompt lists the memory bytes that changed) and `affordances` (default on: the
     turn prompt shows the "On this screen before" line; when off, the brief's sentences about it
     are removed too, `brief.AFFORDANCE_TEXT`; recording continues while it is off),
@@ -387,7 +388,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     the last 5 entries that left it, newest first, with how and when; the brief's sentence about it
     is removed while off, `brief.REMOVED_TEXT`), `halve_keeps_start` (default off: a stuck halving
     never lowers an entry below the 2 votes it started with; see Stuck escalations halve votes),
-    and the six game-fact switches `facts_location`, `facts_player_marker`, `facts_entities`,
+    `reflect` (default off: every `notebook.REFLECT_EVERY`, 50, turns is a review turn by the escalation model: the prompt lists all recent turns and closes with `turn_reflect`, the reply schema holds only a thought and notebook operations (`slow_brain.reflect_schema`), and no presses run; the count lives in memory, so a restart starts it again; the brief's sentence about it is removed while off, `brief.REFLECT_TEXT`), and the six game-fact switches `facts_location`, `facts_player_marker`, `facts_entities`,
     `facts_counters`, `facts_dwell` and `facts_names`, all default off (see the Game
     facts gotcha). `run_settings.DEFAULTS` is the authoritative list. Saved values win over the
     defaults, so older runs keep what they saved. A `settings.json` that still holds a deleted key

@@ -34,7 +34,7 @@ from pimlo import run_settings
 from pimlo.buttons import Press, describe, label, repeat_note, shown
 from pimlo.game_facts import Dwell
 from pimlo.motion import MotionTracker, Odometer
-from pimlo.notebook import Notebook, describe_op
+from pimlo.notebook import REFLECT_EVERY, Notebook, describe_op
 from pimlo.progress import ProgressCollector, load_probe
 from pimlo.slow_brain import PRESS_HISTORY_TURNS, TurnInput, Turn, serve_reads
 from pimlo.stuck import StuckFlag
@@ -103,6 +103,8 @@ class Bot:
         # turn state
         self._turn_future: Future | None = None
         self._turn_escalated = False
+        self._since_reflect = 0  # turns finished since the last review turn (run setting reflect); in memory, so a restart starts again
+        self._turn_reflect = False  # the running turn is a review turn
         self._early: queue.SimpleQueue | None = None  # presses a running turn hands over before its reply ends
         self._early_started = False  # the running turn's early presses are already in the queue
         self._early_batch: int | None = None  # batch id of the presses a running turn started early (GameLoop.submit)
@@ -533,13 +535,16 @@ class Bot:
         new, self._operator_pending = self._operator_pending[:MAX_PER_TURN], self._operator_pending[MAX_PER_TURN:]
         self._operator_inflight = new
         escalate = stuck_escalate or bool(new)  # operator turns get the stronger model too
-        self._turn_escalated = escalate
+        reflect = (not new and self._since_reflect >= REFLECT_EVERY and run_settings.load(self.run_dir)["reflect"])
+        self._turn_reflect = reflect
+        strong = escalate or reflect  # a review turn uses the stronger model without being an escalation
+        self._turn_escalated = strong
         self._early, self._early_started = queue.SimpleQueue(), False
         self._early_batch = None
         if escalate:
             self._event("escalate", **({"reason": "operator"} if new else {}))
         s = getattr(self.slow_brain, "settings", None)
-        model = getattr(s, "escalation_model" if escalate else "slow_model", None)
+        model = getattr(s, "escalation_model" if strong else "slow_model", None)
         screen_changed = self._last_sig != self._last_turn_sig
         key = action_key(self._aff_labels)
         if self._aff_prev is not None and key is not None:  # what the last turn's presses led to
@@ -557,7 +562,7 @@ class Bot:
                 press_outcomes = got
                 self._turns[-1] = dataclasses.replace(self._turns[-1], press_outcomes=got)
             self._outcomes_for = None
-        self._event("turn_start", model=model, escalated=escalate, screen_changed=screen_changed,
+        self._event("turn_start", model=model, escalated=strong, screen_changed=screen_changed,
                     screen_new=visit.new, screen_seen=visit.seen_before,
                     press_outcomes=None if press_outcomes is None else list(press_outcomes))
         try:
@@ -610,12 +615,13 @@ class Bot:
             game_facts=list(self.progress.facts),
             dwell=self.dwell.summary() if spot is not None else None,
             previous_frame=self._seen_frame,
+            reflect=reflect,
         )
         self._last_turn_sig, self._prev_turn_memory = self._last_sig, memory
         self._recent.append(memory)
         self._reads, self._feedback = [], []
         self._turn_frame = obs.frame
-        self._turn_future = _submit_daemon(self.slow_brain.take_turn, inp, escalate)
+        self._turn_future = _submit_daemon(self.slow_brain.take_turn, inp, strong)
 
     def _archive_turn(self, d, error: str | None = None) -> None:
         """Record the finished turn's prompt, answer and frame in the history archive."""
@@ -659,6 +665,11 @@ class Bot:
         self._fails = 0
         self._retry_at = 0.0
         self._archive_turn(d)
+        if self._turn_reflect:  # a review turn never presses, whatever its reply held
+            d.presses = []
+            self._since_reflect = 0
+        else:
+            self._since_reflect += 1
         self._seen_frame = self._turn_frame
         errors = self.notebook.apply(d.ops, time.time())
         dropped = self.notebook.enforce_cap()
@@ -690,6 +701,8 @@ class Bot:
         if reply:
             self._record("pimlo", reply)
             self._event("reply", text=reply)
+        if self._turn_reflect:
+            self._event("reflect", ops=len(d.ops))
         self._event("turn", thought=d.thought, presses=len(d.presses),
                     buttons=buttons, expect=d.expect, notebook_ops=notebook_ops, ops=len(d.ops), model=d.model,
                     latency_s=d.latency_s, ttft_s=getattr(d, "ttft_s", None),

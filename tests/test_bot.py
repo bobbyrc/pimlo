@@ -1982,3 +1982,33 @@ def test_second_turn_shows_the_frame_the_first_turn_saw(tmp_path):
     stop_join(bot, t)
     assert brain.inputs[0].previous_frame is None
     assert brain.inputs[1].previous_frame is brain.inputs[0].obs.frame
+
+
+def test_reflect_turn_is_notebook_only_on_the_escalation_model(tmp_path, monkeypatch):
+    import pimlo.bot
+    monkeypatch.setattr(pimlo.bot, "REFLECT_EVERY", 2)
+    run_settings.save(tmp_path, "reflect", True)
+    brain = RecordingBrain([Press(frozenset({"A"}), 2, 0)])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 5)
+    stop_join(bot, t)
+    assert [i.reflect for i in brain.inputs[:5]] == [False, False, True, False, False]
+    assert brain.calls[2] is True and brain.calls[0] is False
+    kinds = [e["kind"] for e in events(tmp_path) if e["kind"] in ("reflect", "turn", "escalate")]
+    assert kinds[:4] == ["turn", "turn", "reflect", "turn"]  # the reflect event comes right before its turn event
+    turns = [e for e in events(tmp_path) if e["kind"] == "turn"]
+    assert [e["presses"] for e in turns[:4]] == [1, 1, 0, 1]  # the review turn pressed nothing
+    assert [e["ops"] for e in events(tmp_path) if e["kind"] == "reflect"] == [0]
+
+
+def test_reflect_setting_off_never_makes_a_review_turn(tmp_path, monkeypatch):
+    import pimlo.bot
+    monkeypatch.setattr(pimlo.bot, "REFLECT_EVERY", 2)
+    brain = RecordingBrain([])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 5)
+    stop_join(bot, t)
+    assert not any(i.reflect for i in brain.inputs)
+    assert not any(e["kind"] == "reflect" for e in events(tmp_path))
