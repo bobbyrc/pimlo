@@ -5,9 +5,9 @@ import re
 import pytest
 
 from pimlo import model_profiles
-from pimlo.model_profiles import (PROFILE_DIR, _split, is_remote, load_config, load_profiles, load_providers,
-                                 not_working, price, provider, remote_models, request_settings, strict_schema,
-                                 system_cache_control)
+from pimlo.model_profiles import (PROFILE_DIR, _split, compact_schema, is_remote, load_config, load_profiles,
+                                 load_providers, not_working, price, provider, remote_models, request_settings,
+                                 strict_schema, system_cache_control)
 
 
 def test_shipped_profiles_load_and_follow_the_file_name_rule():
@@ -51,6 +51,7 @@ def test_missing_mode_is_empty(tmp_path):
     ({"a.json": '{"model": "a", "reasoning_off": 1}'}, "a.json: reasoning_off must be an object"),
     ({"a.json": '{"model": "a", "reasoning_on": {"max_tokens": 9}}'}, "a.json: reasoning_on may not set"),
     ({"a.json": '{"model": "m"}', "b.json": '{"model": "m"}'}, "b.json and a.json both describe 'm'"),
+    ({"a.json": '{"model": "a", "compact_schema": "yes"}'}, "a.json: compact_schema must be true or false"),
 ])
 def test_bad_profiles_raise(tmp_path, files, message):
     for name, text in files.items():
@@ -227,6 +228,10 @@ def test_load_profiles_reads_providers_once(tmp_path, monkeypatch):
     ('{"label": "T", "base_url": "https://x", "secret_env": "K", "list_models": "yes"}',
      "list_models must be true or false"),
     ('{"label": "T", "base_url": "https://x", "secret_env": "K", "notes": 3}', "notes must be a string"),
+    ('{"label": "T", "base_url": "https://x", "secret_env": "K", "compact_schema": "yes"}',
+     "compact_schema must be true or false"),
+    ('{"label": "T", "base_url": "https://x", "secret_env": "K", "strict_schema": "yes"}',
+     "strict_schema must be true or false"),
     ('{"label": "T", "base_url": "https://x", "secret_env": "K", "exclude": {"field": "id"}}',
      "exclude must be a list"),
     ('{"label": "T", "base_url": "https://x", "secret_env": "K", "exclude": [{"equals": "x"}]}',
@@ -383,7 +388,7 @@ def test_shipped_remote_profiles():
         "anthropic/claude-haiku-5.5": (0.10, 0.50, 0.01),
         "openai/gpt-6.1-terra": (1.00, 5.00, 0.05),
     }
-    assert remote_models() == sorted([*expected, "bt0/qwen3.8-flash-next"])
+    assert remote_models() == sorted([*expected, "bt0/qwen3.8-flash-next", "bt0/gpt-oss-120b"])
     for model, (input_per_m, output_per_m, cached_per_m) in expected.items():
         assert is_remote(model)
         assert price(model) == {"input_per_m": input_per_m, "output_per_m": output_per_m,
@@ -448,3 +453,28 @@ def test_system_cache_control_must_be_a_non_empty_object(tmp_path, value):
 def test_shipped_haiku_sends_the_cache_marker():
     assert system_cache_control("anthropic/claude-haiku-5.5") == {"type": "ephemeral"}
     assert system_cache_control("openai/gpt-6-luna") is None
+
+
+def test_provider_sets_schema_default_and_profile_overrides(tmp_path):
+    folder = tmp_path / "providers"
+    folder.mkdir()
+    free = {"input_per_m": 0, "output_per_m": 0}
+    (folder / "swap.json").write_text(json.dumps({"label": "Swap", "base_url": "https://x/v1", "secret_env": "SWAP_KEY",
+                                                  "price": free, "list_models": True, "compact_schema": True}))
+    (folder / "named.json").write_text(json.dumps({"label": "N", "base_url": "https://n/v1", "secret_env": "N_KEY",
+                                                   "price": free, "compact_schema": True}))
+    (tmp_path / "swap__off.json").write_text('{"model": "swap/off", "compact_schema": false}')
+    (tmp_path / "m.json").write_text('{"model": "m", "provider": "named"}')
+    assert compact_schema("swap/anything", tmp_path) is True
+    assert compact_schema("swap/off", tmp_path) is False
+    assert compact_schema("local-model", tmp_path) is False
+    assert strict_schema("swap/anything", tmp_path) is False
+    assert compact_schema("m", tmp_path) is True
+
+
+def test_shipped_bt0_models_get_compact_schema():
+    assert compact_schema("bt0/qwen3.8-flash-next") is True
+    assert compact_schema("bt0/gpt-oss-120b") is True
+    assert compact_schema("google/gemma-4-26b-a4b-qat") is False
+    assert compact_schema("openai/gpt-6-luna") is False
+    assert strict_schema("openai/gpt-6-luna") is True

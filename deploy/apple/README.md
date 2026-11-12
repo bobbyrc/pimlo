@@ -50,7 +50,7 @@ looks healthy and misleads.
 Workaround until the LaunchDaemon is installed: start the watchdog with aspen's Tailscale
 address. The API key is still required, and the tailnet is private.
 
-    cd ~/code/pimlo && PIMLO_PLANNER_URL=http://100.64.0.1:1234 nohup bash deploy/apple/run-forever.sh --encoder h264_videotoolbox >/dev/null 2>&1 &
+    cd ~/code/pimlo && PIMLO_PLANNER_URL=http://100.64.0.1:1234 PIMLO_LMSTUDIO_LABEL=aspen nohup bash deploy/apple/run-forever.sh --encoder h264_videotoolbox >/dev/null 2>&1 &
 
 The root LaunchDaemon (the plist in this folder) is exempt from Local Network privacy, so with it
 the default LAN URL works. Installing it needs sudo and is left for the owner. Before installing,

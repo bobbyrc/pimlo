@@ -13,6 +13,12 @@ def test_defaults_without_env_or_file(tmp_path):
     assert s.bonsai_server_api_key is None
 
 
+def test_lmstudio_label_is_stripped_and_defaults_empty(tmp_path):
+    missing = tmp_path / "missing.env"
+    assert load_settings(env={"PIMLO_LMSTUDIO_LABEL": " aspen "}, secrets_path=missing).lmstudio_label == "aspen"
+    assert load_settings(env={}, secrets_path=missing).lmstudio_label == ""
+
+
 def test_secrets_file_parsed_skipping_blanks_and_comments(tmp_path):
     p = tmp_path / "secrets.env"
     p.write_text("# c\n\nBONSAI_SERVER_API_KEY=abc\nTWITCH_STREAM_KEY=live_x=y\n")

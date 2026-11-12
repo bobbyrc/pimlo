@@ -1,17 +1,18 @@
 """Check the bt0 llama-swap server with real archived pimlo prompts: latency, schema validity, vision, thinking.
 
-Sends up to 5 turns through PlannerClient to one remote model. Turns 1-4 are the last 4 archived turns of a
-run, each with its screenshot; turn 5 repeats turn 4's prompt with no image, so the prompt-token difference
-shows whether the image was counted. The bt0 server and its basic-auth secret are read by pimlo itself;
-this script never prints the prompts, headers or secret.
+Sends --turns turns (1-5) through PlannerClient to one remote model. With N == 1 there is one turn: the last
+archived turn with its screenshot. With N >= 2 the turns are the last N-1 archived turns, each with its
+screenshot, then one extra turn repeating the last of those prompts with no image, so the prompt-token
+difference shows whether the image was counted. The bt0 server and its basic-auth secret are read by pimlo
+itself; this script never prints the prompts, headers or secret.
 
 Run from the repo root on apple (the archive and the secret live there):
     rsync -a --delete --exclude .venv --exclude .git --exclude '__pycache__' --exclude '.superpowers' \
-        /Users/you/orca/workspaces/pimlo/llama-swap-provider/ apple:tmp/pimlo-bt0-check/
-    ssh apple 'cd ~/tmp/pimlo-bt0-check && uv run python docs/measurements/llama_swap_check.py'
+        /Users/you/orca/workspaces/pimlo/schema-modes/ apple:tmp/pimlo-bt0-check/
+    ssh apple 'cd ~/tmp/pimlo-bt0-check && uv run python docs/measurements/llama_swap_check.py --model bt0/qwen3.8-flash-next --turns 3'
 
-Options: --run-dir, --history-root, --model (default bt0/qwen3.8-flash-next), --turns (default 5, max 5).
-Output: one JSON line per turn, plus one line before turn 1 with the model's status on the server.
+Options: --run-dir, --history-root, --model (default bt0/qwen3.8-flash-next), --turns (default 5, 1-5).
+Output: one JSON line per turn, plus lines before turn 1 with the schema variant and the model's status on the server.
 """
 
 import argparse
@@ -66,31 +67,34 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     if not 1 <= a.turns <= 5:
         p.error("--turns must be between 1 and 5")
+    need = max(1, a.turns - 1)
 
     # Shape check: print the keys of one record only, not its contents.
     records = [r for r in iter_records(history_dirs(a.run_dir, a.history_root))
                if isinstance(r.get("system"), dict) and isinstance(r["system"].get("text"), str)
                and isinstance(r.get("user"), str) and isinstance(r.get("frame"), dict)
                and isinstance(r["frame"].get("png"), str)]
-    if len(records) < 4:
-        print(f"need 4 archived turns with system text, user text and a frame; found {len(records)}", file=sys.stderr)
+    if len(records) < need:
+        print(f"need {need} archived turns with system text, user text and a frame; found {len(records)}", file=sys.stderr)
         return 1
-    picked = records[-4:]
+    picked = records[-need:]
     print(json.dumps({"record_keys": sorted(records[-1].keys())}))
 
-    plan = [(r, True) for r in picked[:min(a.turns, 4)]]
-    if a.turns == 5:
-        plan.append((picked[3], False))
+    plan = [(r, True) for r in picked]
+    if a.turns >= 2:
+        plan.append((picked[-1], False))
 
     prov = model_profiles.provider(a.model)
     if prov is None:
         print(f"{a.model} is not a remote model in the profiles", file=sys.stderr)
         return 1
     model_status(prov)
+    strict, compact = model_profiles.strict_schema(a.model), model_profiles.compact_schema(a.model)
+    print(json.dumps({"schema": {"strict": strict, "compact": compact}}))
 
     settings = load_settings()
     client = PlannerClient(settings.planner_url, a.model, None, 180.0)
-    schema = slow_brain.schema(GB.buttons)
+    schema = slow_brain.schema(GB.buttons, strict=strict, compact=compact)
 
     for n, (rec, with_image) in enumerate(plan, start=1):
         row = {"turn": n, "image": with_image}

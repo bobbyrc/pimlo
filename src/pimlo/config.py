@@ -22,6 +22,7 @@ class Settings:
     bonsai_server_api_key: str | None = field(default=None, repr=False)
     twitch_stream_key: str | None = field(default=None, repr=False)
     lmstudio_unload_unknown: bool = False  # owner opt-in: also unload LM Studio models pimlo did not load (default off)
+    lmstudio_label: str = ""  # the admin model picker's name for the local LM Studio group; "" = the planner URL's host
 
 
 def _read_secrets(path: Path) -> dict[str, str]:
@@ -67,4 +68,5 @@ def load_settings(
         bonsai_server_api_key=secret("BONSAI_SERVER_API_KEY", env, secrets_path),
         twitch_stream_key=secret("TWITCH_STREAM_KEY", env, secrets_path),
         lmstudio_unload_unknown=env.get("PIMLO_LMSTUDIO_UNLOAD_UNKNOWN", "").strip().lower() in {"1", "true", "yes", "on"},
+        lmstudio_label=env.get("PIMLO_LMSTUDIO_LABEL", "").strip(),
     )

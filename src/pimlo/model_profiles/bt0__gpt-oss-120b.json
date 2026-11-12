@@ -1,0 +1,7 @@
+{
+  "model": "bt0/gpt-oss-120b",
+  "notes": "gpt-oss-120b on the bt0 llama-swap server (providers/bt0.json); price 0 and the compact reply schema come from the provider. gpt-oss always reasons; its chat template reads reasoning_effort (low with thinking off, high with it on). Measured 2026-11-12: the server refuses images (HTTP 500 \"image input is not supported\": no vision projector is loaded for it), so it cannot play. A text-only turn gave a valid compact reply in 10.3 s (time to first token 7.9 s) with 297 characters of reasoning at low effort; see docs/measurements/2026-11-schema-modes.md.",
+  "not_working": true,
+  "reasoning_off": {"chat_template_kwargs": {"reasoning_effort": "low"}},
+  "reasoning_on": {"chat_template_kwargs": {"reasoning_effort": "high"}}
+}

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 from types import SimpleNamespace
@@ -14,7 +15,7 @@ from pimlo.platform import Platform
 from pimlo.planner_client import PlannerError, PlanResult, ReplyCutOff
 from pimlo.buttons import Press
 from pimlo.slow_brain import (CUT_OFF_TAIL_CHARS, MAX_REPLY_TOKENS, SlowDecision, TurnInput, SlowBrain,
-                             TRAILING_TEXT_PROBLEM, Turn, _PressWatcher, _is_no_reply, _press_counts, _top_level_fields, build_prompt, build_sections, normalise_keys, parse, schema, serve_reads)
+                             TRAILING_TEXT_PROBLEM, Turn, _COMPACT_ORDER, _PressWatcher, _is_no_reply, _press_counts, _top_level_fields, build_prompt, build_sections, normalise_keys, parse, reflect_schema, schema, serve_reads)
 
 GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 59.7275, 160, 144,
               ((0xC000, 0x2000), (0xFF80, 0x7F)))
@@ -964,23 +965,27 @@ def _in_schema_order(op: dict) -> dict:
     return json.loads(json.dumps(out))
 
 
+# Every notebook op the schema allows, written the way the fixture model writes them.
+_ALL_OPS = [
+    {"op": "add", "kind": "place", "text": "door at the top left", "evidence": "walked there"},
+    {"op": "add", "kind": "lesson", "text": "UP moves the cursor up", "evidence": "tried twice"},
+    {"op": "add", "kind": "lesson", "text": "B closes the window", "evidence": "once"},
+    {"op": "edit", "id": "p1", "text": "CANCEL is at bottom; press UP to go up.", "evidence": "menu"},
+    {"op": "vote", "id": "p1", "delta": 1},
+    {"op": "merge", "ids": ["l1", "l2"], "text": "UP moves up and B closes", "evidence": "both"},
+    {"op": "goal", "text": "leave the room"},
+    {"op": "routine", "name": "walk", "presses": [{"buttons": ["UP"], "hold": 8, "wait": 0, "repeat": 4}]},
+    {"op": "name", "name": "x", "address": "C0F3"},
+    {"op": "fast", "question": "Which way to x=4? x is {x}", "options": {"UP": "x is {x}, below 4", "DOWN": "x is {x}, above 4"}},
+    {"op": "clear_fast"},
+    {"op": "forget", "id": "l1"},
+]
+
+
 def test_every_notebook_op_survives_its_schema_order():
     # ARM3: the flat op schema put "name" before "text", so edits came out as {"op":"edit","id":"p1","name":...}
     nb = Notebook(platform=GB)
-    ops = [
-        {"op": "add", "kind": "place", "text": "door at the top left", "evidence": "walked there"},
-        {"op": "add", "kind": "lesson", "text": "UP moves the cursor up", "evidence": "tried twice"},
-        {"op": "add", "kind": "lesson", "text": "B closes the window", "evidence": "once"},
-        {"op": "edit", "id": "p1", "text": "CANCEL is at bottom; press UP to go up.", "evidence": "menu"},
-        {"op": "vote", "id": "p1", "delta": 1},
-        {"op": "merge", "ids": ["l1", "l2"], "text": "UP moves up and B closes", "evidence": "both"},
-        {"op": "goal", "text": "leave the room"},
-        {"op": "routine", "name": "walk", "presses": [{"buttons": ["UP"], "hold": 8, "wait": 0, "repeat": 4}]},
-        {"op": "name", "name": "x", "address": "C0F3"},
-        {"op": "fast", "question": "Which way to x=4? x is {x}", "options": {"UP": "x is {x}, below 4", "DOWN": "x is {x}, above 4"}},
-        {"op": "clear_fast"},
-        {"op": "forget", "id": "l1"},
-    ]
+    ops = _ALL_OPS
     for i, op in enumerate(ops):
         assert _in_schema_order(op) == op, op  # nothing lost to the key order
         assert nb.apply([_in_schema_order(op)], float(i)) == [], op
@@ -1231,3 +1236,124 @@ class TrailingFake:
 def test_trailing_text_is_reported_next_turn(tmp_path):
     assert TRAILING_TEXT_PROBLEM in SlowBrain(TrailingFake(), Settings(data_dir=tmp_path)).take_turn(inp(), False).problems
     assert TRAILING_TEXT_PROBLEM not in SlowBrain(Fake(), Settings(data_dir=tmp_path)).take_turn(inp(), False).problems
+
+
+def _walk(s):
+    """Every dict inside a schema, depth first."""
+    if isinstance(s, dict):
+        yield s
+        for v in s.values():
+            yield from _walk(v)
+    elif isinstance(s, list):
+        for v in s:
+            yield from _walk(v)
+
+
+def test_default_schemas_are_byte_identical():
+    # captured before compact_schema existed; a default-schema change must be deliberate
+    got = [hashlib.sha256(json.dumps(s).encode()).hexdigest()
+           for s in (schema(GB.buttons), schema(GB.buttons, strict=True, reply=True), reflect_schema(GB.buttons))]
+    assert got == ["ac21179a0ca62d0575efccd1d01d960b00b4d1b77f2438e3a28212cd14ec07fb",
+                   "5b6293ac04bea77447512650dceaf3d9363e871deaced0f911ef22e7044e3966",
+                   "932729c9393e406e165b47aae31b4e3dceea884d2067f41dab40d3fbbed4a3d1"]
+
+
+def test_compact_notebook_op_has_no_anyof_of_ops():
+    default_ops = [b["properties"]["op"]["enum"][0]
+                   for b in schema(GB.buttons)["properties"]["notebook"]["items"]["anyOf"]]
+    assert len(default_ops) == 10
+    for s in (schema(GB.buttons, compact=True), reflect_schema(GB.buttons, compact=True)):
+        item = s["properties"]["notebook"]["items"]
+        assert item["type"] == "object" and item["required"] == ["op"] and item["additionalProperties"] is False
+        assert item["properties"]["op"]["enum"] == default_ops
+        assert list(item["properties"])[1:] == list(_COMPACT_ORDER)
+    strict = schema(GB.buttons, strict=True, compact=True)
+    assert strict["properties"]["notebook"]["items"]["properties"]["op"]["enum"] == default_ops
+    for s in (schema(GB.buttons, compact=True), reflect_schema(GB.buttons, compact=True), strict):
+        assert all(len(d["anyOf"]) <= 3 for d in _walk(s) if "anyOf" in d)
+
+
+def _in_compact_order(op: dict) -> dict:
+    order = list(schema(GB.buttons, compact=True)["properties"]["notebook"]["items"]["properties"])
+    out, last = {}, -1
+    for k, v in op.items():
+        if k in order and order.index(k) > last:
+            out[k], last = v, order.index(k)
+    return json.loads(json.dumps(out))
+
+
+def test_every_notebook_op_survives_the_compact_order():
+    nb = Notebook(platform=GB)
+    for i, op in enumerate(_ALL_OPS):
+        assert _in_compact_order(op) == op, op  # nothing lost to the key order
+        assert nb.apply([_in_compact_order(op)], float(i)) == [], op
+    assert nb.goal == "leave the room" and "walk" in nb.routines and nb.named == {"x": 0xC0F3}
+    assert set(nb.entries) == {"p1"} and nb.entries["p1"].text == "CANCEL is at bottom; press UP to go up."
+
+
+_TYPES = {"string": str, "array": list, "object": dict, "null": type(None)}
+
+
+def _is_type(value, t):
+    if t == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    return isinstance(value, _TYPES[t])
+
+
+def _errors(value, s, path="$"):
+    """Problems with value under a schema: the subset the reply schemas use (no jsonschema package here)."""
+    if "anyOf" in s and not any(not _errors(value, b, path) for b in s["anyOf"]):
+        return [f"{path}: matches no anyOf branch"]
+    types = s["type"] if isinstance(s.get("type"), list) else [s.get("type")]
+    if "type" in s and not any(_is_type(value, t) for t in types):
+        return [f"{path}: expected {s['type']}"]
+    errs = []
+    if "enum" in s and value not in s["enum"]:
+        errs.append(f"{path}: {value!r} not in enum")
+    if isinstance(value, dict):
+        props = s.get("properties", {})
+        errs += [f"{path}: missing {k}" for k in s.get("required", []) if k not in value]
+        for k, v in value.items():
+            if k in props:
+                errs += _errors(v, props[k], f"{path}.{k}")
+            elif s.get("additionalProperties") is False:
+                errs.append(f"{path}: unknown key {k}")
+            elif isinstance(s.get("additionalProperties"), dict):
+                errs += _errors(v, s["additionalProperties"], f"{path}.{k}")
+    if isinstance(value, list):
+        if len(value) > s.get("maxItems", len(value)):
+            errs.append(f"{path}: more than {s['maxItems']} items")
+        for i, v in enumerate(value):
+            errs += _errors(v, s.get("items", {}), f"{path}[{i}]")
+    return errs
+
+
+def test_variants_validate_the_same_replies():
+    replies = [
+        {"thought": "t", "presses": []},
+        {"thought": "t", "presses": [{"buttons": ["A", "B"], "hold": 8, "wait": 0, "repeat": 2}]},
+        {"thought": "t", "presses": [{"wait": 30}]},
+        {"thought": "t", "presses": [{"routine": "walk"}]},
+        {"thought": "t", "presses": [], "notebook": _ALL_OPS},
+        {"thought": "t", "presses": [], "expect": "a door", "read": [{"start": "C000", "length": 4}]},
+        {"thought": "t", "presses": [], "reply": "hello"},
+    ]
+    for reply in replies:
+        for s in (schema(GB.buttons), schema(GB.buttons, compact=True)):
+            assert _errors(reply, s) == [], reply
+    sd = parse(json.loads(json.dumps(replies[4])), Notebook(platform=GB), GB)
+    assert sd.ops == _ALL_OPS and sd.problems == []  # the shared parser reads every op of a valid reply
+    bad = {"thought": "t", "presses": [], "notebook": [{"op": "goal", "text": "x", "colour": "red"}]}
+    assert _errors(bad, schema(GB.buttons)) and _errors(bad, schema(GB.buttons, compact=True))
+
+
+def test_compact_profile_gets_compact_schema(tmp_path, monkeypatch):
+    f = Fake()
+    b = SlowBrain(f, Settings(data_dir=tmp_path))
+    monkeypatch.setattr("pimlo.slow_brain.compact_schema", lambda m: True)
+    b.take_turn(inp(), False)
+    items = f.schemas[0]["properties"]["notebook"]["items"]
+    assert "anyOf" not in items and items["type"] == "object"
+    monkeypatch.setattr("pimlo.slow_brain.compact_schema", lambda m: False)
+    b.take_turn(inp(), False)
+    assert f.schemas[-1] == schema(GB.buttons)

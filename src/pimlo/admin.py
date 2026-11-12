@@ -595,9 +595,13 @@ def _providers() -> dict[str, dict]:
 
 
 def _local_label() -> str:
-    """"aspen · LM Studio" for the planner at http://aspen.local...; an IP address is shown as it is."""
+    """The configured lmstudio_label (PIMLO_LMSTUDIO_LABEL) when set, else the planner URL's host:
+    "aspen · LM Studio" for http://aspen.local...; an IP address is shown as it is."""
     try:
-        host = urlsplit(config.load_settings().planner_url).hostname or ""
+        settings = config.load_settings()
+        if settings.lmstudio_label:
+            return f"{settings.lmstudio_label} · LM Studio"
+        host = urlsplit(settings.planner_url).hostname or ""
     except ValueError:  # bad settings must not break the model list
         host = ""
     try:
@@ -630,7 +634,7 @@ def model_catalog(local_ids: list[str], loaded: set[str], listed: dict[str, list
             if p and all(v == 0 for v in p.values()):
                 parts.append("free")
             elif p:
-                parts.append(f"${p['input_per_m']:.2f} in, ${p['output_per_m']:.2f} out per M")
+                parts.append(f"${p['input_per_m']:.2f}/${p['output_per_m']:.2f} per M")
             if model_profiles.not_working(mid):
                 parts.append("not working yet")
             entries.append({"id": mid, "name": prov["model"], "group": prov["label"], "note": " · ".join(parts)})

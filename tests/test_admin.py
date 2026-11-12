@@ -340,8 +340,8 @@ def test_model_catalog_groups_and_sorts(profiles):
         {"id": "alpha-local", "name": "alpha-local", "group": "host · LM Studio", "note": "loaded"},
         {"id": "zeta-local", "name": "zeta-local", "group": "host · LM Studio", "note": ""},
         {"id": "vendor/broken", "name": "vendor/broken", "group": "Paid",
-         "note": "$1.00 in, $2.00 out per M · not working yet"},
-        {"id": "vendor/m", "name": "vendor/m", "group": "Paid", "note": "$0.10 in, $0.50 out per M"},
+         "note": "$1.00/$2.00 per M · not working yet"},
+        {"id": "vendor/m", "name": "vendor/m", "group": "Paid", "note": "$0.10/$0.50 per M"},
         {"id": "swap/up-a", "name": "up-a", "group": "Swap", "note": "free"},
         {"id": "swap/up-b", "name": "up-b", "group": "Swap", "note": "free"},
     ]
@@ -383,8 +383,17 @@ def test_models_route_returns_catalog_and_skips_failed_listing(make_server, run_
     ("http://[::1]:1234", "::1 · LM Studio"),
 ])
 def test_local_label_names_the_host(monkeypatch, url, label):
+    monkeypatch.delenv("PIMLO_LMSTUDIO_LABEL", raising=False)
     monkeypatch.setenv("PIMLO_PLANNER_URL", url)
     assert admin._local_label() == label
+
+
+def test_local_label_uses_configured_label(monkeypatch):
+    monkeypatch.setenv("PIMLO_PLANNER_URL", "http://100.64.0.1:1234")
+    monkeypatch.setenv("PIMLO_LMSTUDIO_LABEL", "aspen")
+    assert admin._local_label() == "aspen · LM Studio"
+    monkeypatch.setenv("PIMLO_LMSTUDIO_LABEL", "   ")
+    assert admin._local_label() == "100.64.0.1 · LM Studio"
 
 
 def test_local_label_survives_bad_settings(monkeypatch):
