@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from pimlo.planner_client import PlannerClient, PlannerError, ReplyCutOff
+from pimlo.planner_client import PlannerClient, PlannerError, ReplyCutOff, _messages
 
 DEFAULT_BODY = {"choices": [{"message": {"content": '{"goal": "x"}'}}]}
 
@@ -548,3 +548,17 @@ def test_streamed_cut_off_carries_ttft(fake_server):
             "s", "u", None, {}, max_tokens=1024, on_partial=lambda _: None
         )
     assert isinstance(info.value.ttft_s, float)
+
+
+def test_list_of_images_appends_one_image_part_each_in_order():
+    msgs = _messages("s", "u", [b"a", b"b"])
+    last = msgs[-1]["content"]
+    assert last[0] == {"type": "text", "text": "u"}
+    urls = [p["image_url"]["url"] for p in last[1:]]
+    assert [p["type"] for p in last] == ["text", "image_url", "image_url"]
+    assert urls == ["data:image/png;base64," + base64.b64encode(x).decode() for x in (b"a", b"b")]
+
+
+def test_single_image_bytes_still_gives_one_image_part():
+    last = _messages("s", "u", b"a")[-1]["content"]
+    assert [p["type"] for p in last] == ["text", "image_url"]

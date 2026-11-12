@@ -34,8 +34,11 @@ def _remaining(deadline: float) -> float:
     return left
 
 
-def _messages(system: str, user_text: str | list[str], image_png: bytes | None) -> list[dict]:
-    """A list is one user message per part; only the last part carries the image."""
+def _messages(system: str, user_text: str | list[str], image_png: bytes | list[bytes] | None) -> list[dict]:
+    """A list is one user message per part; only the last part carries the image(s).
+
+    image_png: None or [] for no image, one PNG's bytes, or a list of PNGs (one image part each, in order).
+    """
     if isinstance(user_text, str):
         parts = [user_text]
     else:
@@ -45,8 +48,9 @@ def _messages(system: str, user_text: str | list[str], image_png: bytes | None) 
     messages = [{"role": "system", "content": system}]
     messages += [{"role": "user", "content": part} for part in parts[:-1]]
     last = [{"type": "text", "text": parts[-1]}]
-    if image_png is not None:
-        url = "data:image/png;base64," + base64.b64encode(image_png).decode()
+    images = [image_png] if isinstance(image_png, bytes) else (image_png or [])
+    for png in images:
+        url = "data:image/png;base64," + base64.b64encode(png).decode()
         last.append({"type": "image_url", "image_url": {"url": url}})
     messages.append({"role": "user", "content": last})
     return messages
@@ -146,7 +150,7 @@ class PlannerClient:
         self,
         system: str,
         user_text: str | list[str],
-        image_png: bytes | None,
+        image_png: bytes | list[bytes] | None,
         schema: dict,
         max_tokens: int = 16384,
         reasoning: str = "on",
