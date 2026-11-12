@@ -85,9 +85,11 @@ def test_shipped_load_settings():
     assert load_config("google/gemma-4-26b-a4b-qat") == {"context_length": 16384}
     assert load_config("ornith-1.5-35b-a3b") == {"context_length": 16384}
     assert load_config("qwen3.8-27b") == {"context_length": 16384}
+    assert load_config("qwen3.8-27b-turbo-fable-cold-fusion-735-882-heretic-uncensored-neo-coder-max-mtp") == {"context_length": 16384}
 
 
-@pytest.mark.parametrize("model", ["google/gemma-4-26b-a4b-qat", "ornith-1.5-35b-a3b", "qwen3.8-27b"])
+@pytest.mark.parametrize("model", ["google/gemma-4-26b-a4b-qat", "ornith-1.5-35b-a3b", "qwen3.8-27b",
+                                   "qwen3.8-27b-turbo-fable-cold-fusion-735-882-heretic-uncensored-neo-coder-max-mtp"])
 def test_load_only_profiles_send_no_sampling(model):
     assert request_settings(model, "on") == {}
     assert request_settings(model, "off") == {}

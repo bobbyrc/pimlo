@@ -1,0 +1,7 @@
+{
+  "model": "qwen3.8-27b-turbo-fable-cold-fusion-735-882-heretic-uncensored-neo-coder-max-mtp",
+  "notes": "Load settings only; no sampling. Context 16384: without a profile LM Studio loaded this model at 8192, and with run settings thinking and reflect on a review turn's prompt (5,698 tokens measured live 2026-11-11) plus up to 4,096 reasoning and reply tokens does not fit (docs/measurements/2026-11-sight-first.md). 16384 is also what the other local 27B-class profiles use. GPU offload cannot be sent (see qwen3.8-27b.json).",
+  "load": {
+    "context_length": 16384
+  }
+}
