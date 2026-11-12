@@ -27,6 +27,7 @@ class PressOutcome:
     press: Press
     regions: tuple[tuple[int, int, int, int], ...] = ()  # grid-cell boxes that changed over the press (motion.change_regions); () when unchanged or when most is True
     most: bool = False  # the change covered most of the screen or too many places (motion.change_regions)
+    measured: bool = False  # True when the game loop measured regions for this press (GameLoop.measure_regions was on)
 
 
 class _Repeat:
@@ -215,9 +216,10 @@ class GameLoop:
         batch, ref, frame, press = self._outcome
         self._outcome = None
         changed = not np.array_equal(cur, ref)
+        measured = self.measure_regions  # read once: the bot may flip it between turns
         # the region work only runs for presses that changed the screen, and only while press_locations is on
-        regions, most = change_regions(ref, cur, self.platform.grid_px) if changed and self.measure_regions else ((), False)
-        outcome = PressOutcome(batch, changed, frame, press, regions, most)
+        regions, most = change_regions(ref, cur, self.platform.grid_px) if changed and measured else ((), False)
+        outcome = PressOutcome(batch, changed, frame, press, regions, most, measured)
         with self._lock:
             self._outcome_log.append(outcome)
 

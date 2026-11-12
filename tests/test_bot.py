@@ -2099,6 +2099,23 @@ def test_turn_start_reports_each_press_outcome_of_the_previous_turn(tmp_path):
     assert brain.inputs[1].recent_turns[-1].press_outcomes == (True, False)
 
 
+def test_press_regions_are_unknown_when_a_press_was_measured_while_press_locations_was_off(tmp_path):
+    brain = RecordingBrain([Press(frozenset({"A"}), 2, 0), Press(frozenset({"B"}), 2, 0)])
+    take = brain.take_turn
+
+    def take_and_switch(inp, escalate):  # press_locations goes on after the first batch was pressed
+        run_settings.save(tmp_path, "press_locations", True)
+        return take(inp, escalate)
+
+    brain.take_turn = take_and_switch
+    bot = Bot(CellEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2)
+    stop_join(bot, t)
+    assert brain.inputs[1].recent_turns[-1].press_outcomes == (True, False)
+    assert brain.inputs[1].recent_turns[-1].press_regions is None
+
+
 def test_turn_without_presses_has_no_press_outcomes(tmp_path):
     brain = RecordingBrain([])
     bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
@@ -2326,6 +2343,18 @@ def _finish_turn_on(bot, frame):
     bot._start_turn(obs, time.monotonic())
     bot._turn_future.result(5)
     bot._finish_turn(obs)
+
+
+def test_failed_turns_on_the_same_screen_do_not_add_more_scroll_masks(tmp_path):
+    bot = Bot(FakeEmu(), RecordingBrain([]), None, tmp_path, realtime=False)
+    s0, s1 = _scrolling_screens(2)
+    _finish_turn_on(bot, s0)  # the scroll: s0 -> s1 is seen once the next turn starts
+    for _ in range(3):  # three starts on s1, each failed (its future dropped, never finished)
+        obs = SimpleNamespace(frame_no=0, frame=s1, memory={})
+        bot._start_turn(obs, time.monotonic())
+        bot._turn_future.result(5)
+        bot._turn_future = None
+    assert bot.fixed_region.region() is None  # one scroll is one mask; three would have made a region
 
 
 def test_fixed_region_is_fed_once_per_turn_from_the_settled_screens(tmp_path):

@@ -203,7 +203,7 @@ its default.
 | `repeat_presses` | on | a press may carry `"repeat": N` |
 | `press_cap` | off | reply schema `maxItems` is `run_settings.PRESS_CAP` (3) instead of 12, and the brief's number via `brief.with_press_cap` |
 | `movement_summary` | off | how far the view scrolled, in grid cells (see Movement summary) |
-| `fixed_region` | off | when the picture scrolled, a line naming the grid cells that stayed in place (left out when it did not scroll); it compares the settled screens at the start of consecutive turns (FixedRegion keeps the last 5 such turns and needs 3 that agree); brief sentence `brief.FIXED_REGION_TEXT` |
+| `fixed_region` | off | when the picture scrolled, a line naming the grid cells that stayed in place (left out when it did not scroll); it compares the screens at the start of consecutive turns (settled, except while the notebook holds a fast question, when turns start on a timer) (FixedRegion keeps the last 5 such turns and needs 3 that agree); brief sentence `brief.FIXED_REGION_TEXT` |
 | `press_locations` | off | each recent press marked with the grid cells that changed over it; brief sentence `brief.PRESS_LOCATIONS_TEXT` |
 | `press_outcomes` | off | each recent press marked "(changed)" / "(no change)", plus one brief sentence (`brief.PRESS_OUTCOMES_TEXT`) |
 | `thinking_escalated` | off | reasoning on only for escalated turns (stuck twice, or an operator message); with `thinking` on every turn thinks; no brief sentence |

@@ -512,5 +512,24 @@ def test_regions_stay_empty_while_measure_regions_is_off():
 
 def test_press_outcome_defaults_keep_four_argument_construction():
     o = PressOutcome(1, True, 0, Press(frozenset({"A"}), 1, 0))
-    assert (o.regions, o.most) == ((), False)
+    assert (o.regions, o.most, o.measured) == ((), False, False)
+
+
+def test_measured_is_true_for_changed_and_unchanged_presses_while_measure_regions_is_on():
+    g = GameLoop(PatchEmu(), realtime=False)
+    g.measure_regions = True
+    g.submit([Press(frozenset({"A"}), 1, 0), Press(frozenset({"B"}), 1, 0)], "slow")
+    g.start()
+    wait_until(lambda: len(g.outcome_log()) >= 2)
+    g.stop()
+    assert [(o.changed, o.measured) for o in g.outcome_log()] == [(True, True), (False, True)]
+
+
+def test_measured_is_false_while_measure_regions_is_off():
+    g = GameLoop(PatchEmu(), realtime=False)
+    g.submit([Press(frozenset({"A"}), 1, 0), Press(frozenset({"B"}), 1, 0)], "slow")
+    g.start()
+    wait_until(lambda: len(g.outcome_log()) >= 2)
+    g.stop()
+    assert [(o.changed, o.measured) for o in g.outcome_log()] == [(True, False), (False, False)]
 

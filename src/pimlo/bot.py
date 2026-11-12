@@ -92,6 +92,7 @@ class Bot:
         self.history = HistoryArchive(self.run_dir, Path(root) if isinstance(root, (str, os.PathLike)) else None)
         self._turn_frame = None  # the frame a running turn's prompt was built from, for the archive
         self._seen_frame = None  # the frame of the last turn that finished; the next turn shows it first (run setting before_after)
+        self._fixed_ref = None  # the screen at the last turn start, for fixed_region (run setting fixed_region)
         self.progress = ProgressCollector(
             self.run_dir, progress_probe,
             on_error=lambda msg: self._event_quiet("progress_failed", error=msg), fps=self.platform.fps)
@@ -571,9 +572,10 @@ class Bot:
         reflect = (not new and self._since_reflect >= REFLECT_EVERY and run_settings.load(self.run_dir)["reflect"])
         self._turn_reflect = reflect
         self.loop.measure_regions = bool(run_settings.load(self.run_dir)["press_locations"])
-        if self._seen_frame is not None:  # the picture between the last two turn screens: settled frames, not the presses' mid-step windows
-            changed = not np.array_equal(self._seen_frame, obs.frame)
-            self.fixed_region.add(changed, fixed_cells(self._seen_frame, obs.frame, self.platform.grid_px) if changed else None)
+        if self._fixed_ref is not None:  # the picture between the last two turn starts: settled frames, not the presses' mid-step windows
+            changed = not np.array_equal(self._fixed_ref, obs.frame)
+            self.fixed_region.add(changed, fixed_cells(self._fixed_ref, obs.frame, self.platform.grid_px) if changed else None)
+        self._fixed_ref = obs.frame.copy()  # every turn start, so a failed or discarded turn does not count its scroll twice
         strong = escalate or reflect  # a review turn uses the stronger model without being an escalation
         self._turn_escalated = strong
         q = queue.SimpleQueue()
@@ -597,7 +599,8 @@ class Bot:
         if self._outcomes_for is not None:
             outs = [o for o in self.loop.outcome_log() if o.batch == self._outcomes_for]
             got = tuple(o.changed for o in outs)
-            regions = tuple((o.changed, o.regions, o.most) for o in outs)  # grid boxes per press (run settings press_locations, fixed_region)
+            # grid boxes per press; unknown (None) when any press was not measured, e.g. press_locations was switched on mid-turn
+            regions = tuple((o.changed, o.regions, o.most) for o in outs) if all(o.measured for o in outs) else None
             if self._turns and len(got) == len(self._turns[-1].buttons):
                 press_outcomes = got
                 self._turns[-1] = dataclasses.replace(self._turns[-1], press_outcomes=got, press_regions=regions)
