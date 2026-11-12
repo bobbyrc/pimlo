@@ -4,10 +4,18 @@ import urllib.request
 
 import pytest
 
-from pimlo import runs
+from pimlo import config, runs
 from pimlo.config import load_settings
 from pimlo.emulator import RetroEmulator
 from pimlo.games.pokemon_red import INTEGRATION_DIR
+
+
+@pytest.fixture(autouse=True)
+def _no_real_secrets(tmp_path, monkeypatch):
+    """No test reads the developer's secrets file or the API keys in their environment."""
+    monkeypatch.setattr(config, "DEFAULT_SECRETS_PATH", tmp_path / "secrets.env")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
 
 @pytest.fixture(autouse=True)

@@ -20,6 +20,7 @@ from pimlo.emulator import rom_extensions
 from pimlo.runs import RunStore, list_games
 from pimlo.config import Settings
 from pimlo.framebus import FrameBus
+from pimlo.spend import Spend
 from pimlo.platform import Platform
 from pimlo.slow_brain import SlowBrain, SlowDecision
 
@@ -105,9 +106,36 @@ def test_monitor_restarts_stalled_streamer(tmp_path, monkeypatch):
     assert svc._proc.poll() is not None  # no streamer child left running
 
 
-def test_list_models_empty_on_error():
+def test_list_models_empty_on_error(monkeypatch):
+    monkeypatch.setattr(service, "remote_models", lambda: [])
     svc = service.Service(None, Settings(planner_url="http://127.0.0.1:1"), None, "libx264")
     assert svc.list_models() == []
+
+
+def test_list_models_appends_remote_models_after_lmstudio_ones(monkeypatch):
+    monkeypatch.setattr(service, "remote_models", lambda: ["remote/a"])
+    monkeypatch.setattr(service, "_get_data", lambda url, key: [{"id": "local-x", "type": "vlm"}])
+    svc = service.Service(None, Settings(planner_url="http://127.0.0.1:1"), None, "libx264")
+    assert svc.list_models() == ["local-x", "remote/a"]
+
+
+def test_list_models_still_lists_remote_models_when_lmstudio_is_down(monkeypatch):
+    monkeypatch.setattr(service, "remote_models", lambda: ["remote/a"])
+    svc = service.Service(None, Settings(planner_url="http://127.0.0.1:1"), None, "libx264")
+    assert svc.list_models() == ["remote/a"]
+
+
+def test_set_budget_cap_sets_saves_logs_and_returns_snapshot(tmp_path):
+    bot = SimpleNamespace(spend=Spend(tmp_path / "spend.json", "r"), events=[])
+    bot._event_quiet = lambda kind, **fields: bot.events.append((kind, fields))
+    svc = service.Service(bot, Settings(data_dir=tmp_path), tmp_path, "libx264")
+    snap = svc.set_budget_cap(3.5)
+    assert snap["cap_usd"] == 3.5 and snap["day"] == bot.spend.snapshot()["day"]
+    assert bot.events == [("setting", {"name": "daily_cap_usd", "value": 3.5})]
+    assert json.loads((tmp_path / "spend.json").read_text())["cap_usd"] == 3.5
+    with pytest.raises(ValueError):
+        svc.set_budget_cap(-1)
+    assert len(bot.events) == 1
 
 
 def test_bot_stall_exits_with_code_3(tmp_path, monkeypatch):

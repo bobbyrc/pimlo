@@ -278,6 +278,7 @@
     status = st;
     renderHeader();
     syncModelCurrent(st);
+    renderBudget(st);
     syncSettings(st, gen);
     renderChat(false); // the typing indicator depends on the status
   }
@@ -987,6 +988,69 @@
     meta.textContent = unreachable ? "Unreachable" :
       "LM Studio · " + plural(modelState.count, "model", "models");
     meta.style.color = unreachable ? "var(--red)" : "";
+  }
+
+  // ---------- remote spend ----------
+  let budgetDirty = false; // the user typed in the cap box and has not saved yet
+  let budgetSaving = false;
+  let budgetCapNow = null; // the cap the server last reported
+
+  function usd(n) {
+    if (typeof n !== "number" || !Number.isFinite(n)) return "—";
+    if (n > 0 && n < 0.01) return "<$0.01";
+    return "$" + n.toFixed(2);
+  }
+
+  // The typed cap, or null when the box is empty or not a valid cap.
+  function budgetValue() {
+    const v = $("budget-cap").value.trim();
+    const n = Number(v);
+    return v !== "" && Number.isFinite(n) && n >= 0 && n <= 10000 ? n : null;
+  }
+
+  function syncBudgetSave() {
+    const n = budgetValue();
+    $("budget-save").disabled = budgetSaving || n === null || n === budgetCapNow;
+  }
+
+  function renderBudget(st) {
+    const box = $("budget");
+    if (!st || !st.spend) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    const sp = st.spend;
+    const cap = sp.cap_usd;
+    budgetCapNow = typeof cap === "number" ? cap : null;
+    $("budget-day").textContent = sp.day + " UTC";
+    const today = $("budget-today");
+    today.textContent = usd(sp.today_usd) + " of " + usd(cap);
+    today.classList.toggle("over", typeof cap === "number" && sp.today_usd >= cap);
+    $("budget-run").textContent = usd(sp.run_usd);
+    const input = $("budget-cap");
+    if (!budgetDirty && document.activeElement !== input) {
+      input.value = budgetCapNow === null ? "" : String(budgetCapNow);
+    }
+    syncBudgetSave();
+  }
+
+  async function saveBudget() {
+    if ($("budget-save").disabled) return;
+    const n = budgetValue();
+    if (n === null) return;
+    budgetSaving = true;
+    syncBudgetSave();
+    const r = await post("/budget", { cap_usd: n });
+    budgetSaving = false;
+    if (r.ok) {
+      budgetDirty = false;
+      toast("Daily cap set to " + usd(r.data.spend.cap_usd), "ok");
+      renderBudget({ spend: r.data.spend });
+    } else {
+      toast("Couldn't save the cap: " + r.error, "err");
+      syncBudgetSave();
+    }
   }
 
   // The bot applies a Models change on its next tick, so /status can lag a successful Apply.
@@ -2301,6 +2365,14 @@
       if (res.ok) toast("Models apply from the next call", "ok");
       await loadModels("reload");
     });
+    on($("budget-cap"), "input", () => {
+      budgetDirty = true;
+      syncBudgetSave();
+    });
+    on($("budget-cap"), "keydown", (e) => {
+      if (e.key === "Enter") return saveBudget();
+    });
+    on($("budget-save"), "click", () => saveBudget());
 
     // events filter chips
     for (const chip of $$(".chip[data-filter]")) {

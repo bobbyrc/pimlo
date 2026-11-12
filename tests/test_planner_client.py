@@ -1,13 +1,17 @@
 import base64
+import http.client
 import json
 import socket
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
 
+from openai_stub import OpenAIStub
+from pimlo import config
 from pimlo.planner_client import PlannerClient, PlannerError, ReplyCutOff
 
 DEFAULT_BODY = {"choices": [{"message": {"content": '{"goal": "x"}'}}]}
@@ -548,3 +552,188 @@ def test_streamed_cut_off_carries_ttft(fake_server):
             "s", "u", None, {}, max_tokens=1024, on_partial=lambda _: None
         )
     assert isinstance(info.value.ttft_s, float)
+
+
+# --- remote models (profiles with a provider) and cost ---
+
+REMOTE_MODEL = "test/remote-model"
+REMOTE_KEY = "sk-test-SECRET-123"
+
+
+def write_remote_profile(directory, base_url):
+    directory.mkdir(exist_ok=True)
+    (directory / "test__remote-model.json").write_text(json.dumps({
+        "model": REMOTE_MODEL,
+        "provider": {"base_url": base_url, "api_key_env": "TEST_REMOTE_KEY"},
+        "price": {"input_per_m": 1.0, "output_per_m": 2.0, "cached_input_per_m": 0.5},
+        "reasoning_off": {"reasoning": {"effort": "none"}, "provider": {"require_parameters": True}},
+        "reasoning_on": {"reasoning": {"effort": "medium"}, "provider": {"require_parameters": True}},
+    }))
+
+
+@pytest.fixture
+def stub():
+    with OpenAIStub() as s:
+        yield s
+
+
+@pytest.fixture
+def profiles(tmp_path, monkeypatch):
+    """An empty profile directory: every model is local until a test writes a remote profile into it."""
+    directory = tmp_path / "profiles"
+    monkeypatch.setattr("pimlo.model_profiles.PROFILE_DIR", directory)
+    return directory
+
+
+@pytest.fixture
+def remote(stub, profiles, monkeypatch):
+    write_remote_profile(profiles, stub.base_url)
+    monkeypatch.setenv("TEST_REMOTE_KEY", REMOTE_KEY)
+    return stub
+
+
+def remote_client(on_cost=None):
+    return PlannerClient("http://unused.invalid", REMOTE_MODEL, None, 5, on_cost=on_cost)
+
+
+def test_remote_request_shape(remote):
+    client = remote_client()
+    client.complete_json("sys", "hi", b"\x89PNG..", {"type": "object"}, reasoning="off")
+    path, headers, body = remote.requests[-1]
+    assert path == "/api/v1/chat/completions"
+    assert headers["Authorization"] == f"Bearer {REMOTE_KEY}"
+    assert "reasoning_effort" not in body
+    assert body["reasoning"] == {"effort": "none"} and body["provider"] == {"require_parameters": True}
+    assert body["response_format"]["type"] == "json_schema"
+    assert body["response_format"]["json_schema"]["schema"] == {"type": "object"}
+    url = body["messages"][1]["content"][1]["image_url"]["url"]
+    assert url == "data:image/png;base64," + base64.b64encode(b"\x89PNG..").decode()
+    client.complete_json("sys", "hi", None, {}, reasoning="on")
+    _, _, body = remote.requests[-1]
+    assert body["reasoning"] == {"effort": "medium"} and "reasoning_effort" not in body
+
+
+def test_remote_nonstreaming_and_streaming(remote):
+    remote.content = '{"goal": "x"}'
+    r = remote_client().complete_json("s", "u", None, {})
+    assert r.data == {"goal": "x"} and (r.prompt_tokens, r.completion_tokens) == (10, 5)
+    seen = []
+    r = remote_client().complete_json("s", "u", None, {}, on_partial=seen.append)
+    assert r.data == {"goal": "x"} and seen[-1] == '{"goal": "x"}'
+    assert remote.requests[-1][2]["stream"] is True
+
+
+def test_missing_key_is_a_planner_error_naming_the_variable(remote, monkeypatch):
+    monkeypatch.delenv("TEST_REMOTE_KEY", raising=False)
+    with pytest.raises(PlannerError, match="TEST_REMOTE_KEY"):
+        remote_client().complete_json("s", "u", None, {})
+    assert remote.requests == []
+
+
+def test_key_read_from_secrets_file_when_env_missing(remote, monkeypatch, tmp_path):
+    monkeypatch.delenv("TEST_REMOTE_KEY", raising=False)
+    (tmp_path / "secrets.env").write_text(f"TEST_REMOTE_KEY={REMOTE_KEY}\n")
+    monkeypatch.setattr(config, "DEFAULT_SECRETS_PATH", tmp_path / "secrets.env")
+    remote_client().complete_json("s", "u", None, {})
+    assert remote.requests[-1][1]["Authorization"] == f"Bearer {REMOTE_KEY}"
+
+
+@pytest.mark.parametrize("status, body", [
+    (401, b'{"error": {"message": "invalid api key"}}'),
+    (400, b'{"error": {"message": "bad request"}}'),
+])
+def test_key_never_appears_in_http_errors(remote, status, body):
+    remote.status, remote.error_body = status, body
+    with pytest.raises(PlannerError) as exc:
+        remote_client().complete_json("s", "u", None, {})
+    assert REMOTE_KEY not in str(exc.value)
+    assert f"HTTP {status}" in str(exc.value)
+
+
+def test_http_400_shows_the_provider_message(remote):
+    remote.status = 400
+    remote.error_body = json.dumps({"error": {"message": "response_format json_schema is not supported"}}).encode()
+    with pytest.raises(PlannerError) as exc:
+        remote_client().complete_json("s", "u", None, {})
+    assert "HTTP 400" in str(exc.value)
+    assert "response_format json_schema is not supported" in str(exc.value)
+
+
+def test_reported_cost_is_used(remote):
+    remote.usage = {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.0123}
+    calls = []
+    r = remote_client(on_cost=lambda model, usd: calls.append((model, usd))).complete_json("s", "u", None, {})
+    assert r.cost_usd == 0.0123
+    assert calls == [(REMOTE_MODEL, 0.0123)]
+
+
+def test_cost_from_price_when_none_reported(remote):
+    remote.usage = {"prompt_tokens": 1000, "completion_tokens": 500, "prompt_tokens_details": {"cached_tokens": 200}}
+    calls = []
+    r = remote_client(on_cost=lambda model, usd: calls.append((model, usd))).complete_json("s", "u", None, {})
+    expected = (800 * 1.0 + 200 * 0.5 + 500 * 2.0) / 1e6
+    assert r.cost_usd == pytest.approx(expected)
+    assert len(calls) == 1 and calls[0][0] == REMOTE_MODEL and calls[0][1] == pytest.approx(expected)
+
+
+def test_local_model_costs_nothing(stub, profiles):
+    stub.usage = {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.5}
+    calls = []
+    root = f"http://127.0.0.1:{urllib.parse.urlsplit(stub.base_url).port}"
+    client = PlannerClient(root, "local-model", None, 5, on_cost=lambda model, usd: calls.append((model, usd)))
+    r = client.complete_json("s", "u", None, {})
+    assert r.cost_usd == 0.0 and calls == [("local-model", 0.0)]
+    assert stub.requests[-1][0] == "/v1/chat/completions"
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_cut_off_reply_still_records_cost(remote, streaming):
+    remote.finish_reason = "length"
+    remote.usage = {"prompt_tokens": 10, "completion_tokens": 1024, "cost": 0.02}
+    calls = []
+    client = remote_client(on_cost=lambda model, usd: calls.append((model, usd)))
+    with pytest.raises(ReplyCutOff) as exc:
+        client.complete_json("s", "u", None, {}, max_tokens=1024,
+                             on_partial=(lambda _: None) if streaming else None)
+    assert exc.value.cost_usd == 0.02
+    assert calls == [(REMOTE_MODEL, 0.02)]
+
+
+def test_https_base_uses_https_connection(profiles, monkeypatch):
+    write_remote_profile(profiles, "https://example.test/api/v1")
+    monkeypatch.setenv("TEST_REMOTE_KEY", REMOTE_KEY)
+    made = []
+
+    class FailingHTTPS:
+        def __init__(self, host, port=None, **kwargs):
+            made.append((host, port))
+
+        def connect(self):
+            raise OSError("refused by test")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(http.client, "HTTPSConnection", FailingHTTPS)
+    with pytest.raises(PlannerError, match="planner request failed"):
+        remote_client().complete_json("s", "u", None, {})
+    assert made == [("example.test", None)]
+
+
+def test_unreadable_secrets_file_is_a_planner_error(remote, monkeypatch, tmp_path):
+    monkeypatch.delenv("TEST_REMOTE_KEY", raising=False)
+    path = tmp_path / "secrets.env"
+    path.write_bytes(b"\xff\xfe=\x00")  # not UTF-8
+    monkeypatch.setattr(config, "DEFAULT_SECRETS_PATH", path)
+    with pytest.raises(PlannerError, match="could not read the secrets file: UnicodeDecodeError"):
+        remote_client().complete_json("s", "u", None, {})
+    assert remote.requests == []
+
+
+def test_key_echoed_in_http_error_is_redacted(remote):
+    remote.status = 401
+    remote.error_body = json.dumps({"error": {"message": f"Incorrect API key provided: {REMOTE_KEY}"}}).encode()
+    with pytest.raises(PlannerError) as exc:
+        remote_client().complete_json("s", "u", None, {})
+    assert "<redacted>" in str(exc.value)
+    assert REMOTE_KEY not in str(exc.value)

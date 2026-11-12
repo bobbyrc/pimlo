@@ -190,6 +190,43 @@ LM Studio serves the models (token required). Setup and model notes: `deploy/asp
 Keep `ternary-bonsai-2-9b` and `google/gemma-4-26b-a4b-qat` loaded. A user LaunchAgent deletes LM Studio
 server logs older than 7 days (they contain every screenshot as base64, ~100 MB/day).
 
+### Remote models (frontier comparison)
+
+A model role (slow or escalation) can use a remote OpenAI-compatible endpoint instead of LM Studio.
+Choose it in the admin's Models card, the same way as a local model. pimlo finds a model's endpoint in
+its profile in `src/pimlo/model_profiles/`, so a remote model needs a profile. Two keys make it remote:
+
+- `provider`: `base_url` (the endpoint) and `api_key_env` (the name of the environment variable that holds the key);
+- `price`: dollars per million tokens: `input_per_m`, `output_per_m`, and optionally `cached_input_per_m`.
+
+Shipped examples, all through OpenRouter (`https://openrouter.ai/api/v1`). Prices are from
+https://openrouter.ai/api/v1/models, read 2026-11-12:
+
+| Model id | Input | Output | Cached input |
+|---|---|---|---|
+| `openai/gpt-6-luna` | $0.10 | $0.50 | $0.01 |
+| `anthropic/claude-haiku-5.5` | $0.10 | $0.50 | $0.01 |
+| `openai/gpt-6.1-terra` | $1.00 | $5.00 | $0.05 |
+
+- **OpenRouter key on apple:** add `OPENROUTER_API_KEY=...` to `~/.config/pimlo/secrets.env` (mode 600;
+  the names are in `secrets.env.example`). pimlo reads the key on every call, so no restart is needed.
+  An environment variable with the same name wins over the file.
+- **Direct OpenAI:** copy a profile, set `base_url` to `https://api.openai.com/v1`, `api_key_env` to
+  `OPENAI_API_KEY`, and `model` (and the file name) to the id OpenAI uses.
+- **Another model:** write a JSON profile named after the model id with `/` replaced by `__`
+  (`openai/gpt-6-luna` is `openai__gpt-6-luna.json`). Copy an existing remote profile. Do not add `load`:
+  remote models are never loaded or unloaded on aspen. `reasoning_off` and `reasoning_on` say how
+  thinking is turned off and on.
+- **Cost:** each turn's cost is the `usage.cost` that OpenRouter reports for its calls; a response
+  without it is priced from the profile. Spend per UTC day and per run is kept in `<data_dir>/spend.json`
+  (apple: `~/.local/share/pimlo/spend.json`). When today's spend reaches the daily cap (default $10,
+  editable in the Models card) and a role uses a remote model, the run pauses (`budget_paused` event)
+  and stays paused until someone resumes it. To carry on, raise the cap or wait for the next UTC day,
+  then resume. A turn already running when the cap is reached still finishes, so spend can pass the cap
+  by the cost of that turn. A call that fails before the provider reports usage (a timeout, a dropped
+  stream, or a turn cut short by a restart) is not counted at all, so the provider's own dashboard is the
+  authority. If only the escalation model is remote, the whole run still pauses.
+
 ### Admin page
 
 - **Operator chat:** message pimlo at any time, like steering Claude Code.
