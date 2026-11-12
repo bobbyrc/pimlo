@@ -426,7 +426,7 @@ def test_notebook_notes_newest_first_with_int_votes_and_gone(tmp_path):
     ], tombstones=["junk", {"how": "voted_out"}, {"text": "first gone", "how": "voted out"},
                    {"text": "last gone", "how": "voted_out"}])
     s = EventFollower(tmp_path).poll(now=1.0)
-    assert s.notes == (("place", "shop", 2), ("belief", "door is north", 3))
+    assert s.notes == (("place", "shop", 2), ("belief", "door is north", 3), ("lesson", "old lesson", 1))
     assert s.gone == ("last gone", "voted_out")
 
 
@@ -595,32 +595,6 @@ def test_turn_ttft_and_finish_reason_do_not_change_the_view(tmp_path):
     assert s.last_latency_s == 4.0
 
 
-def test_poll_keeps_a_thumbnail_of_a_new_screen_on_the_bus(tmp_path):
-    frame = np.random.default_rng(1).integers(0, 256, (144, 160, 3), dtype=np.uint8)
-    _ev(tmp_path / "events.jsonl",
-        {"t": 999.0, "kind": "turn_start", "model": "m", "escalated": False, "screen_new": True})
-    s = EventFollower(tmp_path).poll(now=1000.0, frame=frame)
-    assert len(s.journey) == 1
-    assert Path(s.journey[0]).parent == tmp_path / "journey" and Path(s.journey[0]).exists()
-
-
-def test_poll_skips_a_screen_new_replayed_from_long_ago(tmp_path):
-    frame = np.random.default_rng(1).integers(0, 256, (144, 160, 3), dtype=np.uint8)
-    _ev(tmp_path / "events.jsonl",
-        {"t": -2600.0, "kind": "turn_start", "model": "m", "escalated": False, "screen_new": True})
-    f = EventFollower(tmp_path)
-    assert f.poll(now=1000.0, frame=frame).journey == ()
-    assert not (tmp_path / "journey").exists()
-
-
-def test_poll_without_a_frame_or_with_a_bad_one_keeps_nothing(tmp_path):
-    _ev(tmp_path / "events.jsonl",
-        {"t": 999.0, "kind": "turn_start", "model": "m", "escalated": False, "screen_new": True})
-    f = EventFollower(tmp_path)
-    assert f.poll(now=1000.0).journey == ()
-    assert f.poll(now=1001.0, frame="not a frame").journey == ()
-
-
 def test_turn_early_shows_keys_and_thought_before_the_turn_event(tmp_path):
     _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "turn_start"},
         {"t": 101.0, "kind": "turn_early", "thought": "T1", "buttons": ["UP", "UP"]})
@@ -727,7 +701,7 @@ def test_turns_from_progress_doc_unchanged_without_turn_events(tmp_path):
 
 # -- the honest bubble: thinking vs decided, running press, screenshot, game tag (2026-11-thought-sync) ----------
 
-from pimlo.overlay import (OverlayState, VIOLET, AMBER, _goal_lines, _TAG_DRAW, animate, compose, font,  # noqa: E402
+from pimlo.overlay import (OverlayState, VIOLET, AMBER, animate, compose,  # noqa: E402
                            render_layer, running_press, thinking_now)
 
 
@@ -820,14 +794,6 @@ def test_usual_latency_needs_five_turns(tmp_path):
     assert f.poll(now=231.0).usual_s == (6, 30)
 
 
-def test_goal_first_line_leaves_room_for_its_turn_count():
-    goal = "Find a way out of the Viridian City field area - try UP to find north path, or find gap in fence"
-    tag = "now · 26 turns"
-    first = _goal_lines(goal, tag)[0]
-    tag_w = _TAG_DRAW.textlength(tag, font=font("mono", 22))
-    assert 1086 + _TAG_DRAW.textlength(first, font=font("semibold", 28)) <= X1 - tag_w - 16
-
-
 def _bezel_pixel(img):
     return tuple(img[28 + 1, 500])
 
@@ -901,3 +867,18 @@ def test_pause_after_presses_finished_keeps_them_done(tmp_path):
     assert running_press(f.poll(now=107.0), 107.0) is None  # paused: no press state at all
     _ev(tmp_path / "events.jsonl", {"t": 110.0, "kind": "resumed_play"})
     assert running_press(f.poll(now=110.5), 110.5) == 2  # done before the pause: still done
+
+
+def test_hour_bins_count_turns_stuck_and_escalations_per_five_minutes(tmp_path):
+    now = 10_000.0
+    _ev(tmp_path / "events.jsonl", {"t": now - 4000, "kind": "turn"}, {"t": now - 3500, "kind": "turn"},
+        {"t": now - 10, "kind": "turn"}, {"t": now - 20, "kind": "turn"}, {"t": now - 400, "kind": "stuck"},
+        {"t": now - 3590, "kind": "escalate"})
+    turns, stuck, esc = EventFollower(tmp_path).poll(now=now).hour_bins
+    assert len(turns) == 12 and turns[-1] == 2 and turns[0] == 1 and sum(turns) == 3  # the 4000 s old one is out
+    assert stuck[-2] == 1 and sum(stuck) == 1 and esc[0] == 1
+
+
+def test_one_lane_today_the_player():
+    from pimlo.overlay import LANES, _draw_player_lane
+    assert LANES == (_draw_player_lane,)

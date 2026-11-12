@@ -215,8 +215,8 @@ def _full(now=NOW):
             display=[(f"Label {i}", _long(60)) for i in range(20)], turns=1284, presses=12838),
         goals=tuple((_long(300), i) for i in range(1, 4)), goals_total=19,
         notes=(("belief", _long(500), 25), ("place", "Indoor barn: tiled floor", 3)),
-        gone=(_long(500), "voted_out"), notebook_entries=14, screens_found=244,
-        journey=tuple(f"/nonexistent/{i:03d}.png" for i in range(9)), stuck_total=114, escalations_total=41,
+        gone=(_long(500), "voted_out"), notebook_entries=14, screens_found=244, stuck_total=114,
+        escalations_total=41, hour_bins=((3, 0, 9, 1) * 3, (1,) * 12, (0,) * 12),
     )
 
 
@@ -320,7 +320,7 @@ def test_bezel_is_amber_when_stuck_and_line_when_calm():
     assert _px(calm, 540, 24) == ov._rgb(ov.LINE)
 
 
-def test_toast_replaces_the_journey_band():
+def test_toast_replaces_the_counter_strip():
     toast = ov.render_layer(_states()["toast"], NOW).img
     calm = ov.render_layer(OverlayState(), NOW).img
     assert _is(toast[928:936, 60:900], ov.VIOLET_BG)
@@ -347,25 +347,6 @@ def test_countdown_bar_empties_as_the_toast_ends():
     assert _px(out, 1047, 300) == ov._rgb(ov.VIOLET_BG)
 
 
-def test_journey_thumbnails_are_pasted_into_their_slots(tmp_path):
-    paths = []
-    for i in range(2):
-        p = tmp_path / f"{i}.png"
-        Image.new("RGB", (160, 144), (255, 255, 255)).save(p)
-        paths.append(str(p))
-    img = ov.render_layer(OverlayState(journey=tuple(paths), screens_found=2), NOW).img
-    assert (img[950:1025, 216:300].max(axis=-1) > 0).any()  # first slot holds a white thumbnail
-    assert (img[950:1025, 324:408].max(axis=-1) > 0).any()  # second slot too
-    assert _px(img, 945, 260) == ov._rgb(ov.LINE_STRONG)  # older slot outline
-    assert _px(img, 945, 370) == ov._rgb(ov.TEAL)  # newest slot outline
-    assert _px(img, 960, 330) == ov._rgb(ov.TEAL)  # NEW tag on the newest slot
-
-
-def test_missing_thumbnail_path_does_not_raise():
-    img = ov.render_layer(OverlayState(journey=("/nonexistent/a.png", "/nonexistent/b.png")), NOW).img
-    assert _px(img, 945, 260) == ov._rgb(ov.LINE_STRONG)  # older slot, outline drawn without a picture
-
-
 def test_newlines_tabs_and_carriage_returns_in_texts_do_not_crash_the_render(tmp_path):
     bad = "go left\nthen up\r\nnow\tfast"
     _ev(tmp_path / "events.jsonl",
@@ -390,23 +371,11 @@ def test_nan_start_time_does_not_break_poll_or_render(tmp_path):
     ov.render_layer(state, 1000.0)
 
 
-def test_huge_screens_found_is_fitted_and_stays_left_of_the_thumbnails():
-    big = ov.render_layer(OverlayState(screens_found=10**9), NOW).img
-    small = ov.render_layer(OverlayState(screens_found=0), NOW).img
-    assert (big[980:1020, 200:212] == small[980:1020, 200:212]).all()
-
-
-def test_no_thumbnails_says_so(monkeypatch):
-    calls = _spy_text(monkeypatch)
-    ov.render_layer(OverlayState(), NOW)
-    assert "No screens kept yet" in [t for t, _ in calls]
-
-
 def test_counters_use_progress_totals_when_present_else_follower_counts(monkeypatch):
     calls = _spy_text(monkeypatch)
     ov.render_layer(OverlayState(turns=5, uptime_s=65.0, stuck_total=2, escalations_total=3, screens_found=9), NOW)
     texts = [t for t, _ in calls]
-    assert {"5", "9", "2", "3", "1:05"} <= set(texts)
+    assert {"5", "2", "3", "1:05"} <= set(texts) and "9" not in texts  # screens is no longer shown
     calls.clear()
     ov.render_layer(OverlayState(turns=5, progress=ProgressView(
         clock_s=3725, as_of=None, splits=[], display=[], turns=1234, presses=0, stuck=114, escalations=41)), NOW)
@@ -421,15 +390,13 @@ def test_stuck_counter_is_drawn_in_amber(monkeypatch):
     assert ("0", ov.TEXT) in calls  # the other counters stay in the text colour
 
 
-def test_goals_show_previous_goals_and_turns_held(monkeypatch):
+def test_goal_shows_only_the_current_goal(monkeypatch):
     calls = _spy_text(monkeypatch)
     ov.render_layer(OverlayState(goal="Talk to the figure", goals=(("Walk to the door", 5),
                                                                   ("Talk to the figure", 2)),
                                  goals_total=2), NOW)
     texts = [t for t, _ in calls]
-    assert "now · 2 turns" in texts and "2 so far" in texts
-    assert "Walk to the door" in texts and "5 turns" in texts
-    assert "Talk to the figure" in texts
+    assert "Talk to the figure" in texts and "Walk to the door" not in texts and "now · 2 turns" not in texts
 
 
 def test_no_goal_says_so(monkeypatch):
@@ -438,15 +405,22 @@ def test_no_goal_says_so(monkeypatch):
     assert "No goal yet" in [t for t, _ in calls]
 
 
-def test_notes_are_tagged_by_kind_and_gone_is_struck():
-    s = OverlayState(notes=(("belief", "Press A advances", 2), ("lesson", "Walls block", 3)),
+def test_three_notes_are_tagged_by_kind():
+    s = OverlayState(notes=(("belief", "Press A advances", 2), ("lesson", "Walls block", 3), ("place", "A room", 1)),
                      gone=("Overworld has houses", "voted_out"), notebook_entries=5)
     img = ov.render_layer(s, NOW).img
-    assert _px(img, 849, 1058) == ov._rgb(ov.VIOLET_BG)  # belief tag box
-    assert _px(img, 927, 1058) == ov._rgb(ov.TEAL_BG)  # lesson tag box
-    assert _px(img, 1005, 1058) == ov._rgb(ov.RED_BG)  # gone tag box
-    assert _px(img, 1003, 1160) == ov._rgb(ov.MUTED)  # the strike line through the gone text
-    assert (img[990:1020, 1750:1866] == np.array(ov._rgb(ov.RED), np.uint8)).all(-1).any()  # "voted out"
+    assert _px(img, 666, 1060) == ov._rgb(ov.VIOLET_BG)  # belief tag
+    assert _px(img, 750, 1060) == ov._rgb(ov.TEAL_BG)  # lesson tag
+    assert _px(img, 834, 1060) == ov._rgb(ov.AMBER_BG)  # place tag
+
+
+def test_counters_and_last_hour_bars_live_in_the_strip():
+    s = OverlayState(turns=7, stuck_total=4, hour_bins=((0,) * 11 + (5,), (0,) * 11 + (2,), (0,) * 12))
+    img = ov.render_layer(s, NOW).img
+    assert _is(img[125:135, 1056:1860], ov.SURFACE)  # nothing left at the panel's old counter row
+    teal = np.array(ov._rgb(ov.TEAL), np.uint8)
+    assert (img[1018:1037, 44:260] == teal).all(-1).any()  # a turns bar under play time
+    assert not (img[1018:1037, 280:490] == teal).all(-1).any()  # turns itself has no bars
 
 
 def test_no_notes_and_no_gone_says_nothing_yet(monkeypatch):
@@ -488,7 +462,7 @@ def test_turn_failure_is_red_in_the_bubble(monkeypatch):
 
 
 def _teal_in_key_row(img):
-    return int(np.all(img[488:520, 1200:1500] == np.array(ov._rgb(ov.TEAL), np.uint8), axis=-1).sum())
+    return int(np.all(img[396:428, 1200:1500] == np.array(ov._rgb(ov.TEAL), np.uint8), axis=-1).sum())
 
 
 def test_action_row_lights_the_running_press_only_when_its_timing_is_known():
