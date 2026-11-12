@@ -1,7 +1,7 @@
 """Dead reckoning from pixels: how far the view scrolled between frames. Game-agnostic: no game data."""
 
 import math
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass
 
 import numpy as np
@@ -255,3 +255,118 @@ def prompt_line(s: MotionSummary, texts: dict[str, str], cell_px: int) -> str:
         )
         return f"{first} {second}"
     return first
+
+
+def _cell_any(mask: np.ndarray, grid_px: int) -> np.ndarray:
+    # per grid cell: True when any pixel in it is set; partial edge cells count
+    h, w = mask.shape
+    rows = np.add.reduceat(mask.astype(np.int32), np.arange(0, h, grid_px), axis=0)
+    return np.add.reduceat(rows, np.arange(0, w, grid_px), axis=1) > 0
+
+
+def _components(cells: set[tuple[int, int]]) -> tuple[tuple[int, int, int, int], ...]:
+    """Bounding boxes (col0, row0, col1, row1), one per 4-neighbour connected component, sorted by (row0, col0)."""
+    seen: set[tuple[int, int]] = set()
+    boxes = []
+    for start in sorted(cells, key=lambda c: (c[1], c[0])):
+        if start in seen:
+            continue
+        seen.add(start)
+        stack = [start]
+        c0 = c1 = start[0]
+        r0 = r1 = start[1]
+        while stack:
+            c, r = stack.pop()
+            c0, c1, r0, r1 = min(c0, c), max(c1, c), min(r0, r), max(r1, r)
+            for n in ((c + 1, r), (c - 1, r), (c, r + 1), (c, r - 1)):
+                if n in cells and n not in seen:
+                    seen.add(n)
+                    stack.append(n)
+        boxes.append((c0, r0, c1, r1))
+    return tuple(sorted(boxes, key=lambda b: (b[1], b[0])))
+
+
+def change_regions(
+    before: np.ndarray, after: np.ndarray, grid_px: int, max_regions: int = 3, most_share: float = 0.5
+) -> tuple[tuple[tuple[int, int, int, int], ...], bool]:
+    """Where the picture changed, as grid-cell boxes: (boxes, most). A cell changed when any pixel in it differs.
+    most is True (and boxes empty) when more than most_share of the cells changed or there are more than max_regions boxes.
+    Different shapes: ((), True). Unchanged: ((), False)."""
+    if before.shape != after.shape:
+        return ((), True)
+    diff = (before != after).reshape(before.shape[0], before.shape[1], -1).any(axis=2)
+    changed = _cell_any(diff, grid_px)
+    if not changed.any():
+        return ((), False)
+    cells = {(int(c), int(r)) for r, c in zip(*np.nonzero(changed))}
+    boxes = _components(cells)
+    if len(cells) > most_share * changed.size or len(boxes) > max_regions:
+        return ((), True)
+    return (boxes, False)
+
+
+def fixed_cells(before: np.ndarray, after: np.ndarray, grid_px: int) -> frozenset[tuple[int, int]] | None:
+    """Grid cells that stayed put while the picture scrolled; None when it did not scroll.
+    Rationale: a cell that stayed put looks like itself, not like where the scroll would have brought it;
+    flat or repeating cells look like both and are left out."""
+    s = frame_shift(before, after)
+    if s is None:
+        return None
+    dx, dy, peak = s
+    if peak < MIN_PEAK or max(abs(dx), abs(dy)) < grid_px // 2:
+        return None
+    gb, ga = _grey(before), _grey(after)
+    h, w = ga.shape
+    fixed = set()
+    for row in range(h // grid_px):
+        for col in range(w // grid_px):
+            y, x = row * grid_px, col * grid_px
+            a = ga[y : y + grid_px, x : x + grid_px]
+            if float(a.max() - a.min()) < 16:
+                continue
+            if y + dy < 0 or x + dx < 0 or y + dy + grid_px > h or x + dx + grid_px > w:
+                continue
+            static = gb[y : y + grid_px, x : x + grid_px]
+            moved = gb[y + dy : y + dy + grid_px, x + dx : x + dx + grid_px]
+            d_static = float(np.abs(a - static).mean())
+            d_moved = float(np.abs(a - moved).mean())
+            if d_moved >= 12 and d_static <= 0.5 * d_moved:
+                fixed.add((col, row))
+    return frozenset(fixed)
+
+
+def cells_text(boxes: tuple[tuple[int, int, int, int], ...]) -> str:
+    """Words for grid boxes, e.g. "column 5, row 3; columns 2–3, rows 4–5"."""
+    parts = []
+    for c0, r0, c1, r1 in boxes:
+        cols = f"column {c0}" if c0 == c1 else f"columns {c0}–{c1}"
+        rows = f"row {r0}" if r0 == r1 else f"rows {r0}–{r1}"
+        parts.append(f"{cols}, {rows}")
+    return "; ".join(parts)
+
+
+class FixedRegion:
+    """Cells that stayed put across recent scrolling presses. A scroll adds its fixed cells; a change without
+    scrolling (menu, cut-scene, new scene) forgets them; an unchanged press leaves them as they are."""
+
+    def __init__(self, keep: int = 5, need: int = 3) -> None:
+        self.need = need
+        self._masks: deque[frozenset[tuple[int, int]]] = deque(maxlen=keep)
+
+    def add(self, changed: bool, fixed: frozenset[tuple[int, int]] | None) -> None:
+        if fixed is not None:
+            self._masks.append(fixed)
+        elif changed:
+            self._masks.clear()
+
+    def region(self) -> tuple[int, tuple[tuple[int, int, int, int], ...]] | None:
+        if len(self._masks) < self.need:
+            return None
+        counts = Counter(c for m in self._masks for c in m)
+        cells = {c for c, n in counts.items() if n >= self.need}
+        if not cells:
+            return None
+        return len(self._masks), _components(cells)
+
+    def clear(self) -> None:
+        self._masks.clear()

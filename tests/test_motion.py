@@ -7,8 +7,12 @@ from pimlo.motion import (
     Move,
     MotionSummary,
     MotionTracker,
+    FixedRegion,
     Odometer,
     _cells,
+    cells_text,
+    change_regions,
+    fixed_cells,
     frame_shift,
     prompt_line,
 )
@@ -300,3 +304,124 @@ def test_odometer_goal_cleared_has_no_anchor():
     o.add(Move(0, 0, 0, False), "go down")
     o.add(Move(0, 0, 0, False), "")
     assert o.summary().anchor is None
+
+
+def test_change_regions_identical_frames_change_nothing():
+    a = np.zeros((80, 80, 3), dtype=np.uint8)
+    assert change_regions(a, a.copy(), 16) == ((), False)
+
+
+def test_change_regions_one_pixel_is_a_single_cell_box():
+    a = np.zeros((80, 80, 3), dtype=np.uint8)
+    b = a.copy()
+    b[17, 33] = 255  # row 1, column 2
+    assert change_regions(a, b, 16) == (((2, 1, 2, 1),), False)
+
+
+def test_change_regions_two_areas_sorted_by_row_then_column():
+    a = np.zeros((80, 80, 3), dtype=np.uint8)
+    b = a.copy()
+    b[0:16, 48:64] = 255  # column 3, row 0
+    b[40:48, 0:32] = 255  # columns 0-1, row 2 (one box, two cells)
+    assert change_regions(a, b, 16) == (((3, 0, 3, 0), (0, 2, 1, 2)), False)
+
+
+def test_change_regions_large_change_is_most():
+    a = np.zeros((80, 80, 3), dtype=np.uint8)
+    assert change_regions(a, a + 1, 16) == ((), True)
+
+
+def test_change_regions_too_many_regions_is_most():
+    a = np.zeros((80, 80, 3), dtype=np.uint8)
+    b = a.copy()
+    b[0, 0] = 1
+    b[0, 48] = 1
+    assert change_regions(a, b, 16, max_regions=1) == ((), True)
+    assert change_regions(a, b, 16, max_regions=2)[1] is False
+
+
+def test_change_regions_shape_mismatch_is_most():
+    a = np.zeros((80, 80, 3), dtype=np.uint8)
+    assert change_regions(a, a[:40], 16) == ((), True)
+
+
+def _scene():
+    bg = np.random.default_rng(5).integers(0, 256, (144, 160, 3), dtype=np.uint8)
+    sprite = np.random.default_rng(6).integers(0, 256, (32, 32, 3), dtype=np.uint8)
+    moving = np.random.default_rng(7).integers(0, 256, (32, 32, 3), dtype=np.uint8)
+    before = bg.copy()
+    before[48:80, 64:96] = sprite  # cells cols 4-5, rows 3-4: fixed
+    before[96:128, 96:128] = moving  # cells cols 6-7, rows 6-7: moves with the background
+    after = np.roll(bg, -16, axis=1)  # background scrolled 16 px left
+    after[48:80, 64:96] = sprite
+    after[96:128, 80:112] = moving
+    return before, after
+
+
+def test_fixed_cells_finds_the_sprite_not_the_background():
+    before, after = _scene()
+    fixed = fixed_cells(before, after, 16)
+    sprite_cells = {(4, 3), (5, 3), (4, 4), (5, 4)}
+    assert fixed is not None
+    assert sprite_cells <= fixed
+    assert len(fixed - sprite_cells) <= 2
+    assert not fixed & {(5, 6), (6, 6), (5, 7), (6, 7)}
+
+
+def test_fixed_cells_identical_frames_is_none():
+    before, _ = _scene()
+    assert fixed_cells(before, before.copy(), 16) is None
+
+
+def test_fixed_cells_flat_frame_is_none():
+    before, _ = _scene()
+    flat = np.full(before.shape, 7, dtype=np.uint8)
+    assert fixed_cells(before, flat, 16) is None
+
+
+def test_cells_text_shapes():
+    assert cells_text(((5, 3, 5, 3),)) == "column 5, row 3"
+    assert cells_text(((4, 3, 4, 4),)) == "column 4, rows 3–4"
+    assert cells_text(((10, 2, 13, 2),)) == "columns 10–13, row 2"
+    assert cells_text(((2, 4, 3, 5),)) == "columns 2–3, rows 4–5"
+    assert cells_text(((5, 3, 5, 3), (2, 4, 3, 5))) == "column 5, row 3; columns 2–3, rows 4–5"
+    assert cells_text(()) == ""
+
+
+def test_fixed_region_three_scrolls_find_the_cell():
+    fr = FixedRegion()
+    for _ in range(3):
+        fr.add(True, frozenset({(2, 1)}))
+    assert fr.region() == (3, ((2, 1, 2, 1),))
+
+
+def test_fixed_region_fewer_than_need_is_none():
+    fr = FixedRegion()
+    fr.add(True, frozenset({(2, 1)}))
+    fr.add(True, frozenset({(2, 1)}))
+    assert fr.region() is None
+
+
+def test_fixed_region_non_scroll_change_clears():
+    fr = FixedRegion()
+    for _ in range(3):
+        fr.add(True, frozenset({(2, 1)}))
+    fr.add(True, None)
+    assert fr.region() is None
+
+
+def test_fixed_region_unchanged_press_keeps_it():
+    fr = FixedRegion()
+    for _ in range(3):
+        fr.add(True, frozenset({(2, 1)}))
+    fr.add(False, None)
+    assert fr.region() == (3, ((2, 1, 2, 1),))
+
+
+def test_fixed_region_drops_cell_fixed_in_only_two_of_five():
+    fr = FixedRegion()
+    fr.add(True, frozenset({(0, 0), (1, 1)}))
+    fr.add(True, frozenset({(0, 0), (1, 1)}))
+    for _ in range(3):
+        fr.add(True, frozenset({(1, 1)}))
+    assert fr.region() == (5, ((1, 1, 1, 1),))
