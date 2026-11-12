@@ -204,3 +204,50 @@ uv run python docs/measurements/thought_sync_frames.py --selfcheck
 
 The THINKING-label rows were computed from `composed.jsonl`: rows with `thinking_since` set, and, per turn,
 rows that show its thought with no THINKING label.
+
+## Fix results (A1–A4, 2026-11-12)
+
+The bugs from list (a) were fixed on `bobbyrc/thought-sync-fixes`:
+- **A1:** the bot logs `turn_early` (thought, buttons) when a turn's early presses start, and the overlay shows
+  them at once. The later `turn` event is unchanged; when its thought is the same, the text does not wipe in a
+  second time.
+- **A2:** the streamer polls events every 0.1 s.
+- **A3:** TURNS adds the turn events since `progress.json` was written.
+- **A4:** the THINKING seconds re-render whenever they change.
+
+Layout and wording are unchanged. The exact replay was rerun on the fixed code: same live window, snapshot and
+73 replies (step 3 above with `--out $SP/replay4`, then step 4).
+
+| | Before (replay3) | After (replay4) |
+|---|---|---|
+| **match**: the panel's keys are the ones running in the picture | 3.9% | **27.6%** |
+| **behind**: next turn's presses under the previous thought and keys | 23.5% | **0.7%** |
+| done, thinking (nothing running, THINKING over the last thought) | 63.8% | 65.1% |
+| done, idle | 7.6% | 5.7% |
+| Panel one turn behind the latest presses shown | 29% of the time | 0.7% |
+| Keys appear after the turn's first press, p10 / p50 / p90 | 1.4 / 2.0 / 2.8 s | **0.06 / 0.10 / 0.16 s** |
+| Turns whose keys appear after all their presses ran | 49% | **0%** |
+| Screenshot age when its thought appears, p50 | 6.3 s | **4.2 s** |
+| Panel shows the turn relative to its `turn` event, p50 | 0.33 s after | 1.6 s before |
+| THINKING label on screen | 88% | 89% |
+
+The rest is the presentation question in list (b): ~65% of the time the game is idle while the model thinks,
+and the panel holds the last decision under a THINKING label.
+
+**Frame budget.** CPU time of the streamer's poll-and-render path, replaying each run's events through the real
+`EventFollower` and `render_layer` (`thought_sync_render_cost.py`):
+
+| | Polls/s | Renders/s | Poll | Render | Poll + render CPU per stream frame |
+|---|---|---|---|---|---|
+| Before (0.5 s poll, THINKING re-render after ≥ 1 s) | 2 | 1.18 | 0.12 ms | 23.7 ms | 0.94 ms |
+| After (0.1 s poll, re-render when the second changes) | 10 | 2.13 | 0.06 ms | 22.5 ms | 1.61 ms |
+
+A frame that renders costs ~23 ms plus ~5–6 ms of compose, inside the 33 ms budget, as before; it just happens
+about twice a second instead of once. Wall-clock frame times on hyperion were dominated by other work during the
+rerun (load average 30–78). One "fell behind 2.1 s" during the full replay coincided with a concurrent test run;
+a 25-turn rerun under higher load held 30.01 fps with none.
+
+```sh
+uv run python docs/measurements/thought_sync_render_cost.py $SP/replay3 0.5 old
+uv run python docs/measurements/thought_sync_render_cost.py $SP/replay4 0.1 new
+```
