@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from pimlo import config
-from pimlo.model_profiles import price, provider, request_settings
+from pimlo.model_profiles import price, provider, request_settings, strict_schema, system_cache_control
 
 
 class PlannerError(Exception):
@@ -45,16 +45,32 @@ def _cost_usd(usage: dict, prices: dict | None) -> float:
     return (prompt * prices["input_per_m"] + cached * cached_rate + completion * prices["output_per_m"]) / 1e6
 
 
-def _http_error(status: int, raw: bytes, secret: str | None = None) -> PlannerError:
-    """The error.message of an OpenAI-style error body, else the start of the body text; never the request or the key."""
-    try:
-        detail = json.loads(raw)["error"]["message"]
-    except (ValueError, KeyError, IndexError, TypeError):
-        detail = raw.decode("utf-8", "replace")
-    detail = str(detail)
+def _error_detail(err, secret: str | None) -> str:
+    """The text of an OpenAI-style error object: its message, plus the gateway's metadata.raw (the provider's own
+    reason; the gateway's message alone is often just "Provider returned error") and provider_name. The key is
+    redacted before anything is cut; whitespace is collapsed; at most 600 characters."""
+    if isinstance(err, dict):
+        text = str(err.get("message", "")) or json.dumps(err)
+        meta = err.get("metadata")
+        if isinstance(meta, dict) and meta.get("raw") not in (None, ""):
+            raw = meta["raw"] if isinstance(meta["raw"], str) else json.dumps(meta["raw"])
+            name = meta.get("provider_name")
+            text += f" ({name}: {raw})" if isinstance(name, str) and name else f" ({raw})"
+    else:
+        text = str(err)
     if secret:
-        detail = detail.replace(secret, "<redacted>")  # a provider may echo the key back
-    detail = detail.strip()[:300]
+        text = text.replace(secret, "<redacted>")  # a provider may echo the key back
+    return " ".join(text.split())[:600]
+
+
+def _http_error(status: int, raw: bytes, secret: str | None = None) -> PlannerError:
+    """The detail of an OpenAI-style error body (see _error_detail), else the start of the body text; never the request or the key."""
+    try:
+        err = json.loads(raw)["error"]
+        err["message"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        err = raw.decode("utf-8", "replace")
+    detail = _error_detail(err, secret)
     return PlannerError(f"planner returned HTTP {status}" + (f": {detail}" if detail else ""))
 
 
@@ -65,15 +81,19 @@ def _remaining(deadline: float) -> float:
     return left
 
 
-def _messages(system: str, user_text: str | list[str], image_png: bytes | None) -> list[dict]:
-    """A list is one user message per part; only the last part carries the image."""
+def _messages(system: str, user_text: str | list[str], image_png: bytes | None,
+              system_cache_control: dict | None = None) -> list[dict]:
+    """A list is one user message per part; only the last part carries the image.
+    With system_cache_control, the system prompt is one text part carrying that cache_control (a provider's prompt-caching marker)."""
     if isinstance(user_text, str):
         parts = [user_text]
     else:
         if not user_text:
             raise ValueError("user_text must not be empty")
         parts = user_text
-    messages = [{"role": "system", "content": system}]
+    sys_content = system if system_cache_control is None else [
+        {"type": "text", "text": system, "cache_control": system_cache_control}]  # a provider's explicit cache breakpoint
+    messages = [{"role": "system", "content": sys_content}]
     messages += [{"role": "user", "content": part} for part in parts[:-1]]
     last = [{"type": "text", "text": parts[-1]}]
     if image_png is not None:
@@ -94,6 +114,7 @@ class PlanResult:
     ttft_s: float | None = None  # seconds to the first streamed token; None when not streaming
     finish_reason: str | None = None  # the server's finish_reason, e.g. "stop" or "length"
     cost_usd: float = 0.0  # dollars for this call; 0.0 for a local model
+    trailing_text: bool = False  # the reply had non-whitespace text after its first JSON object, which was ignored
 
 
 def _plan_result(content, reasoning, latency_s, usage: dict, timings: dict, *,
@@ -101,12 +122,16 @@ def _plan_result(content, reasoning, latency_s, usage: dict, timings: dict, *,
                  cost_usd: float = 0.0) -> PlanResult:
     if not content:
         raise PlannerError("planner returned empty content")
+    if not isinstance(content, str):
+        raise PlannerError("planner content is not JSON: not a string")
+    text = content.strip()
     try:
-        data = json.loads(content)
-    except (ValueError, TypeError) as e:
+        data, end = json.JSONDecoder().raw_decode(text)
+    except ValueError as e:
         raise PlannerError(f"planner content is not JSON: {e}") from e
     if not isinstance(data, dict):
         raise PlannerError("planner content is not a JSON object")
+    trailing = bool(text[end:].strip())  # e.g. a provider that does not enforce the schema writes on after the object
     return PlanResult(
         data=data,
         reasoning=reasoning,
@@ -117,6 +142,7 @@ def _plan_result(content, reasoning, latency_s, usage: dict, timings: dict, *,
         ttft_s=ttft_s,
         finish_reason=finish_reason,
         cost_usd=cost_usd,
+        trailing_text=trailing,
     )
 
 
@@ -197,7 +223,19 @@ class PlannerClient:
     ) -> PlanResult:
         if reasoning not in ("on", "off"):
             raise ValueError(f"reasoning must be 'on' or 'off', not {reasoning!r}")
-        messages = _messages(system, user_text, image_png)
+        # LM Studio's thinking switch, the same for every model: only "none" turns thinking off ("off"
+        # is HTTP 400), any other level means on, and enable_thinking is ignored. Per-model sampling,
+        # and an override of this switch for a model that ignores it, come from model_profiles/,
+        # looked up by the exact model id on every call so a hot-swapped model gets its own.
+        try:
+            prov = provider(self.model)
+            prices = price(self.model) if prov is not None else None
+            settings = request_settings(self.model, reasoning)
+            cache = system_cache_control(self.model)
+            strict = strict_schema(self.model)
+        except (OSError, ValueError) as e:
+            raise PlannerError(f"model profile: {e}") from e
+        messages = _messages(system, user_text, image_png, cache)
         body = {
             "model": self.model,
             "messages": messages,
@@ -207,16 +245,8 @@ class PlannerClient:
             },
             "max_tokens": max_tokens,
         }
-        # LM Studio's thinking switch, the same for every model: only "none" turns thinking off ("off"
-        # is HTTP 400), any other level means on, and enable_thinking is ignored. Per-model sampling,
-        # and an override of this switch for a model that ignores it, come from model_profiles/,
-        # looked up by the exact model id on every call so a hot-swapped model gets its own.
-        try:
-            prov = provider(self.model)
-            prices = price(self.model) if prov is not None else None
-            settings = request_settings(self.model, reasoning)
-        except (OSError, ValueError) as e:
-            raise PlannerError(f"model profile: {e}") from e
+        if strict:  # the profile's endpoint enforces the schema only in strict mode
+            body["response_format"]["json_schema"]["strict"] = True
         if prov is None:
             body["reasoning_effort"] = "none" if reasoning == "off" else "medium"
             url = self.base_url + "/v1/chat/completions"
@@ -280,7 +310,7 @@ class PlannerClient:
             if not isinstance(chunk, dict):
                 raise PlannerError("malformed stream chunk")
             if chunk.get("error") is not None:
-                raise PlannerError(f"planner stream error: {chunk['error']}")
+                raise PlannerError(f"planner stream error: {_error_detail(chunk['error'], api_key)}")
             if isinstance(chunk.get("usage"), dict):
                 usage.update(chunk["usage"])
             if isinstance(chunk.get("timings"), dict):

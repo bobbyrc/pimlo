@@ -14,7 +14,7 @@ from pimlo.platform import Platform
 from pimlo.planner_client import PlannerError, PlanResult, ReplyCutOff
 from pimlo.buttons import Press
 from pimlo.slow_brain import (CUT_OFF_TAIL_CHARS, MAX_REPLY_TOKENS, SlowDecision, TurnInput, SlowBrain,
-                             Turn, _PressWatcher, _is_no_reply, _press_counts, _top_level_fields, build_prompt, build_sections, normalise_keys, parse, schema, serve_reads)
+                             TRAILING_TEXT_PROBLEM, Turn, _PressWatcher, _is_no_reply, _press_counts, _top_level_fields, build_prompt, build_sections, normalise_keys, parse, schema, serve_reads)
 
 GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 59.7275, 160, 144,
               ((0xC000, 0x2000), (0xFF80, 0x7F)))
@@ -1026,3 +1026,89 @@ def test_take_turn_removed_switch_default_off_then_on(tmp_path):
     SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
     assert _REMOVED_SENTENCE in rec.systems[-1]
     assert "Recently removed from your notebook" in rec.users[-1]
+
+
+def _walk_objects(node):
+    if isinstance(node, dict):
+        if node.get("type") == "object" and isinstance(node.get("properties"), dict):
+            yield node
+        for v in node.values():
+            yield from _walk_objects(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _walk_objects(v)
+
+
+def test_strict_schema_lists_every_property_as_required():
+    s = schema(GB.buttons, strict=True)
+    objects = list(_walk_objects(s))
+    assert len(objects) > 5
+    for d in objects:
+        assert list(d["required"]) == list(d["properties"]) and d["additionalProperties"] is False
+    assert list(s["required"])[:2] == ["thought", "presses"]
+    assert s["properties"]["thought"]["type"] == "string"
+    assert s["properties"]["expect"]["type"] == ["string", "null"]
+    assert s["properties"]["notebook"]["type"] == ["array", "null"]
+    first = s["properties"]["presses"]["items"]["anyOf"][0]
+    assert list(first["required"]) == ["buttons", "hold", "wait", "repeat"]
+    assert first["properties"]["hold"]["type"] == ["integer", "null"]
+
+
+def test_strict_schema_keeps_reply_required_on_operator_turns():
+    assert schema(GB.buttons, strict=True, reply=True)["properties"]["reply"]["type"] == "string"
+    assert schema(GB.buttons, strict=True)["properties"]["reply"]["type"] == ["string", "null"]
+
+
+def test_local_schema_has_no_nulls():
+    assert '"null"' not in json.dumps(schema(GB.buttons))
+    assert schema(GB.buttons) == schema(GB.buttons, strict=False)
+
+
+def test_strict_fast_options_list_each_button():
+    s = schema(GB.buttons, strict=True)
+    branches = s["properties"]["notebook"]["items"]["anyOf"]
+    fast = next(b for b in branches if b["properties"]["op"]["enum"] == ["fast"])
+    assert list(fast["properties"]["options"]["properties"]) == list(GB.buttons)
+    assert fast["properties"]["options"]["required"] == list(GB.buttons)
+
+
+def test_nulls_parse_as_absent():
+    nb = Notebook(platform=GB)
+    with_nulls = {"thought": "t", "presses": [{"buttons": ["A"], "hold": None, "wait": None, "repeat": None}],
+                  "expect": None, "notebook": [{"op": "add", "kind": "lesson", "text": "A opens the menu",
+                                                "evidence": None}], "read": None, "reply": None}
+    without = {"thought": "t", "presses": [{"buttons": ["A"]}],
+               "notebook": [{"op": "add", "kind": "lesson", "text": "A opens the menu"}]}
+    a, b = parse(with_nulls, nb, GB), parse(without, nb, GB)
+    assert a.presses == b.presses and a.ops == b.ops and a.reads == b.reads
+    assert a.problems == b.problems == [] and a.expect == b.expect and a.reply == b.reply
+
+
+def test_press_watcher_reads_null_fields():
+    got = []
+    w = _PressWatcher(Notebook(platform=GB), GB, got.append)
+    w.feed('{"thought": "t", "presses": [{"buttons": ["A"], "hold": null, "wait": null, "repeat": null}]')
+    assert len(got) == 1 and len(got[0]) == 1
+
+
+def test_strict_profile_gets_strict_schema(tmp_path, monkeypatch):
+    f = Fake()
+    b = SlowBrain(f, Settings(data_dir=tmp_path))
+    monkeypatch.setattr("pimlo.slow_brain.strict_schema", lambda m: True)
+    b.take_turn(inp(), False)
+    assert '"null"' in json.dumps(f.schemas[0])
+    monkeypatch.setattr("pimlo.slow_brain.strict_schema", lambda m: False)
+    b.take_turn(inp(), False)
+    assert f.schemas[-1] == schema(GB.buttons)
+
+
+class TrailingFake:
+    model = "?"
+
+    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None, max_tokens=None):
+        return PlanResult({"thought": "x", "presses": []}, None, 1.0, 1, 1, None, trailing_text=True)
+
+
+def test_trailing_text_is_reported_next_turn(tmp_path):
+    assert TRAILING_TEXT_PROBLEM in SlowBrain(TrailingFake(), Settings(data_dir=tmp_path)).take_turn(inp(), False).problems
+    assert TRAILING_TEXT_PROBLEM not in SlowBrain(Fake(), Settings(data_dir=tmp_path)).take_turn(inp(), False).problems

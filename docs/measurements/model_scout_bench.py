@@ -43,6 +43,7 @@ import numpy as np
 from PIL import Image
 
 from pimlo.config import load_settings
+from pimlo.model_profiles import strict_schema
 from pimlo.planner_client import PlannerClient, ReplyCutOff
 from pimlo.platform import Platform
 from pimlo.replay import iter_records
@@ -172,19 +173,19 @@ def run_turn(client, i, rec, buttons, costs):
         frame = np.asarray(Image.open(io.BytesIO(base64.b64decode(rec["frame"]["png"]))).convert("RGB"),
                            dtype=np.uint8)
         platform = Platform(buttons, FPS, frame.shape[1], frame.shape[0])
-        sch = schema(platform.buttons)
+        sch = schema(platform.buttons, strict=strict_schema(client.model))
         res = client.complete_json(rec["system"]["text"], [rec["user"]], grid_png(frame, every=platform.grid_px),
                                    sch, max_tokens=MAX_REPLY_TOKENS, reasoning="off", on_partial=lambda s: None)
         problems = key_problems(res.data, sch)
         row |= {"latency_s": res.latency_s, "ttft_s": res.ttft_s, "prompt_tokens": res.prompt_tokens,
                 "completion_tokens": res.completion_tokens, "tokens_per_s": res.tokens_per_s,
-                "finish_reason": res.finish_reason,
+                "finish_reason": res.finish_reason, "trailing_text": res.trailing_text,
                 "valid": not problems, "problems": problems, "error": None}
     except Exception as e:  # one failed turn must not stop the run
         row |= {"latency_s": getattr(e, "latency_s", None), "ttft_s": getattr(e, "ttft_s", None),
                 "prompt_tokens": getattr(e, "prompt_tokens", None),
                 "completion_tokens": getattr(e, "completion_tokens", None), "tokens_per_s": None,
-                "finish_reason": "length" if isinstance(e, ReplyCutOff) else None,
+                "finish_reason": "length" if isinstance(e, ReplyCutOff) else None, "trailing_text": None,
                 "valid": False, "problems": [], "error": str(e) or type(e).__name__}
     if row["prompt_tokens"] is None:  # error rows keep the counts the provider did report
         row["prompt_tokens"] = client.last_usage.get("prompt_tokens")

@@ -23,11 +23,13 @@ from pimlo.brief import (player_brief, without_affordances, without_button_label
 from pimlo.buttons import Press
 from pimlo.game_facts import DwellSummary
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
+from pimlo.model_profiles import strict_schema
 from pimlo.notebook import MAX_PRESSES, Notebook, _press, parse_address
 from pimlo.planner_client import PlannerClient, PlannerError, ReplyCutOff
 from pimlo.screen import grid_png
 
 MAX_READ_BYTES = 2048
+TRAILING_TEXT_PROBLEM = "your reply had text after the JSON; it was ignored"
 MAX_REPLY_TOKENS = 1024  # longest valid reply in 6,558 bench replies: 720 tokens; a runaway now stops at ~17 s, not the 180 s timeout
 CUT_OFF_TAIL_CHARS = 1000  # end of a cut-off reply's streamed text kept in the archived answer, to show what a runaway repeats
 MAX_RECENT_TURNS = 6
@@ -55,13 +57,13 @@ _S, _I = {"type": "string"}, {"type": "integer"}
 
 def _op(op: str, required: tuple[str, ...], **props) -> dict:
     """One notebook op's schema: only its own fields, in the order a model should write them."""
-    return {"type": "object", "properties": {"op": {"enum": [op]}, **props},
+    return {"type": "object", "properties": {"op": {"type": "string", "enum": [op]}, **props},
             "required": ["op", *required], "additionalProperties": False}
 
 
 # One closed schema per op: a single flat object fixed the key order for every op (op, kind, text, evidence,
 # id, ...), so a constrained edit that had written "id" could no longer write "text" (85 of 98 edits refused).
-def _notebook_op(buttons: tuple[str, ...]) -> dict:
+def _notebook_op(buttons: tuple[str, ...], strict: bool = False) -> dict:
     return {"anyOf": [
         _op("add", ("kind", "text"), kind=_S, text=_S, evidence=_S),
         _op("vote", ("id", "delta"), id=_S, delta=_I),
@@ -72,14 +74,38 @@ def _notebook_op(buttons: tuple[str, ...]) -> dict:
         _op("routine", ("name", "presses"), name=_S, presses={"type": "array", "items": _press_item(buttons)}),
         _op("name", ("name", "address"), name=_S, address=_S),
         _op("fast", ("question", "options"), question=_S,
-            options={"type": "object", "additionalProperties": _S}),  # button -> text
+            options=({"type": "object", "properties": {b: _S for b in buttons}, "additionalProperties": False}
+                     if strict else {"type": "object", "additionalProperties": _S})),  # button -> text
         _op("clear_fast", ()),
     ]}
 
 
-def schema(buttons: tuple[str, ...]) -> dict:
-    """The reply schema; the button enum is the running console's buttons."""
-    return {
+def _strict(s):
+    """The strict-mode form of a schema: every object lists all its properties in "required" (the required ones
+    first in their order, then the rest in order: the order a local grammar writes them) and the optional ones
+    become nullable. Null is read as absent (_drop_nulls)."""
+    if isinstance(s, list):
+        return [_strict(x) for x in s]
+    if not isinstance(s, dict):
+        return s
+    out = {k: _strict(v) for k, v in s.items()}
+    if isinstance(s.get("properties"), dict) and s.get("type") == "object":
+        req = list(s.get("required", []))
+        order = req + [k for k in s["properties"] if k not in req]
+        props = {}
+        for k in order:
+            p = out["properties"][k]
+            props[k] = p if k in req else {**p, "type": [p["type"], "null"]}
+        out["properties"] = props
+        out["required"] = order
+        out["additionalProperties"] = False
+    return out
+
+
+def schema(buttons: tuple[str, ...], strict: bool = False, reply: bool = False) -> dict:
+    """The reply schema; the button enum is the running console's buttons. reply makes "reply" required (an
+    operator turn). strict is the form remote endpoints need (_strict)."""
+    s = {
         "type": "object",
         "properties": {
             "thought": {"type": "string"},
@@ -91,7 +117,7 @@ def schema(buttons: tuple[str, ...]) -> dict:
                 # (minItems 1 made the model invent a button when it meant to wait)
                 "items": _press_item(buttons),
             },
-            "notebook": {"type": "array", "items": _notebook_op(buttons)},
+            "notebook": {"type": "array", "items": _notebook_op(buttons, strict)},
             "read": {
                 "type": "array",
                 "maxItems": 4,
@@ -107,6 +133,9 @@ def schema(buttons: tuple[str, ...]) -> dict:
         "required": ["thought", "presses"],
         "additionalProperties": False,
     }
+    if reply:
+        s["required"] = ["thought", "presses", "reply"]
+    return _strict(s) if strict else s
 
 
 @dataclass(frozen=True)
@@ -300,6 +329,15 @@ def build_prompt(inp: TurnInput, texts: dict[str, str] | None = None) -> tuple[s
     return "\n\n".join(build_sections(inp, texts)), grid_png(inp.obs.frame, every=inp.platform.grid_px)
 
 
+def _drop_nulls(v):
+    """v without null-valued object keys, at any depth: a strict-mode reply writes null for every field it leaves out."""
+    if isinstance(v, dict):
+        return {k: _drop_nulls(x) for k, x in v.items() if x is not None}
+    if isinstance(v, list):
+        return [_drop_nulls(x) for x in v]
+    return v
+
+
 def _items(data: dict, key: str, problems: list[str]) -> list:
     value = data.get(key)
     if value is None:
@@ -389,7 +427,7 @@ class _PressWatcher:
         self.text = text
         if self.items is not None:
             return
-        fields = normalise_keys(_top_level_fields(text), [])  # parse() reports the problems
+        fields = normalise_keys(_drop_nulls(_top_level_fields(text)), [])  # parse() reports the problems
         if "presses" not in fields:
             return
         thought = fields.get("thought")
@@ -454,6 +492,7 @@ def parse(data: dict, notebook: Notebook, platform) -> SlowDecision:
     if not isinstance(data, dict):
         problems.append("reply was not a JSON object")
         data = {}
+    data = _drop_nulls(data)
     data = normalise_keys(data, problems)
     presses = parse_presses(_items(data, "presses", problems), notebook, platform, problems)
     reads: list[tuple[int, int]] = []
@@ -537,9 +576,8 @@ class SlowBrain:
                 _write_last_prompt(inp.run_dir / "last_prompt.json", record)
             except (OSError, ValueError) as e:  # ValueError: a lone surrogate in operator text
                 prompt_problems.append(f"could not write last_prompt.json: {e}")
-        call_schema = schema(inp.platform.buttons)
-        if inp.operator_new:  # an operator message must get a "reply"; copied so the schema stays unchanged
-            call_schema = {**call_schema, "required": [*call_schema["required"], "reply"]}
+        # an operator message must get a "reply"; a profile with strict_schema gets the strict form (every key listed, optional ones nullable)
+        call_schema = schema(inp.platform.buttons, strict=strict_schema(model), reply=bool(inp.operator_new))
         watcher = _PressWatcher(inp.notebook, inp.platform, inp.on_presses)
         try:
             res = client.complete_json(system, sections, png, call_schema, reasoning="off", on_partial=watcher.feed,
@@ -571,5 +609,5 @@ class SlowBrain:
         d.model, d.latency_s, d.prompt_tokens = model, res.latency_s, res.prompt_tokens
         d.completion_tokens = res.completion_tokens
         d.ttft_s, d.finish_reason = res.ttft_s, res.finish_reason
-        d.problems = [*prompt_problems, *d.problems]
+        d.problems = [*prompt_problems, *d.problems, *([TRAILING_TEXT_PROBLEM] if res.trailing_text else [])]
         return d

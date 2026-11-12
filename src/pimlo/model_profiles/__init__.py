@@ -5,6 +5,8 @@ The file name is the model id with "/" replaced by "__"; the "model" field holds
 A profile's optional "load" object holds the fields pimlo sends when it loads the model on LM Studio.
 A profile with "provider" (base_url, api_key_env) is a remote model: its calls go to that endpoint,
 and its "price" (dollars per million tokens) is the fallback when the endpoint reports no cost.
+A profile's optional "system_cache_control" object is sent as the cache_control of the system prompt (prompt caching for providers that need an explicit marker).
+"strict_schema": true sends the strict form of the reply schema (for endpoints that enforce only that form).
 """
 import json
 import math
@@ -18,7 +20,7 @@ MODES = ("reasoning_off", "reasoning_on")
 # The fields LM Studio's POST /api/v1/models/load accepts besides "model" (it refuses any other key with HTTP 400).
 LOAD_KEYS = frozenset({"context_length", "eval_batch_size", "flash_attention", "num_experts",
                            "offload_kv_cache_to_gpu"})
-KEYS = {"model", "notes", "load", "provider", "price", *MODES}
+KEYS = {"model", "notes", "load", "provider", "price", "system_cache_control", "strict_schema", *MODES}
 PROVIDER_KEYS = frozenset({"base_url", "api_key_env"})
 PRICE_REQUIRED = frozenset({"input_per_m", "output_per_m"})
 PRICE_KEYS = PRICE_REQUIRED | {"cached_input_per_m"}
@@ -86,6 +88,11 @@ def load_profiles(directory: Path | None = None) -> dict[str, dict]:
                 raise ValueError(f"{path.name}: a remote model is never loaded; remove load")
         if "price" in data:
             _check_price(path.name, data["price"])
+        if "system_cache_control" in data and (not isinstance(data["system_cache_control"], dict)
+                                               or not data["system_cache_control"]):
+            raise ValueError(f"{path.name}: system_cache_control must be a non-empty object")
+        if "strict_schema" in data and not isinstance(data["strict_schema"], bool):
+            raise ValueError(f"{path.name}: strict_schema must be true or false")
         model = data["model"]
         if model in files:
             raise ValueError(f"{path.name} and {files[model]} both describe {model!r}")
@@ -115,6 +122,23 @@ def provider(model: str, directory: Path | None = None) -> dict | None:
 def price(model: str, directory: Path | None = None) -> dict:
     """Dollars per million tokens for this exact model id; {} without a profile or without "price"."""
     return dict(load_profiles(directory).get(model, {}).get("price", {}))
+
+
+def system_cache_control(model: str, directory: Path | None = None) -> dict | None:
+    """The cache_control object to put on the system prompt for this exact model id (a provider's prompt
+    caching marker, sent verbatim), or None without a profile or without "system_cache_control"."""
+    cc = load_profiles(directory).get(model, {}).get("system_cache_control")
+    return None if cc is None else dict(cc)
+
+
+def strict_schema(model: str, directory: Path | None = None) -> bool:
+    """True when this model's profile sets "strict_schema": the reply schema is sent in its strict form (every key
+    listed, optional ones nullable) with json_schema.strict, which some endpoints need before they enforce a
+    schema. False without a profile, or when the profiles cannot be read."""
+    try:
+        return load_profiles(directory).get(model, {}).get("strict_schema") is True
+    except (OSError, ValueError):
+        return False
 
 
 def is_remote(model: str, directory: Path | None = None) -> bool:
