@@ -344,7 +344,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   through LM Studio's REST API (`src/pimlo/lmstudio.py`: `GET /api/v1/models`, `POST /api/v1/models/load`,
   `POST /api/v1/models/unload`). At startup (before the first turn) and on every `set_models`, it loads each
   role's model that is not loaded yet, with the context length from its profile in
-  `src/pimlo/model_profiles/` (Bonsai 9B 32768, 27B 65536, gemma 16384, Ornith 16384, qwen3.8-27b 16384), then unloads the models
+  `src/pimlo/model_profiles/` (Bonsai 9B 32768, 27B 65536, gemma 16384, Ornith 16384, qwen3.8-27b and its community merge 16384), then unloads the models
   it loaded that no role uses. A switch loads the new model first, hands it to the bot, waits for a running
   turn to finish, and only then unloads the old one. It never loads a model that already has an instance (a
   second load makes a duplicate instance named `<id>:2`), and never reloads a loaded model whose context
