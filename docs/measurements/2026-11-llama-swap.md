@@ -1,5 +1,7 @@
 # bt0 llama-swap check: qwen3.8-flash-next (2026-11-12)
 
+> Follow-up (2026-11-12): with the compact reply schema (compact_schema, set by providers/bt0.json) the server accepts pimlo's schema; qwen3.8-flash-next now works. See [2026-11-schema-modes.md](2026-11-schema-modes.md).
+
 ## What was run
 
 - Model: `bt0/qwen3.8-flash-next`, served by the bt0 llama-swap provider (`providers/bt0.json`, basic auth).

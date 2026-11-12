@@ -908,7 +908,20 @@
   }
 
   // ---------- models ----------
-  const modelState = { current: { slow: "", esc: "" }, unreachable: false, loaded: false, count: 0, groups: 0 };
+  const modelState = { current: { slow: "", esc: "" }, notes: new Map(), unreachable: false, loaded: false, count: 0, groups: 0 };
+
+  // The line under a model select that shows the selected model's note (price, status).
+  function modelNoteEl(role) {
+    const sel = $("model-" + role);
+    let el = document.getElementById("model-" + role + "-note");
+    if (!el) {
+      el = h("div", "muted model-note", "");
+      el.id = "model-" + role + "-note";
+      el.style.fontSize = "12.5px";
+      sel.insertAdjacentElement("afterend", el);
+    }
+    return el;
+  }
 
   function fillModelSelect(role, entries, current, keep) {
     const sel = clear($("model-" + role));
@@ -920,7 +933,9 @@
         groups.set(e.group, og);
         sel.appendChild(og);
       }
-      groups.get(e.group).appendChild(option(e.id, e.name + (e.note ? " · " + e.note : "")));
+      const o = option(e.id, e.name);
+      if (e.note) o.title = e.note; // desktop hover; the note also shows under the select
+      groups.get(e.group).appendChild(o);
     }
     const ids = entries.map(e => e.id);
     if (current && !ids.includes(current)) {
@@ -942,6 +957,7 @@
       const entries = mr.status === "fulfilled" && Array.isArray(mr.value)
         ? mr.value.filter(e => e && typeof e.id === "string") : [];
       const ids = entries.map(e => e.id);
+      modelState.notes = new Map(entries.map(e => [e.id, e.note || ""]));
       const old = modelState.current;
       if (sr.status === "fulfilled") {
         modelState.current = {
@@ -990,6 +1006,10 @@
       badge.className = "badge " + (same ? "teal" : "amber");
       badge.textContent = same ? "in use" : "changed";
       $("model-" + role + "-why").textContent = ROLE_BASE[role] + (same ? "" : " · now " + cur);
+      const note = modelState.notes.get(sel.value) || "";
+      const el = modelNoteEl(role);
+      el.textContent = note;
+      el.hidden = !note;
     }
     const dirtyNote = $("models-dirty");
     if (dirtyNote) dirtyNote.textContent = changed ? "Unsaved change" : "No unsaved change";

@@ -1,7 +1,6 @@
 {
   "model": "bt0/qwen3.8-flash-next",
-  "notes": "qwen3.8-flash-next on the bt0 llama-swap server (providers/bt0.json); price 0 comes from the provider. The thinking switch is llama-server's chat_template_kwargs.enable_thinking. Measured 2026-11-12: 0 of 5 replies, the server's engine refused pimlo's reply schema (anyOf of 12 press alternatives, limit 8), so images and latency are unmeasured; see docs/measurements/2026-11-llama-swap.md.",
-  "not_working": true,
+  "notes": "qwen3.8-flash-next on the bt0 llama-swap server (providers/bt0.json); price 0 and the compact reply schema come from the provider. The thinking switch is llama-server's chat_template_kwargs.enable_thinking. Measured 2026-11-12 with the compact schema: 3 of 3 replies valid, the screenshot is accepted (about 212 prompt tokens), 2.4-4.9 s per turn (time to first token 0.4-2.9 s), no reasoning with thinking off. It was already loaded, so a cold load is unmeasured. Without compact_schema the server refuses the reply schema (anyOf limit 8); see docs/measurements/2026-11-schema-modes.md.",
   "reasoning_off": {"chat_template_kwargs": {"enable_thinking": false}},
   "reasoning_on": {"chat_template_kwargs": {"enable_thinking": true}}
 }

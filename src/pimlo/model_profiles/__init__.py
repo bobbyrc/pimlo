@@ -8,6 +8,7 @@ optional price (the fallback when the endpoint reports no cost). A profile names
 A provider with "list_models": true also serves any id "<id>/<upstream id>" that has no profile.
 A profile's optional "system_cache_control" object is sent as the cache_control of the system prompt (prompt caching for providers that need an explicit marker).
 "strict_schema": true sends the strict form of the reply schema (for endpoints that enforce only that form).
+"compact_schema": true sends the compact reply schema (one notebook-op object, no anyOf of ops) for grammar engines with an anyOf limit. A provider may set strict_schema or compact_schema as the default for its models; a profile's own value wins.
 "not_working": true marks a model known not to work yet (its notes say why); requests are not changed by it.
 """
 import copy
@@ -23,9 +24,10 @@ MODES = ("reasoning_off", "reasoning_on")
 # The fields LM Studio's POST /api/v1/models/load accepts besides "model" (it refuses any other key with HTTP 400).
 LOAD_KEYS = frozenset({"context_length", "eval_batch_size", "flash_attention", "num_experts",
                            "offload_kv_cache_to_gpu"})
-KEYS = {"model", "notes", "load", "provider", "price", "system_cache_control", "strict_schema", "not_working",
-        *MODES}
-PROVIDER_FIELDS = frozenset({"label", "base_url", "secret_env", "auth", "price", "list_models", "exclude", "notes"})
+KEYS = {"model", "notes", "load", "provider", "price", "system_cache_control", "strict_schema", "compact_schema",
+        "not_working", *MODES}
+PROVIDER_FIELDS = frozenset({"label", "base_url", "secret_env", "auth", "price", "list_models", "exclude", "notes",
+                             "strict_schema", "compact_schema"})
 PROVIDER_REQUIRED = frozenset({"label", "base_url", "secret_env"})
 AUTH_METHODS = ("bearer", "basic")
 PROVIDER_ID = re.compile(r"[a-z0-9][a-z0-9-]*")
@@ -113,6 +115,9 @@ def load_providers(directory: Path | None = None) -> dict[str, dict]:
             _check_exclude(path.name, data["exclude"])
         if "notes" in data and not isinstance(data["notes"], str):
             raise ValueError(f"{path.name}: notes must be a string")
+        for key in ("strict_schema", "compact_schema"):
+            if key in data and not isinstance(data[key], bool):
+                raise ValueError(f"{path.name}: {key} must be true or false")
         providers[pid] = {**data, "id": pid, "auth": auth}
     return providers
 
@@ -175,6 +180,8 @@ def load_profiles(directory: Path | None = None) -> dict[str, dict]:
             raise ValueError(f"{path.name}: system_cache_control must be a non-empty object")
         if "strict_schema" in data and not isinstance(data["strict_schema"], bool):
             raise ValueError(f"{path.name}: strict_schema must be true or false")
+        if "compact_schema" in data and not isinstance(data["compact_schema"], bool):
+            raise ValueError(f"{path.name}: compact_schema must be true or false")
         if "not_working" in data and not isinstance(data["not_working"], bool):
             raise ValueError(f"{path.name}: not_working must be true or false")
         if model in files:
@@ -234,14 +241,31 @@ def system_cache_control(model: str, directory: Path | None = None) -> dict | No
     return None if cc is None else dict(cc)
 
 
-def strict_schema(model: str, directory: Path | None = None) -> bool:
-    """True when this model's profile sets "strict_schema": the reply schema is sent in its strict form (every key
-    listed, optional ones nullable) with json_schema.strict, which some endpoints need before they enforce a
-    schema. False without a profile, or when the profiles cannot be read."""
+def _schema_flag(model: str, key: str, directory: Path | None) -> bool:
+    """A reply-schema switch: the profile's value when it sets the key, else its provider's (a provider default
+    for all its models), else False. False when the profiles cannot be read."""
     try:
-        return load_profiles(directory).get(model, {}).get("strict_schema") is True
+        own = load_profiles(directory).get(model, {}).get(key)
+        if own is not None:
+            return own is True
+        prov = provider(model, directory)
+        return prov is not None and prov.get(key) is True
     except (OSError, ValueError):
         return False
+
+
+def strict_schema(model: str, directory: Path | None = None) -> bool:
+    """True when this model's profile, or else its provider, sets "strict_schema": the reply schema is sent in its
+    strict form (every key listed, optional ones nullable) with json_schema.strict, which some endpoints need before
+    they enforce a schema. False without a profile or provider setting, or when the profiles cannot be read."""
+    return _schema_flag(model, "strict_schema", directory)
+
+
+def compact_schema(model: str, directory: Path | None = None) -> bool:
+    """True when the profile, or else its provider, sets "compact_schema": the notebook operations are sent as one
+    object instead of an anyOf of ten, for grammar engines that limit anyOf alternatives
+    (docs/measurements/2026-11-schema-modes.md). False otherwise, or when the profiles cannot be read."""
+    return _schema_flag(model, "compact_schema", directory)
 
 
 def is_remote(model: str, directory: Path | None = None) -> bool:

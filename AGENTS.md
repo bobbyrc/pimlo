@@ -133,7 +133,7 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). `apple.local` doesn't resolve f
 - **Model facts come from profiles** (`src/pimlo/model_profiles/<id with / as __>.json`, keyed by
   the `model` field inside): sampling for thinking off and on (`reasoning_off`, `reasoning_on`), the
   LM Studio `load` settings (context length), and for a remote model `provider` (`base_url`,
-  `api_key_env`), `price`, `strict_schema` and `system_cache_control`. A new model needs a profile,
+  `api_key_env`), `price`, `strict_schema`, `compact_schema` and `system_cache_control`. A new model needs a profile,
   never a code branch.
 - **Prompts** live in the registry `src/pimlo/prompts.py`; the owner can override any text in the
   admin (`<data_dir>/prompts/<id>.txt`, read every turn). Whatever reached the model last is in
@@ -224,6 +224,7 @@ its default.
   constrained grammar fixes key order: notebook ops are an anyOf of one schema per op
   (`slow_brain._notebook_op`), each listing only its own fields in writing order; one flat op object
   put "name" before "text" and 85 of 98 edits were refused (`docs/measurements/2026-11-move-and-see.md`).
+  A profile or provider with `"compact_schema": true` gets one notebook-op object instead (an op enum plus every op's fields, ordered so each op's own fields come in its writing order) for grammar engines that limit anyOf alternatives (bt0 allows 8); a provider's value is the default for its models and a profile's own value wins.
 - **Reply token cap** (`slow_brain.MAX_REPLY_TOKENS`, 1024): gemma sometimes keeps generating after a
   valid reply until cut off; with the old 16384 cap each runaway lost the whole 180 s
   `planner_timeout_s`. The longest valid reply in 6,558 bench replies was 720 tokens. A capped runaway

@@ -23,7 +23,7 @@ from pimlo.brief import (player_brief, without_affordances, without_before_after
 from pimlo.buttons import Press
 from pimlo.game_facts import DwellSummary
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
-from pimlo.model_profiles import strict_schema
+from pimlo.model_profiles import compact_schema, strict_schema
 from pimlo.notebook import MAX_PRESSES, Notebook, _press, parse_address
 from pimlo.planner_client import PlannerClient, PlannerError, ReplyCutOff
 from pimlo.screen import grid_png
@@ -62,10 +62,16 @@ def _op(op: str, required: tuple[str, ...], **props) -> dict:
             "required": ["op", *required], "additionalProperties": False}
 
 
+# The compact op's key order: each op's own fields come in its writing order (add: kind, text, evidence; edit: id,
+# text, evidence; routine: name, presses; ...), so a grammar that fixes key order never blocks a field.
+_COMPACT_ORDER = ("id", "ids", "kind", "name", "address", "presses", "question", "options", "text", "evidence", "delta")
+
+
 # One closed schema per op: a single flat object fixed the key order for every op (op, kind, text, evidence,
 # id, ...), so a constrained edit that had written "id" could no longer write "text" (85 of 98 edits refused).
-def _notebook_op(buttons: tuple[str, ...], strict: bool = False) -> dict:
-    return {"anyOf": [
+# The compact form avoids that by ordering keys so every op's fields come in its writing order.
+def _notebook_op(buttons: tuple[str, ...], strict: bool = False, compact: bool = False) -> dict:
+    branches = [
         _op("add", ("kind", "text"), kind=_S, text=_S, evidence=_S),
         _op("vote", ("id", "delta"), id=_S, delta=_I),
         _op("edit", ("id", "text"), id=_S, text=_S, evidence=_S),
@@ -78,7 +84,15 @@ def _notebook_op(buttons: tuple[str, ...], strict: bool = False) -> dict:
             options=({"type": "object", "properties": {b: _S for b in buttons}, "additionalProperties": False}
                      if strict else {"type": "object", "additionalProperties": _S})),  # button -> text
         _op("clear_fast", ()),
-    ]}
+    ]
+    if not compact:
+        return {"anyOf": branches}
+    # compact: one object for every op, for grammar engines that limit anyOf alternatives (bt0 allows 8)
+    props = {k: v for b in branches for k, v in b["properties"].items() if k != "op"}
+    return {"type": "object",
+            "properties": {"op": {"type": "string", "enum": [b["properties"]["op"]["enum"][0] for b in branches]},
+                           **{k: props[k] for k in _COMPACT_ORDER}},
+            "required": ["op"], "additionalProperties": False}
 
 
 def _strict(s):
@@ -103,14 +117,14 @@ def _strict(s):
     return out
 
 
-def reflect_schema(buttons: tuple[str, ...], strict: bool = False) -> dict:
+def reflect_schema(buttons: tuple[str, ...], strict: bool = False, compact: bool = False) -> dict:
     """The reply schema of a review turn (run setting reflect): a thought and notebook operations, no presses.
-    strict is the form remote endpoints need (_strict)."""
+    strict is the form remote endpoints need (_strict). compact sends one notebook-op object instead of an anyOf (_notebook_op)."""
     s = {
         "type": "object",
         "properties": {
             "thought": {"type": "string"},
-            "notebook": {"type": "array", "items": _notebook_op(buttons, strict)},
+            "notebook": {"type": "array", "items": _notebook_op(buttons, strict, compact)},
         },
         "required": ["thought", "notebook"],
         "additionalProperties": False,
@@ -118,9 +132,9 @@ def reflect_schema(buttons: tuple[str, ...], strict: bool = False) -> dict:
     return _strict(s) if strict else s
 
 
-def schema(buttons: tuple[str, ...], strict: bool = False, reply: bool = False) -> dict:
+def schema(buttons: tuple[str, ...], strict: bool = False, reply: bool = False, compact: bool = False) -> dict:
     """The reply schema; the button enum is the running console's buttons. reply makes "reply" required (an
-    operator turn). strict is the form remote endpoints need (_strict)."""
+    operator turn). strict is the form remote endpoints need (_strict). compact sends one notebook-op object instead of an anyOf (_notebook_op)."""
     s = {
         "type": "object",
         "properties": {
@@ -133,7 +147,7 @@ def schema(buttons: tuple[str, ...], strict: bool = False, reply: bool = False) 
                 # (minItems 1 made the model invent a button when it meant to wait)
                 "items": _press_item(buttons),
             },
-            "notebook": {"type": "array", "items": _notebook_op(buttons, strict)},
+            "notebook": {"type": "array", "items": _notebook_op(buttons, strict, compact)},
             "read": {
                 "type": "array",
                 "maxItems": 4,
@@ -616,10 +630,10 @@ class SlowBrain:
                 _write_last_prompt(inp.run_dir / "last_prompt.json", record)
             except (OSError, ValueError) as e:  # ValueError: a lone surrogate in operator text
                 prompt_problems.append(f"could not write last_prompt.json: {e}")
-        # an operator message must get a "reply"; a profile with strict_schema gets the strict form (every key listed, optional ones nullable)
-        strict = strict_schema(model)
-        call_schema = (reflect_schema(inp.platform.buttons, strict=strict) if reflect
-                       else schema(inp.platform.buttons, strict=strict, reply=bool(inp.operator_new)))
+        # an operator message must get a "reply"; a profile with strict_schema gets the strict form (every key listed, optional ones nullable); compact_schema gets one notebook-op object instead of an anyOf
+        strict, compact = strict_schema(model), compact_schema(model)
+        call_schema = (reflect_schema(inp.platform.buttons, strict=strict, compact=compact) if reflect
+                       else schema(inp.platform.buttons, strict=strict, reply=bool(inp.operator_new), compact=compact))
         watcher = _PressWatcher(inp.notebook, inp.platform, None if inp.reflect else inp.on_presses)  # a review turn never presses, even if a reply ignores its schema
         try:
             res = client.complete_json(system, sections, png, call_schema, reasoning="on" if thinking else "off",
