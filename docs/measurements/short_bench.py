@@ -80,11 +80,12 @@ def run_metrics(run_dir):
     bench = _load_json(run_dir / "bench.json", {})
     progress = _load_json(run_dir / "progress.json", {})
     totals = progress.get("totals") if isinstance(progress.get("totals"), dict) else {}
-    areas = progress.get("areas") if isinstance(progress.get("areas"), list) else []
-    milestones = progress.get("milestones") if isinstance(progress.get("milestones"), list) else []
+    # progress.json lists the whole catalogue; only entries with a truthy "reached" count as done.
+    areas = [a for a in (progress.get("areas") or []) if isinstance(a, dict) and a.get("reached")]
+    milestones = [m for m in (progress.get("milestones") or []) if isinstance(m, dict) and m.get("reached")]
     left_first_min = None
-    if len(areas) >= 2 and isinstance(areas[1], dict):
-        reached = areas[1].get("reached")
+    if len(areas) >= 2:
+        reached = areas[1]["reached"]
         emulated_s = reached.get("emulated_s") if isinstance(reached, dict) else None
         if isinstance(emulated_s, (int, float)):
             left_first_min = emulated_s / 60
@@ -212,8 +213,9 @@ def self_check():
         make("a-0", {"label": "a", "trial": 0},
              [{"kind": "turn_start", "screen_new": True}, {"kind": "turn"}, {"kind": "turn"}, {"kind": "stuck"}],
              {"totals": {"turns": 2, "steps": 10, "stuck": 1},
-              "areas": [{"id": "1", "reached": {"emulated_s": 5.0}}, {"id": "2", "reached": {"emulated_s": 600.0}}],
-              "milestones": [{"id": "m"}]}, True)
+              "areas": [{"id": "1", "reached": {"emulated_s": 5.0}}, {"id": "2", "reached": {"emulated_s": 600.0}},
+                        {"id": "9", "reached": None}],
+              "milestones": [{"id": "m", "reached": {"turns": 1}}, {"id": "n", "reached": None}, {"id": "o"}]}, True)
         make("a-1", {"label": "a", "trial": 1},
              [{"kind": "turn"}, {"kind": "turn_failed"}, {"kind": "turn_start", "screen_new": True}],
              {"totals": {"turns": 4, "steps": None, "stuck": 3},
@@ -225,6 +227,7 @@ def self_check():
         assert by_name["a0"]["left_first_min"] == 10.0, by_name["a0"]
         assert by_name["a0"]["turns"] == 2 and by_name["a0"]["new_screens"] == 1
         assert by_name["a0"]["stuck"] == 1 and by_name["a0"]["steps"] == 10 and by_name["a0"]["milestones"] == 1
+        assert by_name["a0"]["areas"] == 2, by_name["a0"]
         assert by_name["a1"]["left_first_min"] is None and by_name["a1"]["failed"] == 1
         assert by_name["a1"]["new_screens"] == 1 and by_name["a1"]["steps"] is None
         assert by_name["b0"]["done"] is False
@@ -258,7 +261,7 @@ def main():
     run.add_argument("out_dir", type=Path)
     run.add_argument("--label", required=True)
     run.add_argument("--trials", type=int, default=5)
-    run.add_argument("--minutes", type=int, default=20)
+    run.add_argument("--minutes", type=float, default=20)
     run.add_argument("--slow")
     run.add_argument("--escalation")
     run.add_argument("--set", dest="settings", action="append", type=parse_set, default=[], metavar="NAME=true|false")
