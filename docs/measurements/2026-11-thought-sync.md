@@ -330,6 +330,8 @@ local FLV, never Twitch.
   - The live window was stuck, so the edge is amber there. The violet edge shows when not stuck (covered by a
     test).
   - The pressing frame was caught 0.9 s after the decision arrived, mid text-reveal (1.5 s), as R1 always did.
+  - Harness artifacts, not the overlay: TURNS reads high because event times are shifted to now, so every
+    replayed turn counts as newer than `progress.json`; the play clock is grey because that file is old.
 
 ```sh
 uv run python docs/measurements/thought_sync_bubble_run.py <run copy> <history turns-*.jsonl> \

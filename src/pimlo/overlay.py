@@ -947,16 +947,17 @@ def _runs(buttons: list[str]) -> list[tuple[str, int, int]]:
     return [(b, n, i) for b, n, i in out]
 
 
-def _chips(img, x: float, y: int, buttons: list[str], active: int | None, done: bool) -> float:
+def _chips(img, x: float, y: int, buttons: list[str], active: int | None, done: bool, limit: float) -> float:
     """Keys as runs ("DOWN ×6"). done: all dim. active: runs before it dim, its run lit with one pip per press,
-    later runs outlined. Neither: all outlined. Returns the x after the last chip."""
+    later runs outlined. Neither: all outlined. Chips stop before x = limit with "+N" for the presses left.
+    Returns the x after the last chip."""
     d = ImageDraw.Draw(img)
     f, h = font("mono-bold", 20), 36
     runs = _runs(buttons)
     for k, (label, n, first) in enumerate(runs):
         text = label if n == 1 else f"{label} ×{n}"
         w = math.ceil(d.textlength(text, font=f)) + 28
-        if x + w > X1 - 70 and k < len(runs) - 1:  # no room: say how many presses are left
+        if x + w > limit:  # no room: say how many presses are left
             d.text((x, y + h / 2), f"+{len(buttons) - first}", font=font("mono", 22), fill=MUTED, anchor="lm")
             return x + 50
         last = first + n - 1
@@ -1053,7 +1054,8 @@ def _draw_actions(img, s: OverlayState, now: float) -> None:
         live = idx is not None and not done
         word = "pressing" if live else "pressed"
         d.text((x, 505), word, font=f_small, fill=MUTED, anchor="lm")
-        x = _chips(img, x + d.textlength(word, font=f_small) + 14, 487, s.buttons, idx if live else None, done)
+        limit = 1600 if s.expect else X1 - 120  # leave room for "expects …" or "✓ done"
+        x = _chips(img, x + d.textlength(word, font=f_small) + 14, 487, s.buttons, idx if live else None, done, limit)
         if done:
             d.text((x + 6, 505), "✓ done", font=font("regular", 22), fill=MUTED, anchor="lm")
             x += 6 + d.textlength("✓ done", font=font("regular", 22)) + 8
@@ -1061,7 +1063,7 @@ def _draw_actions(img, s: OverlayState, now: float) -> None:
         if s.expect:
             d.text((x, 505), "→", font=font("mono", 24), fill=LINE_STRONG, anchor="lm")
             x += 38
-    if s.expect:
+    if s.expect and x < X1 - 120:
         d.text((x, 505), "expects ", font=f_small, fill=MUTED, anchor="lm")
         x += d.textlength("expects ", font=f_small)
         d.text((x, 505), _fit_long_cached(s.expect, f_small, max(0, X1 - x)), font=f_small, fill=TEXT2, anchor="lm")
