@@ -30,11 +30,14 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
+import numpy as np
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import framework_authoring_score as score
 import framework_authoring_texts as texts
 
+from pimlo.buttons import Press, apply_press
 from pimlo.config import load_settings
 from pimlo.emulator import RetroEmulator
 from pimlo.screen import grid_png
@@ -45,6 +48,8 @@ FORMS = ("dsl", "py_long")
 CHAIN_ID = re.compile(r"\d+-(?:dsl|py)\w*")
 IDLE = 30  # the scorer's usual idle frames after a restore and after a run
 PRESS_LINES = 64  # most per-press lines a feedback text carries
+DIRECTIONS = ("UP", "DOWN", "LEFT", "RIGHT")
+WALK_REF_MAX = 32  # the walk reference's press limit (final gate, task 2)
 
 
 def idle(emu, n):
@@ -86,10 +91,12 @@ class CaptureRunner(score.Runner):
     def __init__(self, emu, noisy):
         super().__init__(emu)
         self.noisy, self.lines, self.digits = noisy, [], emu.platform.address_digits
+        self.pressed: list[frozenset] = []  # the buttons of each press, in order
 
     def press(self, buttons, hold, wait):
         before = read_all(self.emu)
         changed = super().press(buttons, hold, wait)  # raises Stop at the press limit: no line then
+        self.pressed.append(frozenset(buttons))
         after = read_all(self.emu)
         if len(self.lines) < PRESS_LINES:
             label = "+".join(sorted(buttons))
@@ -97,10 +104,12 @@ class CaptureRunner(score.Runner):
         return changed
 
 
-def save_after(emu, work, chain, k1):
-    """Save the state and the grid screenshot after the scorer's usual post-run idle frames (round k1's start)."""
-    frame = emu.frame().copy()
-    (work / f"{chain}-s{k1}.state").write_bytes(emu.snapshot())
+def save_after(emu, work, chain, k1, frame=None, state=None):
+    """Save the state and the grid screenshot after the scorer's usual post-run idle frames (round k1's start).
+    A caller that has already left the emulator elsewhere passes the frame and state to save."""
+    frame = emu.frame().copy() if frame is None else frame
+    state = emu.snapshot() if state is None else state
+    (work / f"{chain}-s{k1}.state").write_bytes(state)
     png = grid_png(frame, None, every=emu.platform.grid_px)
     (work / f"{chain}-s{k1}.png").write_bytes(png)
     return png
@@ -128,14 +137,101 @@ def next_case(case, chain, form, k, content, feedback, png, named):
             "chain": chain, "round": k + 1}
 
 
-def run_one(ctx, chain, form, k, rid, case, rec, start, work):
+def direction_of(tool, variant):
+    """The walk direction: the first of UP/DOWN/LEFT/RIGHT in the tool's step buttons (DSL, step order), or the
+    earliest quoted one in the code (Python). None when the tool presses none of them."""
+    if score.is_py(variant):
+        hits = [(tool["code"].index(q), d) for d in DIRECTIONS for q in (f'"{d}"', f"'{d}'") if q in tool["code"]]
+        return min(hits)[1] if hits else None
+    for step in tool["steps"]:
+        for b in step.get("buttons", []):
+            if b in DIRECTIONS:
+                return b
+    return None
+
+
+def reference_walk(emu, direction, pre, pre_frame):
+    """The reference walk: from the state `pre` (whose rendered screen is `pre_frame`), press `direction` one tap
+    at a time with the settle wait until a press leaves the screen unchanged (at most WALK_REF_MAX presses).
+    Returns (moving presses, presses, end frame after IDLE idle frames). The emulator is left at that end."""
+    emu.restore(pre)
+    p = emu.platform
+    moving = presses = 0
+    f0 = pre_frame
+    for _ in range(WALK_REF_MAX):
+        apply_press(emu, Press(frozenset({direction}), p.tap, 0))
+        idle(emu, p.repeat_settle)
+        presses += 1
+        frame = emu.frame().copy()
+        if np.array_equal(f0, frame):
+            break
+        moving += 1
+        f0 = frame
+    idle(emu, IDLE)
+    return moving, presses, emu.frame().copy()
+
+
+def pass_of(task, row):
+    """Pass for one run: a closed-loop tool that reaches its goal (walk) or types the name (name)."""
+    if task == "walk":
+        return bool(row["closed_loop"] and row["stop"] == "done" and row["outcome"] == "reached")
+    return bool(row["closed_loop"] and row["outcome"] == "typed correct")
+
+
+def run_tool(ctx, variant, tool, vals, names, start: Path, task: str, direction):
+    """Run one validated tool from the state file `start`, scored for `task`. Returns a dict of stop, presses,
+    before/after names, outcome, per-press lines and, for walk, direction, ref_moving, ref_presses. The emulator
+    is left at the tool's end state (its frame is in tool_frame, its state bytes in tool_state)."""
+    emu = ctx.emu
+    emu.restore(start.read_bytes())
+    idle(emu, IDLE)
+    noisy = probe_noise(emu)
+    pre, pre_frame = emu.snapshot(), emu.frame().copy()
+    before = ctx.decode(emu.frame())
+    runner = CaptureRunner(emu, noisy)
+    start_frame = runner.frame()
+    if score.is_py(variant):
+        stop = score.run_py(ctx, runner, tool["code"], {p: vals[p] for p in tool["params"]})
+    else:
+        stop, _ = score.run_dsl(runner, tool, vals, names, start_frame)
+    runner.idle(IDLE)
+    after = ctx.decode(emu.frame())
+    res = {"stop": stop, "presses": runner.presses, "before": before, "after": after,
+           "outcome": score.outcome(before, after), "lines": runner.lines}
+    if task == "walk":
+        res.update(direction=direction, ref_moving=None, ref_presses=None)
+    if task == "walk" and direction is None:
+        res["outcome"] = "no direction"
+    elif task == "walk":
+        tool_frame, tool_state = emu.frame().copy(), emu.snapshot()
+        moving, ref_presses, ref_end = reference_walk(emu, direction, pre, pre_frame)
+        same = np.array_equal(tool_frame, ref_end)
+        tool_presses = sum(direction in b for b in runner.pressed)
+        if same and moving >= 2:
+            res["outcome"] = "reached"
+        elif same:
+            res["outcome"] = "reached (trivial)"
+        elif tool_presses < moving + 1:
+            res["outcome"] = "stopped short"
+        else:
+            res["outcome"] = "other"
+        res.update(ref_moving=moving, ref_presses=ref_presses)
+        emu.restore(tool_state)  # the chain continues from where the tool left the game
+        res.update(tool_frame=tool_frame, tool_state=tool_state)
+    if "tool_frame" not in res:
+        res.update(tool_frame=emu.frame().copy(), tool_state=emu.snapshot())
+    return res
+
+
+def run_one(ctx, chain, form, k, rid, case, rec, start, work, task):
     """One chain's round: validate, run from `start`, save the next start. Returns (score row, feedback text, png,
-    named map used in this round)."""
+    named map used in this round, what ran: (variant, tool, vals, names) or None when nothing ran)."""
     emu = ctx.emu
     content, error, finish = rec.get("content"), rec.get("error"), rec.get("finish_reason")
     row = {"chain": chain, "round": k, "id": rid, "valid": False, "refusal": None, "stop": None, "presses": 0,
            "before": None, "after": None, "outcome": "refused", "closed_loop": False, "tool": None,
-           "names": None, "call": None, "thought": None, "expect": None, "lines": [], "start_idle": None}
+           "names": None, "call": None, "thought": None, "expect": None, "lines": [], "start_idle": None,
+           "task": task, "pass_run": False}
     reply, refusal = score.parse_reply(content, error)
     tool = names = vals = None
     if reply is not None:
@@ -157,30 +253,23 @@ def run_one(ctx, chain, form, k, rid, case, rec, start, work):
         idle(emu, IDLE)
         png = save_after(emu, work, chain, k + 1)
         shown = texts.CUT_OFF if finish == "length" and refusal == "not JSON" else refusal
-        return row, texts.FEEDBACK_REFUSED.format(refusal=shown), png, case.get("named") or {}
+        return row, texts.FEEDBACK_REFUSED.format(refusal=shown), png, case.get("named") or {}, None
 
     row["valid"] = True
-    emu.restore(start.read_bytes())
-    idle(emu, IDLE)
-    noisy = probe_noise(emu)
+    direction = direction_of(tool, case["variant"]) if task == "walk" else None
+    res = run_tool(ctx, case["variant"], tool, vals, names, start, task, direction)
     row["start_idle"] = IDLE + texts.IDLE_PROBE_FRAMES  # the run starts after these idle frames
-    before = ctx.decode(emu.frame())
-    runner = CaptureRunner(emu, noisy)
-    start_frame = runner.frame()
-    if score.is_py(case["variant"]):
-        stop = score.run_py(ctx, runner, tool["code"], {p: vals[p] for p in tool["params"]})
-    else:
-        stop, _ = score.run_dsl(runner, tool, vals, names, start_frame)
-    runner.idle(IDLE)
-    after = ctx.decode(emu.frame())
-    row.update(stop=stop, presses=runner.presses, before=before, after=after,
-               outcome=score.outcome(before, after), lines=runner.lines)
-    png = save_after(emu, work, chain, k + 1)
-    stop_text = "done (all steps ran)" if stop == "done" else stop
-    feedback = texts.FEEDBACK.format(stop=stop_text, presses=runner.presses,
-                                     lines="\n".join(runner.lines) or "(no presses)")
+    row.update(stop=res["stop"], presses=res["presses"], before=res["before"], after=res["after"],
+               outcome=res["outcome"], lines=res["lines"])
+    if task == "walk":
+        row.update(direction=res["direction"], ref_moving=res["ref_moving"], ref_presses=res["ref_presses"])
+    row["pass_run"] = pass_of(task, row)
+    png = save_after(emu, work, chain, k + 1, frame=res["tool_frame"], state=res["tool_state"])
+    stop_text = "done (all steps ran)" if res["stop"] == "done" else res["stop"]
+    feedback = texts.FEEDBACK.format(stop=stop_text, presses=res["presses"],
+                                     lines="\n".join(res["lines"]) or "(no presses)")
     named_used = names if names is not None else (case.get("named") or {})
-    return row, feedback, png, named_used
+    return row, feedback, png, named_used, (case["variant"], tool, vals, names)
 
 
 def step(ctx, args):
@@ -194,7 +283,7 @@ def step(ctx, args):
     if bad:
         raise SystemExit(f"bad chain id(s): {bad}; want <T>-<variant> with a variant starting dsl or py; "
                          f"defaults: {all_chains}")
-    rows, next_rows, feedbacks = [], [], []
+    rows, next_rows, feedbacks, passed = [], [], [], []
     for chain in chains:
         t, form = chain.rsplit("-", 1)
         rid = f"{t}-{form}-1" if k == 0 else f"{t}-{form}-r{k}"
@@ -202,25 +291,56 @@ def step(ctx, args):
             raise SystemExit(f"missing reply or case for {rid}")
         case = cases[rid]
         start = Path(args.run) / case["snapshot"] if k == 0 else work / f"{chain}-s{k}.state"
-        row, feedback, png, named = run_one(ctx, chain, form, k, rid, case, replies[rid], start, work)
+        row, feedback, png, named, ran = run_one(ctx, chain, form, k, rid, case, replies[rid], start, work,
+                                                 args.task)
         rows.append(row)
         feedbacks.append((chain, feedback))
         next_rows.append(next_case(case, chain, form, k, replies[rid].get("content"), feedback, png, named))
+        if row["pass_run"]:
+            passed.append((chain, row, ran))
     with (work / "cases_r{}.jsonl".format(k + 1)).open("w", encoding="utf-8") as fh:
         for c in next_rows:
             fh.write(json.dumps(c, ensure_ascii=False) + "\n")
     with (work / "scores_iter.jsonl").open("a", encoding="utf-8") as fh:
         for row in rows:
             fh.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
-    print(f"{'chain':<22} rd valid stop                          presses before        after         outcome")
+    print(f"{'chain':<22} rd valid stop                          presses before        after         outcome"
+          f"{'':<18} pass")
     for r in rows:
         print(f"{r['chain']:<22} {r['round']}  {str(r['valid']):<5} {str(r['stop'] or r['refusal'])[:30]:<30} "
               f"{r['presses']:<7} {str((r['before'] or {}).get('name')):<13} {str((r['after'] or {}).get('name')):<13} "
-              f"{r['outcome']}")
+              f"{r['outcome']:<26} {r['pass_run']}")
     for chain, text in feedbacks:
         print(f"\n=== feedback {chain} ===\n{text}")
     print(f"\nwrote {work / ('cases_r%d.jsonl' % (k + 1))} and {len(rows)} rows to scores_iter.jsonl")
+    cross = cross_runs(ctx, args, chains, passed)
+    with (work / "cross_runs.jsonl").open("a", encoding="utf-8") as fh:
+        for c in cross:
+            fh.write(json.dumps(c, ensure_ascii=False, default=str) + "\n")
+    print(f"cross runs (passing tool from one chain on each other chain's round-0 start): {len(cross)}")
+    for c in cross:
+        print(f"  from {c['from_chain']} r{c['round']} on {c['on_chain']}: outcome={c['outcome']} "
+              f"pass_run={c['pass_run']} stop={c['stop']} presses={c['presses']}")
     return 0
+
+
+def cross_runs(ctx, args, chains, passed):
+    """Each passing run's tool, with its call and named bytes, on every other chain's round-0 start. The round-0
+    start is the snapshot its round-0 case names, which build sets to snapshot-<T>.state. Never changes a chain."""
+    out = []
+    for chain, row, ran in passed:
+        variant, tool, vals, names = ran
+        direction = direction_of(tool, variant) if args.task == "walk" else None
+        for other in chains:
+            if other == chain:
+                continue
+            start = Path(args.run) / f"snapshot-{other.rsplit('-', 1)[0]}.state"
+            res = run_tool(ctx, variant, tool, vals, names, start, args.task, direction)
+            res_row = {"closed_loop": row["closed_loop"], "stop": res["stop"], "outcome": res["outcome"]}
+            out.append({"from_chain": chain, "round": row["round"], "on_chain": other, "outcome": res["outcome"],
+                        "pass_run": pass_of(args.task, res_row), "stop": res["stop"], "presses": res["presses"],
+                        "closed_loop": row["closed_loop"]})
+    return out
 
 
 def summary(work):
@@ -239,7 +359,85 @@ def summary(work):
         print(f"  round {k}: n={len(rs)} valid={sum(r['valid'] for r in rs)} "
               f"closed_loop={sum(bool(r['closed_loop']) for r in rs)}  "
               + "  ".join(f"{o}={c.get(o, 0)}" for o in score.OUTCOMES))
+    print("pass_run per round:")
+    for k in sorted({r["round"] for r in rows}):
+        rs = [r for r in rows if r["round"] == k]
+        print(f"  round {k}: pass_run={sum(bool(r.get('pass_run')) for r in rs)} of {len(rs)}")
+    cross_path = Path(work) / "cross_runs.jsonl"
+    cross_last = {}
+    if cross_path.exists():
+        for c in score.read_jsonl(cross_path):
+            cross_last[(c["from_chain"], c["round"], c["on_chain"])] = c
+    print(f"cross runs: {len(cross_last)}")
+    for key in sorted(cross_last):
+        c = cross_last[key]
+        print(f"  from {c['from_chain']} r{c['round']} on {c['on_chain']}: outcome={c['outcome']} "
+              f"pass_run={c['pass_run']} stop={c['stop']} presses={c['presses']}")
     return 0
+
+
+def walk_refs(ctx, args):
+    """Reference moving counts for UP, DOWN, LEFT, RIGHT from each snapshot's state after 30 + 60 idle frames
+    (the same start as a round). Prints one row per snapshot and direction."""
+    emu = ctx.emu
+    for T in (int(x) for x in args.snapshots.split(",") if x.strip()):
+        emu.restore((Path(args.run) / f"snapshot-{T}.state").read_bytes())
+        idle(emu, IDLE)
+        probe_noise(emu)
+        pre, pre_frame = emu.snapshot(), emu.frame().copy()
+        for d in DIRECTIONS:
+            moving, presses, _ = reference_walk(emu, d, pre, pre_frame)
+            print(f"T={T} {d}: ref_moving={moving} ref_presses={presses}")
+    return 0
+
+
+def selftest_walk(ctx, args):
+    """Offline check of the walk scoring on snapshot-1794505131.state: the reference counts, then three tools
+    whose outcomes are known in advance."""
+    emu = ctx.emu
+    snap = Path(args.run) / "snapshot-1794505131.state"
+    emu.restore(snap.read_bytes())
+    idle(emu, IDLE)
+    probe_noise(emu)
+    pre, pre_frame = emu.snapshot(), emu.frame().copy()
+    moving = {}
+    for d in DIRECTIONS:
+        moving[d], presses, _ = reference_walk(emu, d, pre, pre_frame)
+        print(f"reference {d}: moving={moving[d]} presses={presses}")
+    direction = next((d for d in DIRECTIONS if moving[d] >= 2), None)
+    if direction is None:
+        print("FAIL no direction with moving >= 2")
+        return 1
+    print(f"direction used: {direction}")
+    notes: list = []
+
+    def tool_of(steps):
+        reply = {"thought": "t", "names": [], "expect": "e", "call": {"tool": "walk", "args": []},
+                 "tools": [{"name": "walk", "purpose": "p", "params": [], "steps": steps}]}
+        tool, names = score.validate_dsl(reply, {}, emu.platform, notes)
+        vals = score.check_call(reply, tool["name"], tool["params"], notes)
+        return reply, tool, names, vals
+
+    until = [{"do": "until", "buttons": [direction], "when": {"screen": "same"}, "max": 16}]
+    checks = [
+        ("1 until same", until, True, "reached", True),
+        ("2 press times=moving", [{"do": "press", "buttons": [direction], "times": moving[direction]}], False,
+         "reached", False),
+        ("3 press times=1", [{"do": "press", "buttons": [direction], "times": 1}], False, "stopped short", False),
+    ]
+    ok_all = True
+    for label, steps, closed, want_outcome, want_pass in checks:
+        reply, tool, names, vals = tool_of(steps)
+        res = run_tool(ctx, "dsl_selftest", tool, vals, names, snap, "walk", direction)
+        row = {"closed_loop": score.closed_loop_of("dsl", reply), "stop": res["stop"], "outcome": res["outcome"]}
+        got_pass = pass_of("walk", row)
+        good = got_pass == want_pass and (res["outcome"] == want_outcome or label.startswith("2"))
+        ok_all &= good
+        print(f"{'PASS' if good else 'FAIL'} {label}: stop={res['stop']} presses={res['presses']} "
+              f"outcome={res['outcome']} (expected {want_outcome}) pass_run={got_pass} (expected {want_pass}) "
+              f"ref_moving={res['ref_moving']}")
+    print("selftest-walk", "PASS" if ok_all else "FAIL")
+    return 0 if ok_all else 1
 
 
 def main(argv=None):
@@ -254,8 +452,19 @@ def main(argv=None):
     st.add_argument("--work", required=True)
     st.add_argument("--chains", default="",
                     help="comma-separated chain ids <T>-<variant> (variant dsl... or py...); default all six")
+    st.add_argument("--task", choices=["name", "walk"], default="name",
+                    help="name: pass = typed correct; walk: pass = reaches the reference walk's goal")
     sm = sub.add_parser("summary")
     sm.add_argument("--work", required=True)
+    sw = sub.add_parser("selftest-walk", help="offline check of the walk scoring (no request sent)")
+    sw.add_argument("--run", required=True)
+    sw.add_argument("--decoder", required=True, help=score.DECODER_HELP)
+    sw.add_argument("--work", required=True)
+    wr = sub.add_parser("walk-refs", help="reference moving counts per direction for snapshots (no request sent)")
+    wr.add_argument("--run", required=True)
+    wr.add_argument("--decoder", required=True, help=score.DECODER_HELP)
+    wr.add_argument("--work", required=True)
+    wr.add_argument("--snapshots", required=True, help="comma-separated unix times")
     args = ap.parse_args(argv)
     if args.cmd == "summary":
         return summary(args.work)
@@ -272,6 +481,10 @@ def main(argv=None):
         try:
             ctx = score.Ctx(emu, decoder.decode, Path(args.run), sandbox, prefix, child)
             print(f"sandbox: {sandbox}")
+            if args.cmd == "selftest-walk":
+                return selftest_walk(ctx, args)
+            if args.cmd == "walk-refs":
+                return walk_refs(ctx, args)
             return step(ctx, args)
         finally:
             emu.close()

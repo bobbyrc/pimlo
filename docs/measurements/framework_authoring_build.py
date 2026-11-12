@@ -26,6 +26,8 @@ the brief and the reasoning mode; --variant-name (one sample key only) replaces 
 
 import argparse
 import base64
+import contextlib
+import gzip
 import importlib.util
 import io
 import json
@@ -47,6 +49,7 @@ from pimlo.emulator import RetroEmulator  # noqa: E402
 from pimlo.model_profiles import provider  # noqa: E402
 from pimlo.planner_client import PlannerClient  # noqa: E402
 from pimlo.screen import grid_png  # noqa: E402
+from pimlo.slow_brain import _strict as strict_form  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 INTEGRATION = ROOT / "src/pimlo/games/pokemon_red/integration/PokemonRed-GameBoy"
@@ -59,16 +62,21 @@ LEFTOVER = ("{grid_px}", "{buttons}", "{fps}", "{max_hold}", "{tap}", "{max_wait
             "{repeat_settle}", "{hex_address}", "{hex_digits}", "{memory}")
 IDLE_FRAMES = 30
 WINDOW_S = 120
+PIXEL_WINDOW_S = 300  # walk task: archived turns this close to the snapshot time are candidates
 
 
 def load_records(hist: Path):
     """Records in file-name order. system.text and frame.png appear only on the first record with each sha,
     so they are collected by sha across all records."""
     recs: list[dict] = []
-    for f in sorted(hist.rglob("turns-*.jsonl"), key=lambda p: p.name):
-        for line in f.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                recs.append(json.loads(line))
+    files = sorted((p for p in hist.rglob("turns-*") if p.name.endswith((".jsonl", ".jsonl.gz"))),
+                   key=lambda p: p.name)
+    for f in files:
+        opener = gzip.open if f.name.endswith(".gz") else open
+        with opener(f, "rt", encoding="utf-8") as fh:
+            for line in fh:
+                if line.strip():
+                    recs.append(json.loads(line))
     sys_text: dict[str, str] = {}
     frame_b64: dict[str, str] = {}
     for r in recs:
@@ -111,7 +119,7 @@ def load_decoder(path: Path):
     return mod.decode
 
 
-def turn_sections(user: str) -> tuple[list[str], str]:
+def turn_sections(user: str, closing: str) -> tuple[list[str], str]:
     """The archived user text cut before the answer instructions, as [turn body, closing], and its kept text."""
     paras = user.split("\n\n")
     assert any(p.startswith(PAIR_BEFORE) for p in paras), "no answer-instructions paragraph in the archived user text"
@@ -121,7 +129,7 @@ def turn_sections(user: str) -> tuple[list[str], str]:
             break
         kept.append(p)
     kept_text = "\n\n".join(kept)
-    return [texts.TURN_HEAD + "\n\n" + kept_text, texts.CLOSING], kept_text
+    return [texts.TURN_HEAD + "\n\n" + kept_text, closing], kept_text
 
 
 def named_of(kept_text: str) -> dict:
@@ -146,6 +154,11 @@ def build(a) -> None:
     url_prefix = prov["base_url"] if prov is not None else URL_PREFIX
     if a.variant_name and len(samples) != 1:
         sys.exit("--variant-name needs exactly one --samples key")
+    closing_text = texts.CLOSING_WALK if a.closing == "walk" else texts.CLOSING
+    # --strict: the product's strict path, the same as a profile with "strict_schema": true. PlannerClient sends
+    # json_schema.strict; slow_brain applies its _strict form to the schema (all keys required, optional ones nullable)
+    strict_patch = (mock.patch("pimlo.planner_client.strict_schema", return_value=True) if a.strict
+                    else contextlib.nullcontext())
 
     def record_frame(i: int):
         fr = recs[i].get("frame")
@@ -156,12 +169,26 @@ def build(a) -> None:
     def same_screen(d, start) -> bool:
         return d is not None and start is not None and d["name"] == start["name"] and d["cursor"] == start["cursor"]
 
+    def pixel_match(T: int, frame: np.ndarray):
+        """Walk task (the start screen is not a name screen): (record index, differing pixels). The archived turn
+        within PIXEL_WINDOW_S whose frame is pixel-identical to `frame`, closest in time; else the one with the
+        fewest differing pixels (only frames of the same shape are compared)."""
+        scored = []
+        for _, i in sorted((abs(r["t"] - T), i) for i, r in enumerate(recs) if abs(r["t"] - T) <= PIXEL_WINDOW_S):
+            rf = record_frame(i)
+            if rf is None or rf.shape != frame.shape:
+                continue
+            scored.append((i, int(np.count_nonzero(np.any(rf != frame, axis=-1)))))
+        if not scored:
+            sys.exit(f"T={T}: no comparable archived frame within {PIXEL_WINDOW_S} s")
+        return min(scored, key=lambda x: x[1])  # ties keep the closer-in-time record (list is time-sorted)
+
     cases: list[dict] = []
     # build never sends anything, and request_for discards the headers. The real credential is read only by
     # input_effects_call.py, so the provider secret lookup returns a placeholder here.
     with mock.patch("pimlo.planner_client.auth_header",
                     return_value=("Basic " + base64.b64encode(PLACEHOLDER.encode()).decode(), (PLACEHOLDER,))), \
-            tempfile.TemporaryDirectory() as work:
+            strict_patch, tempfile.TemporaryDirectory() as work:
         emu = RetroEmulator(s.game, INTEGRATION, s.rom_path, Path(work))
         platform = emu.platform
         for T in snaps:
@@ -172,24 +199,29 @@ def build(a) -> None:
             start = decode(frame)
             png = grid_png(frame, None, every=platform.grid_px)
 
-            # the archived turn whose screen matches the saved state, closest in time; else the next turn
-            cands = [(abs(r["t"] - T), i) for i, r in enumerate(recs) if abs(r["t"] - T) <= WINDOW_S]
-            match = None
-            for _, i in sorted(cands):
-                rf = record_frame(i)
-                if rf is not None and same_screen(decode(rf), start):
-                    match = i
-                    break
-            if match is not None:
-                chosen, record_match = match, True
+            pixel_diff = None
+            if start is None:
+                chosen, pixel_diff = pixel_match(T, frame)
+                record_match = pixel_diff == 0
             else:
-                chosen = next(i for i, r in enumerate(recs) if r["t"] > T)
-                record_match = False
+                # the archived turn whose screen matches the saved state, closest in time; else the next turn
+                cands = [(abs(r["t"] - T), i) for i, r in enumerate(recs) if abs(r["t"] - T) <= WINDOW_S]
+                match = None
+                for _, i in sorted(cands):
+                    rf = record_frame(i)
+                    if rf is not None and same_screen(decode(rf), start):
+                        match = i
+                        break
+                if match is not None:
+                    chosen, record_match = match, True
+                else:
+                    chosen = next(i for i, r in enumerate(recs) if r["t"] > T)
+                    record_match = False
             rec = recs[chosen]
             rf = record_frame(chosen)
             record_start = decode(rf) if rf is not None else None
 
-            sections, kept_text = turn_sections(rec["user"])
+            sections, kept_text = turn_sections(rec["user"], closing_text)
             named = named_of(kept_text)
             for variant, n in samples.items():
                 think = variant == "dsl_think"
@@ -200,17 +232,22 @@ def build(a) -> None:
                 for ph in LEFTOVER:
                     assert ph not in system, f"placeholder {ph} left in the {variant} system text"
                 schema = texts.dsl_schema(platform.buttons) if variant.startswith("dsl") else texts.py_schema()
+                if a.strict:
+                    schema = strict_form(schema)
                 url, payload = request_for(client, system, sections, [png], reasoning="on" if think else "off",
                                            max_tokens=4096 if think else 1024, schema=schema,
                                            url_prefix=url_prefix)
                 label = a.variant_name or variant
                 for k in range(1, n + 1):
-                    cases.append({"id": f"{T}-{label}-{k}", "rec": chosen, "variant": label,
-                                  "snapshot": f"snapshot-{T}.state", "url": url, "payload": payload,
-                                  "named": named, "start": start, "record_start": record_start,
-                                  "record_t": rec["t"], "record_match": record_match})
+                    case = {"id": f"{T}-{label}-{k}", "rec": chosen, "variant": label,
+                            "snapshot": f"snapshot-{T}.state", "url": url, "payload": payload,
+                            "named": named, "start": start, "record_start": record_start,
+                            "record_t": rec["t"], "record_match": record_match}
+                    if pixel_diff is not None:
+                        case["pixel_diff"] = pixel_diff
+                    cases.append(case)
             print(f"T={T} start={start} record={chosen} record_t-T={rec['t'] - T:+.1f}s "
-                  f"record_match={record_match}", file=sys.stderr)
+                  f"record_match={record_match} pixel_diff={pixel_diff}", file=sys.stderr)
 
     for c in cases:
         assert PLACEHOLDER not in json.dumps(c["payload"]), f"case {c['id']}: placeholder leaked into the payload"
@@ -271,6 +308,11 @@ def main() -> None:
     b.add_argument("--model", default=MODEL, help=f"builder model id (default {MODEL})")
     b.add_argument("--variant-name", default="",
                    help="label for the cases' variant field and ids, in place of the --samples key")
+    b.add_argument("--strict", action="store_true",
+                   help="build as the product does for a profile with strict_schema: true (json_schema.strict, and "
+                        "the schema in slow_brain's strict form)")
+    b.add_argument("--closing", choices=["name", "walk"], default="name",
+                   help="closing line: name = texts.CLOSING, walk = texts.CLOSING_WALK")
     b.add_argument("--decoder", required=True, help="path to the name-screen decoder input_effects.py")
     b.add_argument("--out", required=True)
     b.set_defaults(fn=build)

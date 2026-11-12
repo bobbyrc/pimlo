@@ -43,6 +43,7 @@ from pimlo.buttons import Press, apply_press
 from pimlo.config import load_settings
 from pimlo.emulator import RetroEmulator
 from pimlo.notebook import parse_address
+from pimlo.slow_brain import _drop_nulls
 
 INT = HERE.parents[1] / "src/pimlo/games/pokemon_red/integration/PokemonRed-GameBoy"
 DECODER_HELP = "path to input_effects.py from the bobbyrc/input-effects branch; its glyph json must sit next to it"
@@ -168,7 +169,7 @@ def parse_reply(content, error):
         return None, "not JSON"
     if not isinstance(obj, dict):
         return None, "not JSON"
-    return obj, None
+    return _drop_nulls(obj), None  # a strict-mode reply writes null for fields it leaves out; the product reads them as absent
 
 
 def check_tool_header(tool):
