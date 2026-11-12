@@ -17,6 +17,15 @@ from pimlo.buttons import Press
 from pimlo.memory import snapshot_memory
 
 
+@dataclass(frozen=True)
+class PressOutcome:
+    """Whether the screen changed over one press (see GameLoop.outcome_log)."""
+    batch: int      # the batch id submit() returned
+    changed: bool   # the screen just before the next press (or, after the last press, once the queue has been idle repeat_settle frames) differs from the screen just before this press
+    frame: int      # frame_no of the press's first frame: equals that press's pressed_log() entry's frame_no
+    press: Press
+
+
 class _Repeat:
     """One repeated press in the queue: its reference screen and where it started."""
 
@@ -52,11 +61,11 @@ class GameLoop:
         #  repetition number on a repeat's last frame else 0, batch id from submit)
         self._queue: deque[tuple[frozenset[str], tuple[str, Press] | None, _Repeat | None, int, int]] = deque()
         self._batch = 0
-        self._outcome: tuple[int, np.ndarray] | None = None  # (batch, screen just before the press) of the press whose outcome is still open
+        self._outcome: tuple[int, np.ndarray, int, Press] | None = None  # (batch, screen just before the press, its first frame_no, the press) of the press whose outcome is still open
         self._idle = 0  # frames stepped in a row with an empty queue
         self._log: deque[tuple[int, str, Press]] = deque(maxlen=200)
         self._repeat_log: deque[tuple[int, Press, int, str]] = deque(maxlen=200)
-        self._outcome_log: deque[tuple[int, bool]] = deque(maxlen=200)
+        self._outcome_log: deque[PressOutcome] = deque(maxlen=200)
         self._requests: deque[tuple[Future, object]] = deque()
         self._stop = threading.Event()
         self._ready = threading.Event()
@@ -128,8 +137,8 @@ class GameLoop:
         with self._lock:
             return list(self._repeat_log)
 
-    def outcome_log(self) -> list[tuple[int, bool]]:
-        """Finished presses, oldest first: (batch id from submit, whether the screen changed over that press)."""
+    def outcome_log(self) -> list[PressOutcome]:
+        """Finished presses, oldest first: batch id from submit, whether the screen changed over the press, its first frame_no and the press (a repeat press appears once)."""
         with self._lock:
             return list(self._outcome_log)
 
@@ -199,10 +208,10 @@ class GameLoop:
         """End the open press's window at screen cur: log whether the screen changed over it."""
         if self._outcome is None:
             return
-        batch, ref = self._outcome
+        batch, ref, frame, press = self._outcome
         self._outcome = None
         with self._lock:
-            self._outcome_log.append((batch, not np.array_equal(cur, ref)))
+            self._outcome_log.append(PressOutcome(batch, not np.array_equal(cur, ref), frame, press))
 
     def _loop(self) -> None:
         self.thread_ident = threading.get_ident()
@@ -221,7 +230,7 @@ class GameLoop:
             if first:  # a press starts: the open one's window ends on this same screen
                 cur = np.array(self.emu.frame())  # copy, before this press moves the screen
                 self._close_outcome(cur)
-                self._outcome = (batch, cur)
+                self._outcome = (batch, cur, frame_no, first[1])
             if group is not None and group.ref is None:
                 group.ref = np.array(self.emu.frame())  # copy, before this repetition moves the screen
                 group.start = frame_no
