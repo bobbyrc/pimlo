@@ -35,7 +35,7 @@ from pimlo.buttons import Press, describe, label, repeat_note, shown
 from pimlo.game_facts import Dwell
 from pimlo.model_profiles import is_remote
 from pimlo.spend import Spend
-from pimlo.motion import MotionTracker, Odometer
+from pimlo.motion import FixedRegion, MotionTracker, Odometer
 from pimlo.notebook import REFLECT_EVERY, Notebook, describe_op
 from pimlo.progress import ProgressCollector, load_probe
 from pimlo.slow_brain import PRESS_HISTORY_TURNS, TurnInput, Turn, serve_reads
@@ -145,6 +145,7 @@ class Bot:
         self._prev_named: dict[str, int | None] | None = None
         self._last_press_frame = -1
         self._last_outcome_frame = -1  # frame of the last press whose outcome reached the stuck flag
+        self.fixed_region = FixedRegion()  # cells that stayed put while recent presses scrolled the picture (run setting fixed_region); in memory, so a restart starts it again
         self._last_frame_no = -1
         self._last_sig: str | None = None
         self._actions: deque[str] = deque(maxlen=10)
@@ -473,6 +474,7 @@ class Bot:
             if o.frame > self._last_outcome_frame:
                 self._last_outcome_frame = o.frame
                 self.stuck.on_press_outcome(o.press, o.changed)
+                self.fixed_region.add(o.changed, o.fixed)
         self._poll_repeats()
 
     def _poll_repeats(self) -> None:
@@ -590,10 +592,12 @@ class Bot:
         self._aff_prev, self._aff_labels = fp, []
         press_outcomes = None  # the previous turn's presses: did the screen change over each one (run setting press_outcomes)
         if self._outcomes_for is not None:
-            got = tuple(o.changed for o in self.loop.outcome_log() if o.batch == self._outcomes_for)
+            outs = [o for o in self.loop.outcome_log() if o.batch == self._outcomes_for]
+            got = tuple(o.changed for o in outs)
+            regions = tuple((o.changed, o.regions, o.most) for o in outs)  # grid boxes per press (run settings press_locations, fixed_region)
             if self._turns and len(got) == len(self._turns[-1].buttons):
                 press_outcomes = got
-                self._turns[-1] = dataclasses.replace(self._turns[-1], press_outcomes=got)
+                self._turns[-1] = dataclasses.replace(self._turns[-1], press_outcomes=got, press_regions=regions)
             self._outcomes_for = None
         self._event("turn_start", model=model, escalated=strong, screen_changed=screen_changed,
                     screen_new=visit.new, screen_seen=visit.seen_before,
@@ -647,6 +651,7 @@ class Bot:
             stuck_reason=self.stuck.reason if stuck else None,
             stuck_count=self.stuck.count() if stuck else 0,
             motion=self.odometer.summary(),
+            fixed_region=self.fixed_region.region(),
             game_facts=list(self.progress.facts),
             dwell=self.dwell.summary() if spot is not None else None,
             previous_frame=self._seen_frame,

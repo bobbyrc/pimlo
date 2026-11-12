@@ -443,9 +443,7 @@ def test_with_press_cap_replaces_the_number_only():
     assert PLAYER.count('Send up to 12 presses per turn in "presses"') == 1
 
 
-def test_with_press_cap_raises_when_the_text_is_missing():
-    with pytest.raises(ValueError):
-        with_press_cap("no limit sentence here", 3)
+def test_with_press_cap_returns_the_brief_unchanged_when_the_text_is_missing():
+    assert with_press_cap("no limit sentence here", 3) == "no limit sentence here"
     twice = 'Send up to 12 presses per turn in "presses"; Send up to 12 presses per turn in "presses"'
-    with pytest.raises(ValueError):
-        with_press_cap(twice, 3)
+    assert with_press_cap(twice, 3) == twice

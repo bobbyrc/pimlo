@@ -2274,3 +2274,35 @@ def test_turn_early_lists_frames_per_press_including_a_repeat(tmp_path):
     early = next(e for e in events(tmp_path) if e["kind"] == "turn_early")
     assert len(early["buttons"]) == 2
     assert early["frames"] == [1, 36]
+
+
+def test_turn_start_passes_each_presses_regions_of_the_previous_turn(tmp_path):
+    brain = RecordingBrain([Press(frozenset({"A"}), 2, 0), Press(frozenset({"B"}), 2, 0)])
+    bot = Bot(ButtonEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2)
+    stop_join(bot, t)
+    expected = tuple((o.changed, o.regions, o.most) for o in bot.loop.outcome_log()[:2])
+    assert len(expected) == 2
+    assert brain.inputs[1].recent_turns[-1].press_regions == expected
+
+
+def test_fixed_region_follows_scrolling_outcomes_and_clears_on_a_change_without_scroll(tmp_path):
+    outcomes = [PressOutcome(batch=1, changed=True, frame=i + 1, press=A, fixed=frozenset({(4, 3)})) for i in range(3)]
+    bot = _outcome_bot(tmp_path, outcomes)
+    _track(bot)
+    assert bot.fixed_region.region() == (3, ((4, 3, 4, 3),))
+    outcomes.append(PressOutcome(batch=1, changed=True, frame=4, press=A))
+    _track(bot)
+    assert bot.fixed_region.region() is None
+
+
+def test_turn_input_carries_the_fixed_region(tmp_path):
+    brain = RecordingBrain([])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    for _ in range(3):
+        bot.fixed_region.add(True, frozenset({(4, 3)}))
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 1)
+    stop_join(bot, t)
+    assert brain.inputs[0].fixed_region == (3, ((4, 3, 4, 3),))

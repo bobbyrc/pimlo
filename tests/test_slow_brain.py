@@ -1455,6 +1455,19 @@ def test_thinking_escalated_thinks_only_on_escalated_turns(tmp_path):
     assert f.max_tokens_seen == [THINKING_MAX_TOKENS, MAX_REPLY_TOKENS]
 
 
+def test_thinking_escalated_does_not_think_on_a_review_turn(tmp_path):
+    from pimlo.slow_brain import THINKING_MAX_TOKENS
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    run_settings.save(run_dir, "thinking_escalated", True)
+    f = Fake()
+    b = SlowBrain(f, Settings(data_dir=tmp_path))
+    b.take_turn(inp(run_dir=run_dir, reflect=True), True)
+    b.take_turn(inp(run_dir=run_dir), True)
+    assert [c[1] for c in f.calls] == ["off", "on"]
+    assert f.max_tokens_seen == [MAX_REPLY_TOKENS, THINKING_MAX_TOKENS]
+
+
 def test_thinking_on_makes_every_turn_think(tmp_path):
     from pimlo.slow_brain import THINKING_MAX_TOKENS
     run_dir = tmp_path / "run"

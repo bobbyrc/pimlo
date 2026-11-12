@@ -286,10 +286,14 @@ def without_fixed_region(brief: str) -> str:
 
 
 def with_press_cap(brief: str, cap: int) -> str:
-    """The brief with its press limit set to cap, for run setting press_cap (the schema uses run_settings.PRESS_CAP)."""
+    """The brief with its press limit set to cap, for run setting press_cap (the schema uses run_settings.PRESS_CAP).
+
+    Fails soft: an owner override of the brief may have dropped the sentence, so the brief comes back unchanged
+    (the reply schema still enforces the cap). Never raises: prompt text must not stop a turn.
+    """
     old = 'Send up to 12 presses per turn in "presses"'
     if brief.count(old) != 1:
-        raise ValueError("press limit sentence not found exactly once in the brief")
+        return brief
     return brief.replace(old, f'Send up to {cap} presses per turn (this run\'s limit) in "presses"')
 
 

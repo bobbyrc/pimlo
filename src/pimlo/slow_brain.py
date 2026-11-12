@@ -615,7 +615,7 @@ class SlowBrain:
         press_outcomes = settings["press_outcomes"]
         before_after = settings["before_after"]
         reflect = inp.reflect
-        thinking = settings["thinking"] or (settings["thinking_escalated"] and escalate)
+        thinking = settings["thinking"] or (settings["thinking_escalated"] and escalate and not inp.reflect)  # a review turn is not an escalation
         press_locations, fixed_region = settings["press_locations"], settings["fixed_region"]
         press_cap = settings["press_cap"]
         cap = PRESS_CAP if press_cap else MAX_PRESSES
