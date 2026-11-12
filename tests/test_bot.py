@@ -104,13 +104,13 @@ class RecordingBrain(FakeBrain):
         return super().take_turn(inp, escalate)
 
 
-def wait_until(pred, timeout=5):
+def wait_until(pred, timeout=5, what="a condition"):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         if pred():
             return
         time.sleep(0.005)
-    raise AssertionError("timed out")
+    raise AssertionError(f"timed out after {timeout} s waiting for {what}")
 
 
 def run_bg(bot, duration=None):
@@ -306,14 +306,63 @@ def test_turn_input_carries_idle_memory(tmp_path):
         assert pair == ({}, {})  # memory never changes here, so nothing changed on its own
 
 
+class GatedCountingEmu(CountingEmu):
+    """CountingEmu that runs no frame while its gate is cleared, so the frame the bot reads for its idle
+    memory is at most one frame before the frame its first press runs on."""
+
+    def __init__(self):
+        super().__init__()
+        self.gate = threading.Event()
+        self.gate.set()
+
+    def step(self, pressed=frozenset()):
+        self.gate.wait()
+        super().step(pressed)
+
+
+class HeldReplyBrain(RecordingBrain):
+    """Hands its presses over during its first turn and keeps that turn open until the bot has written
+    turn_early, so the idle pair is recorded before the second turn starts. The emulator is frozen from the
+    hand-over until the presses are queued, so the bot's memory read cannot run ahead of the press."""
+
+    def __init__(self, presses, emu, run_dir):
+        super().__init__(presses)
+        self.emu, self.run_dir = emu, run_dir
+
+    def take_turn(self, inp, escalate):
+        self.inputs = getattr(self, "inputs", []) + [inp]
+        self.calls.append(escalate)
+        first = len(self.inputs) == 1
+        if first:
+            start = self.emu.n
+            wait_until(lambda: self.emu.n >= start + 2, timeout=30, what="the emulator to run two frames")
+            self.emu.gate.clear()
+        try:
+            inp.on_presses(list(self.presses), "t")
+            wait_until(lambda: turn_early_written(self.run_dir), timeout=30,
+                       what="the bot to start the early presses")
+        finally:
+            if first:
+                self.emu.gate.set()
+        return SlowDecision("t", list(self.presses), [], [], [], "m", 0.0, None, None)
+
+
+def turn_early_written(run_dir):
+    path = run_dir / "events.jsonl"
+    return path.exists() and '"kind": "turn_early"' in path.read_text()
+
+
 def test_idle_memory_pairs_turn_start_with_a_later_memory(tmp_path):
-    brain = EarlyNoWaitBrain([A])  # its presses start early, through _start_early_presses
-    emu = CountingEmu()
+    emu = GatedCountingEmu()
+    brain = HeldReplyBrain([A], emu, tmp_path)  # its presses start early, through _start_early_presses
     bot = Bot(emu, brain, None, tmp_path, realtime=False)
     t = run_bg(bot)
-    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2)
-    bot.stop()
-    t.join(5)
+    try:
+        wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2, timeout=30, what="the second turn to start")
+    finally:
+        emu.gate.set()
+        bot.stop()
+        t.join(5)
     assert len(brain.inputs[1].idle_memory) == 1
     pair = brain.inputs[1].idle_memory[0]
     assert 0xC000 in pair[0]
