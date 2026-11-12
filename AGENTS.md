@@ -142,15 +142,15 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). `apple.local` doesn't resolve f
 ### Events contract
 
 `runs/<id>/events.jsonl`: one JSON object per line with `t` and `kind`; every event goes through
-`Bot._event`. It is the contract between bot, overlay and admin. If you add or rename a field, update
-`overlay.py`'s `EventFollower` and its tests in the same change. The overlay reads `start, turn_start,
-turn, escalate, turn_failed, turn_discarded, fast, operator, reply, stuck, paused, resumed_play,
-command`; every other kind is logged only.
+`Bot._event`. It is the contract between bot, overlay and admin. If you add or rename a field,
+update `overlay.py`'s `EventFollower` and its tests in the same change. The overlay reads
+`start, turn_start, turn_early, turn, escalate, turn_failed, turn_discarded, fast, operator,
+reply, stuck, paused, resumed_play, command`; every other kind is logged only.
 
 | Group | Kinds (fields besides `t`, `kind`) |
 |---|---|
 | lifecycle | `start` (resumed, fast), `resume` (snapshot), `resume_fresh`, `snapshot` (file, bytes), `fatal` (error, traceback) |
-| turns | `turn_start`, `turn`, `turn_failed` (error, retry_in_s), `turn_discarded` (reason: paused), `escalate` (reason, only when `operator`), `reflect` (ops: the number of notebook operations in a review turn; logged right before that turn's `turn`; a review turn uses the escalation model without an `escalate` event) |
+| turns | `turn_start`, `turn_early` (thought, buttons: logged when a turn's presses start before its reply ends; the overlay shows them at once, and the later `turn` is unchanged and still counts the turn), `turn`, `turn_failed` (error, retry_in_s), `turn_discarded` (reason: paused), `escalate` (reason, only when `operator`), `reflect` (ops: the number of notebook operations in a review turn; logged right before that turn's `turn`; a review turn uses the escalation model without an `escalate` event) |
 | fast layer | `fast` (buttons, probs, latency_ms), `handback` (reason) |
 | stuck flag, notebook | `stuck` (reason: `repeat` 6 identical presses, `unchanged` 20 presses without a new turn screen or named-byte change, `goal` 200 turns under one goal topic), `notebook_drop` (ids) |
 | repeat presses | `repeat` (buttons, of, ran, stopped: unchanged\|limit; one per repeat press, when it ends) |

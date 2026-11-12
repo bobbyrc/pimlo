@@ -517,16 +517,19 @@ class Bot:
             return
         while True:
             try:
-                presses = self._early.get_nowait()
+                presses, thought = self._early.get_nowait()
             except queue.Empty:
                 return
             if self._early_started or self._discard_turn or self._paused or not presses:
                 continue
             self._end_idle(obs)
             self.loop.clear_queue()  # the answer replaces whatever was queued from an older screen
-            self._early_batch = self.loop.submit(self._repeat_allowed(presses), "slow")
+            submitted = self._repeat_allowed(presses)
+            self._early_batch = self.loop.submit(submitted, "slow")
             self._idle_from = None
             self._early_started = True
+            # the overlay learns of the turn now, not when the reply ends (the turn event comes later)
+            self._event("turn_early", thought=thought if isinstance(thought, str) else "", buttons=[shown(p) for p in submitted])
 
     def _want_turn(self, obs, t: float) -> bool:
         if time.monotonic() < self._retry_at:  # backoff after a failed turn holds even for turn_now
@@ -562,7 +565,8 @@ class Bot:
         self._turn_reflect = reflect
         strong = escalate or reflect  # a review turn uses the stronger model without being an escalation
         self._turn_escalated = strong
-        self._early, self._early_started = queue.SimpleQueue(), False
+        q = queue.SimpleQueue()
+        self._early, self._early_started = q, False
         self._early_batch = None
         if escalate:
             self._event("escalate", **({"reason": "operator"} if new else {}))
@@ -629,7 +633,7 @@ class Bot:
             operator_history=[(e["from"], e["text"]) for e in history],
             operator_latest=latest,
             run_dir=self.run_dir,
-            on_presses=self._early.put,
+            on_presses=lambda presses, thought: q.put((presses, thought)),
             screen_visit=visit,
             affordances=self.affordances.lookup(fp),
             goal_age=self.stuck.goal_age,
