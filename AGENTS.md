@@ -52,7 +52,9 @@ disagree, the spec wins and this file should be fixed.
    **Owner review required (built default off):** the button-labels brief sentence
    (`button_labels_note`, 2026-11-10), per-press outcomes in the recent turns (`press_outcomes`,
    2026-11-11; its A/B showed no visible effect on play), the list of recently removed notebook
-   entries (`show_removed`) and halving that keeps an entry's starting votes (`halve_keeps_start`).
+   entries (`show_removed`) and halving that keeps an entry's starting votes (`halve_keeps_start`),
+   `thinking_escalated`, `press_cap`, `press_locations` and `fixed_region` (approved 2026-11-12 from the
+   input-effects investigation, `docs/measurements/2026-11-input-effects.md`).
    **Sight-first switches** (owner-approved 2026-11-11, default off until benched): `thinking`,
    `before_after`, `reflect`.
    **The harness never issues inputs (owner ruling 2026-11-10):** the model presses every button.
@@ -186,7 +188,7 @@ reply, stuck, paused, resumed_play, command`; every other kind is logged only.
 ### Run settings
 
 Per-run switches in `runs/<id>/settings.json`; `run_settings.DEFAULTS` is the authoritative list
-(eighteen). The admin's Experiment page writes them (`POST /settings`) and every turn reads them, so
+(twenty-two). The admin's Experiment page writes them (`POST /settings`) and every turn reads them, so
 a flip applies from the next turn. Saved values win over defaults; unknown keys (deleted switches
 such as `forced_explore`, `rules_reminder`, `contradiction_marks`, `affordance_untried_first`,
 `facts_money`, `facts_badges`, `facts_party`, `facts_battle`) are dropped on load. A new switch needs
@@ -199,8 +201,12 @@ its default.
 | `affordances` | on | the "On this screen before" line; off removes its brief sentences (`brief.AFFORDANCE_TEXT`); recording continues |
 | `goal_staleness` | on | the stale-goal line (see Stuck flag) |
 | `repeat_presses` | on | a press may carry `"repeat": N` |
+| `press_cap` | off | reply schema `maxItems` is `run_settings.PRESS_CAP` (3) instead of 12, and the brief's number via `brief.with_press_cap` |
 | `movement_summary` | off | how far the view scrolled, in grid cells (see Movement summary) |
+| `fixed_region` | off | when the picture scrolled, a line naming the grid cells that stayed in place (left out when it did not scroll); brief sentence `brief.FIXED_REGION_TEXT` |
+| `press_locations` | off | each recent press marked with the grid cells that changed over it; brief sentence `brief.PRESS_LOCATIONS_TEXT` |
 | `press_outcomes` | off | each recent press marked "(changed)" / "(no change)", plus one brief sentence (`brief.PRESS_OUTCOMES_TEXT`) |
+| `thinking_escalated` | off | reasoning on only for escalated turns (stuck twice, or an operator message); with `thinking` on every turn thinks; no brief sentence |
 | `thinking` | off | reasoning on for both roles; reply limit rises from 1024 to `slow_brain.THINKING_MAX_TOKENS` (4096), because LM Studio counts reasoning tokens against it |
 | `before_after` | off | two images per turn: the screen of the previous finished turn and the current one; closing line `turn_closing_pair`; brief sentence `brief.BEFORE_AFTER_TEXT`; the first turn of a process sends one image |
 | `button_labels_note` | off | the brief says button names are only labels |

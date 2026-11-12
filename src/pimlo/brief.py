@@ -55,8 +55,22 @@ _PRESS_OUTCOMES_SENTENCE = (
     "before this press, with a repeated press counted as one, so an effect that shows late is marked on the press after it."
 )
 
+# The sentence the press-locations switch (run setting press_locations) adds to the EVIDENCE section and removes again.
+_PRESS_LOCATIONS_SENTENCE = (
+    'In your recent turns each press says where the screen changed over it, as grid cells (column, row) counted from '
+    '(0, 0) at the top left of the screen: "(changed column 5, row 3)", "(no change)", or "(changed most of the screen)". '
+    "A repeated press counts as one, and an effect that shows late is marked on the press after it."
+)
+
 # The sentence the before-after switch (run setting before_after) adds to the EVIDENCE section and removes again.
 _BEFORE_AFTER_SENTENCE = ("You get two images whenever there is an earlier one: the first is the screen as you saw it on your previous turn, the second is the screen now. What differs between them happened in between: your last presses, and the game running on its own.")
+
+# The sentence the fixed-region switch (run setting fixed_region) adds to the EVIDENCE section and removes again.
+_FIXED_REGION_SENTENCE = (
+    "When your recent presses scrolled the picture, a line names the grid cells (column, row, counted from (0, 0) at the "
+    "top left of the screen) that stayed in place while the rest of the picture moved. It is measured from the screen "
+    "alone, and it is left out when the picture did not scroll."
+)
 
 # The sentence the repeat switch (run setting repeat_presses) adds under CONTROLS and removes again.
 _REPEAT_SENTENCE = (
@@ -84,7 +98,7 @@ The game may ignore presses while it is busy, for example while something on scr
 EVIDENCE
 Much of what changes on screen is the game running, not your presses: things move and animate on their own. "Screen changed: yes" only means some pixels differ; it does not show that your presses did what you wanted. In the same way, many memory bytes change whenever anything moves or animates, so a long list of changed bytes is normal and is not a sign of a special effect.
 Judge a turn by your "expect": did the screen show what you said it would? That, not "something changed", is your evidence.
-""" + _BEFORE_AFTER_SENTENCE + "\n" + _PRESS_OUTCOMES_SENTENCE + "\n" + _AFFORDANCE_SENTENCE + "\n" + _MOTION_SENTENCE + "\n" + _FACTS_SENTENCE + """
+""" + _BEFORE_AFTER_SENTENCE + "\n" + _PRESS_OUTCOMES_SENTENCE + "\n" + _PRESS_LOCATIONS_SENTENCE + "\n" + _AFFORDANCE_SENTENCE + "\n" + _MOTION_SENTENCE + "\n" + _FIXED_REGION_SENTENCE + "\n" + _FACTS_SENTENCE + """
 To test an idea, change one thing at a time and repeat it. Then do the opposite, or leave the change out: if the result is the same either way, the idea was wrong.
 
 NOTEBOOK
@@ -155,6 +169,11 @@ REMOVED_TEXT: tuple[tuple[str, str], ...] = (("\n" + _REMOVED_SENTENCE, ""),)
 REFLECT_TEXT: tuple[tuple[str, str], ...] = (("\n" + _REFLECT_SENTENCE, ""),)
 # The brief's sentence about press outcomes, with its replacement for when the switch is off (run setting press_outcomes).
 PRESS_OUTCOMES_TEXT: tuple[tuple[str, str], ...] = (("\n" + _PRESS_OUTCOMES_SENTENCE, ""),)
+# The brief's sentence about press locations, with its replacement for when the switch is off (run setting press_locations).
+PRESS_LOCATIONS_TEXT: tuple[tuple[str, str], ...] = (("\n" + _PRESS_LOCATIONS_SENTENCE, ""),)
+# The brief's sentence about a fixed region while scrolling, with its replacement for when the switch is off
+# (run setting fixed_region).
+FIXED_REGION_TEXT: tuple[tuple[str, str], ...] = (("\n" + _FIXED_REGION_SENTENCE, ""),)
 # The brief's sentence about the earlier screen, with its replacement for when the switch is off (run setting before_after).
 BEFORE_AFTER_TEXT: tuple[tuple[str, str], ...] = (("\n" + _BEFORE_AFTER_SENTENCE, ""),)
 
@@ -250,6 +269,28 @@ def without_press_outcomes(brief: str) -> str:
     for on, off in PRESS_OUTCOMES_TEXT:
         brief = brief.replace(on, off)
     return brief
+
+
+def without_press_locations(brief: str) -> str:
+    """The brief without the press-locations sentence (PRESS_LOCATIONS_TEXT), for when run setting press_locations is off."""
+    for on, off in PRESS_LOCATIONS_TEXT:
+        brief = brief.replace(on, off)
+    return brief
+
+
+def without_fixed_region(brief: str) -> str:
+    """The brief without the fixed-region sentence (FIXED_REGION_TEXT), for when run setting fixed_region is off."""
+    for on, off in FIXED_REGION_TEXT:
+        brief = brief.replace(on, off)
+    return brief
+
+
+def with_press_cap(brief: str, cap: int) -> str:
+    """The brief with its press limit set to cap, for run setting press_cap (the schema uses run_settings.PRESS_CAP)."""
+    old = 'Send up to 12 presses per turn in "presses"'
+    if brief.count(old) != 1:
+        raise ValueError("press limit sentence not found exactly once in the brief")
+    return brief.replace(old, f'Send up to {cap} presses per turn (this run\'s limit) in "presses"')
 
 
 def without_before_after(brief: str) -> str:
