@@ -246,3 +246,30 @@ byte from them.
     uv run python docs/measurements/framework_authoring_iterate.py step --round K --cases <cases for round K> \
         --replies $SP/haiku/replies_all.jsonl --run $IE/run --decoder $SP/ie/input_effects.py --work $SP/haiku \
         --chains 1794503931-dsl_haiku,1794504231-dsl_haiku,1794504531-dsl_haiku
+
+## Final gate: a builder with reasoning on, and an easier second task (2026-11-12)
+
+The owner's decision D0: "One final gate, then decide." Build only if it passes. Written before any request
+was sent:
+
+- **Builders.** `anthropic/claude-haiku-5.5` with reasoning on (its profile's `reasoning_on`, effort medium),
+  reply cap 4,096 tokens (the product's `THINKING_MAX_TOKENS`). Only if it passes either task:
+  `openai/gpt-6.1-terra` (reasoning on) on one task, up to 6 requests.
+- **Task 1, name screen:** the same 12-request chained gate as before (3 states × round 0 + 3 fix rounds,
+  declarative tools, the same brief, player turns and feedback).
+- **Task 2, walk until blocked:** 3 overworld snapshots from the same live run, each with the archived player
+  turn whose screen matches it; the same brief and feedback, with the closing line `CLOSING_WALK` (a tool that
+  keeps pressing one direction until a press stops having any effect, instead of a fixed count). Up to 12
+  requests, chained the same way.
+- **Scoring task 2.** For each run, the reference is the same direction pressed from the same start, one tap
+  at a time with the settle wait, until a press leaves the screen unchanged (at most 32). A tool **reaches the
+  goal** when it ends on the same screen as the reference, and the reference needed at least 2 moving presses
+  (a direction blocked at once proves nothing).
+- **Closed loop** means the tool stops on a condition it checks (an `until` or `check` on a memory byte or on
+  the screen). A tool with fixed counts that happens to end in the right place does not count.
+- **Pass criterion (not to be adjusted afterwards):** for each task, at least one tool that reaches its goal
+  by watching the screen or memory (closed loop), reproduced on a second start state. Reproduced means either
+  a second chain also ends with such a tool, or the same tool, run with the same call from another task state's
+  start, reaches the goal there too. The gate passes only if both tasks pass.
+- **Money:** a hard cap of $0.50 for everything, counted from OpenRouter's reported cost; stop on 2 errors in a
+  row. bt0 and aspen are not used.

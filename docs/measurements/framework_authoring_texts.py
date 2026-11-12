@@ -121,3 +121,10 @@ FIX_CLOSING = ("Fix your tool or build a better one for what the player is tryin
                "call it now. Reply in the same JSON form as before.")
 PER_PRESS_BYTES = 8
 IDLE_PROBE_FRAMES = 60
+
+# Final gate, task 2 ("walk until blocked"): the closing line in place of CLOSING. It names the behaviour the
+# tool must have in interface terms only (a direction button, the screen and memory), never what is on screen.
+CLOSING_WALK = ("That was the player's latest turn; the image is its screen now. The player wants a tool that keeps "
+                "pressing one direction button until a press stops having any effect (the screen and memory stop "
+                "changing) and then stops, instead of pressing a fixed number of times. Build that tool for the "
+                "direction the player needs now, and say how it should call it.")
