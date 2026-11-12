@@ -4,7 +4,9 @@ import json
 import socket
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -45,10 +47,31 @@ def _cost_usd(usage: dict, prices: dict | None) -> float:
     return (prompt * prices["input_per_m"] + cached * cached_rate + completion * prices["output_per_m"]) / 1e6
 
 
-def _error_detail(err, secret: str | None) -> str:
+def auth_header(prov: dict) -> tuple[str, tuple[str, ...]]:
+    """The Authorization header value for a provider, and the strings to redact from any error text.
+    The secret is read on each call; a basic secret is user:password, sent base64-encoded."""
+    try:
+        value = config.secret(prov["secret_env"])
+    except (OSError, ValueError) as e:  # ValueError covers UnicodeDecodeError
+        raise PlannerError(f"could not read the secrets file: {type(e).__name__}") from e
+    if not value:
+        raise PlannerError(f"no secret for this provider: set {prov['secret_env']} in the environment "
+                           "or ~/.config/pimlo/secrets.env")
+    if prov["auth"] == "basic":
+        if ":" not in value:
+            raise PlannerError(f"{prov['secret_env']} must hold user:password")
+        token = base64.b64encode(value.encode()).decode()
+        password = value.partition(":")[2]
+        # shortcut: a shorter password is not redacted on its own, it would blank out common words
+        redact = (token, value, password) if len(password) >= 8 else (token, value)
+        return "Basic " + token, redact
+    return "Bearer " + value, (value,)
+
+
+def _error_detail(err, redact: tuple[str, ...] = ()) -> str:
     """The text of an OpenAI-style error object: its message, plus the gateway's metadata.raw (the provider's own
-    reason; the gateway's message alone is often just "Provider returned error") and provider_name. The key is
-    redacted before anything is cut; whitespace is collapsed; at most 600 characters."""
+    reason; the gateway's message alone is often just "Provider returned error") and provider_name. Each secret
+    in redact is replaced before anything is cut; whitespace is collapsed; at most 600 characters."""
     if isinstance(err, dict):
         text = str(err.get("message", "")) or json.dumps(err)
         meta = err.get("metadata")
@@ -58,20 +81,81 @@ def _error_detail(err, secret: str | None) -> str:
             text += f" ({name}: {raw})" if isinstance(name, str) and name else f" ({raw})"
     else:
         text = str(err)
-    if secret:
-        text = text.replace(secret, "<redacted>")  # a provider may echo the key back
+    for secret in sorted((s for s in redact if s), key=len, reverse=True):  # a provider may echo the key back
+        text = text.replace(secret, "<redacted>")
     return " ".join(text.split())[:600]
 
 
-def _http_error(status: int, raw: bytes, secret: str | None = None) -> PlannerError:
+def _http_error(status: int, raw: bytes, redact: tuple[str, ...] = ()) -> PlannerError:
     """The detail of an OpenAI-style error body (see _error_detail), else the start of the body text; never the request or the key."""
     try:
         err = json.loads(raw)["error"]
         err["message"]
     except (ValueError, KeyError, IndexError, TypeError):
         err = raw.decode("utf-8", "replace")
-    detail = _error_detail(err, secret)
+    detail = _error_detail(err, redact)
     return PlannerError(f"planner returned HTTP {status}" + (f": {detail}" if detail else ""))
+
+
+_MISSING = object()
+
+
+def _field(entry: dict, field: str):
+    """The dotted field's value in a nested dict, or _MISSING when a step is absent."""
+    value = entry
+    for step in field.split("."):
+        if not isinstance(value, dict) or step not in value:
+            return _MISSING
+        value = value[step]
+    return value
+
+
+def _excluded(entry: dict, rules: list) -> bool:
+    for rule in rules:
+        value = _field(entry, rule["field"])
+        if value is _MISSING:
+            continue
+        if "contains" in rule:
+            hit = isinstance(value, str) and rule["contains"].lower() in value.lower()
+        elif isinstance(rule["equals"], bool):
+            hit = type(value) is bool and value == rule["equals"]  # 1 == True must not match
+        else:
+            hit = value == rule["equals"]
+        if hit:
+            return True
+    return False
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None  # a redirect would carry the Authorization header to another URL
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def list_provider_models(prov: dict, timeout_s: float = 5.0) -> list[str]:
+    """The model ids a provider lists at GET /models, without its exclude rules, sorted."""
+    auth, _ = auth_header(prov)
+    request = urllib.request.Request(prov["base_url"].rstrip("/") + "/models", headers={"Authorization": auth})
+    try:
+        with _OPENER.open(request, timeout=timeout_s) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as e:  # before OSError: HTTPError is one
+        raise PlannerError(f"model list returned HTTP {e.code}") from e
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        raise PlannerError(f"model list failed: {type(e).__name__}") from e
+    try:
+        data = json.loads(raw)
+    except ValueError as e:
+        raise PlannerError("model list is not an OpenAI-style list") from e
+    if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+        raise PlannerError("model list is not an OpenAI-style list")
+    rules = prov.get("exclude", [])
+    ids = [entry["id"] for entry in data["data"]
+           if isinstance(entry, dict) and isinstance(entry.get("id"), str) and entry["id"]
+           and not _excluded(entry, rules)]
+    return sorted(ids)
 
 
 def _remaining(deadline: float) -> float:
@@ -160,7 +244,7 @@ class PlannerClient:
         self.on_cost = on_cost  # called with (model, cost_usd) once per parsed call
 
     def _post(self, url: str, payload: bytes, headers: dict, deadline: float,
-              on_line: Callable[[bytes], None] | None = None) -> bytes:
+              on_line: Callable[[bytes], None] | None = None, redact: tuple[str, ...] = ()) -> bytes:
         """POST and return the 200 body. deadline (monotonic) bounds the whole call.
 
         With on_line, each raw line of the body is passed to it as it arrives and b"" is returned.
@@ -193,8 +277,7 @@ class PlannerClient:
                     raw = resp.read()
                 except (OSError, http.client.HTTPException):
                     raw = b""  # unreadable: the status alone
-                secret = headers.get("Authorization", "").removeprefix("Bearer ") or None
-                raise _http_error(resp.status, raw, secret=secret)
+                raise _http_error(resp.status, raw, redact)
             if on_line is None:
                 body = resp.read()  # IncompleteRead if the server closes before Content-Length
             else:
@@ -252,25 +335,21 @@ class PlannerClient:
         if prov is None:
             body["reasoning_effort"] = "none" if reasoning == "off" else "medium"
             url = self.base_url + "/v1/chat/completions"
-            api_key = self.api_key
+            auth = f"Bearer {self.api_key}" if self.api_key else None
+            redact = (self.api_key,) if self.api_key else ()
         else:
             # A remote model's profile sets its own thinking switch, so LM Studio's field is not sent.
             url = prov["base_url"].rstrip("/") + "/chat/completions"
-            try:
-                api_key = config.secret(prov["api_key_env"])
-            except (OSError, ValueError) as e:  # ValueError covers UnicodeDecodeError
-                raise PlannerError(f"could not read the secrets file: {type(e).__name__}") from e
-            if not api_key:
-                raise PlannerError(f"no API key for {self.model}: set {prov['api_key_env']} in the environment "
-                                   "or ~/.config/pimlo/secrets.env")
+            body["model"] = prov["model"]  # the id the provider knows, e.g. without its listed-provider prefix
+            auth, redact = auth_header(prov)
         body |= settings
         headers = {"Content-Type": "application/json"}
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
+        if auth:
+            headers["Authorization"] = auth
 
         if on_partial is None:
             start = time.monotonic()
-            raw = self._post(url, json.dumps(body).encode(), headers, start + self.timeout_s)
+            raw = self._post(url, json.dumps(body).encode(), headers, start + self.timeout_s, redact=redact)
             latency_s = time.monotonic() - start
             try:
                 msg = json.loads(raw)
@@ -312,7 +391,7 @@ class PlannerClient:
             if not isinstance(chunk, dict):
                 raise PlannerError("malformed stream chunk")
             if chunk.get("error") is not None:
-                raise PlannerError(f"planner stream error: {_error_detail(chunk['error'], api_key)}")
+                raise PlannerError(f"planner stream error: {_error_detail(chunk['error'], redact)}")
             if isinstance(chunk.get("usage"), dict):
                 usage.update(chunk["usage"])
             if isinstance(chunk.get("timings"), dict):
@@ -338,7 +417,7 @@ class PlannerClient:
                     reasoning_pieces.append(delta["reasoning_content"])
 
         start = time.monotonic()
-        self._post(url, json.dumps(body).encode(), headers, start + self.timeout_s, on_line)
+        self._post(url, json.dumps(body).encode(), headers, start + self.timeout_s, on_line, redact)
         latency_s = time.monotonic() - start
         ttft_s = first[0] - start if first else None
         finish_reason = finish[-1] if finish else None

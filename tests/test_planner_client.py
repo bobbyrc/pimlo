@@ -1,6 +1,7 @@
 import base64
 import http.client
 import json
+import logging
 import socket
 import threading
 import time
@@ -12,7 +13,7 @@ import pytest
 
 from openai_stub import OpenAIStub
 from pimlo import config
-from pimlo.planner_client import PlannerClient, PlannerError, ReplyCutOff, _messages
+from pimlo.planner_client import PlannerClient, PlannerError, ReplyCutOff, _messages, auth_header, list_provider_models
 
 DEFAULT_BODY = {"choices": [{"message": {"content": '{"goal": "x"}'}}]}
 
@@ -34,6 +35,13 @@ class FakeServer:
                 fake.last = SimpleNamespace(
                     path=self.path, headers=self.headers, json=json.loads(raw)
                 )
+                self._reply()
+
+            def do_GET(self):
+                fake.last = SimpleNamespace(path=self.path, headers=self.headers, json=None)
+                self._reply()
+
+            def _reply(self):
                 if fake._delay_s:
                     time.sleep(fake._delay_s)
                 try:
@@ -574,11 +582,16 @@ REMOTE_MODEL = "test/remote-model"
 REMOTE_KEY = "sk-test-SECRET-123"
 
 
+def write_provider(directory, pid, **fields):
+    (directory / "providers").mkdir(parents=True, exist_ok=True)
+    (directory / "providers" / f"{pid}.json").write_text(json.dumps(fields))
+
+
 def write_remote_profile(directory, base_url):
-    directory.mkdir(exist_ok=True)
+    write_provider(directory, "test-remote", label="Test remote", base_url=base_url, secret_env="TEST_REMOTE_KEY")
     (directory / "test__remote-model.json").write_text(json.dumps({
         "model": REMOTE_MODEL,
-        "provider": {"base_url": base_url, "api_key_env": "TEST_REMOTE_KEY"},
+        "provider": "test-remote",
         "price": {"input_per_m": 1.0, "output_per_m": 2.0, "cached_input_per_m": 0.5},
         "reasoning_off": {"reasoning": {"effort": "none"}, "provider": {"require_parameters": True}},
         "reasoning_on": {"reasoning": {"effort": "medium"}, "provider": {"require_parameters": True}},
@@ -862,3 +875,119 @@ def test_system_prompt_carries_the_profile_cache_marker(remote, profiles):
     remote_client().complete_json("sys", "hi", None, {}, reasoning="off")
     assert remote.requests[-1][2]["messages"][0]["content"] == [
         {"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}]
+
+
+# --- basic-auth providers and model lists ---
+
+BASIC_SECRET = "user:correct-horse-battery"
+BASIC_TOKEN = base64.b64encode(BASIC_SECRET.encode()).decode()
+
+
+def test_basic_auth_sends_base64_and_the_upstream_model_id(fake_server, profiles, monkeypatch):
+    write_provider(profiles, "swap", label="Swap", base_url=fake_server.url, auth="basic",
+                   secret_env="TEST_BASIC_AUTH", price={"input_per_m": 0, "output_per_m": 0}, list_models=True)
+    monkeypatch.setenv("TEST_BASIC_AUTH", BASIC_SECRET)
+    PlannerClient("http://unused.invalid", "swap/up-model", None, 5).complete_json("s", "u", None, {})
+    assert fake_server.last.headers["Authorization"] == f"Basic {BASIC_TOKEN}"
+    assert fake_server.last.path == "/chat/completions"
+    assert fake_server.last.json["model"] == "up-model"
+
+
+def test_basic_auth_secret_never_leaks(fake_server, profiles, monkeypatch, caplog):
+    write_provider(profiles, "swap", label="Swap", base_url=fake_server.url, auth="basic",
+                   secret_env="TEST_BASIC_AUTH", price={"input_per_m": 0, "output_per_m": 0}, list_models=True)
+    monkeypatch.setenv("TEST_BASIC_AUTH", BASIC_SECRET)
+    fake_server.reply({"error": {"message": f"bad: {BASIC_SECRET} {BASIC_TOKEN} correct-horse-battery"}}, status=500)
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(PlannerError) as exc:
+        PlannerClient("http://unused.invalid", "swap/up-model", None, 5).complete_json("s", "u", None, {})
+    text = str(exc.value)
+    assert "<redacted>" in text
+    for secret in (BASIC_SECRET, BASIC_TOKEN, "correct-horse-battery"):
+        assert secret not in text and secret not in caplog.text
+
+
+def test_basic_secret_without_colon_names_the_variable_not_the_value(profiles, monkeypatch):
+    write_provider(profiles, "swap", label="Swap", base_url="http://127.0.0.1:9", auth="basic",
+                   secret_env="TEST_BASIC_AUTH", price={"input_per_m": 0, "output_per_m": 0}, list_models=True)
+    monkeypatch.setenv("TEST_BASIC_AUTH", "no-colon-here")
+    with pytest.raises(PlannerError, match="TEST_BASIC_AUTH must hold user:password") as exc:
+        PlannerClient("http://unused.invalid", "swap/up-model", None, 5).complete_json("s", "u", None, {})
+    assert "no-colon-here" not in str(exc.value)
+
+
+def test_missing_basic_secret_names_the_variable(profiles, monkeypatch, tmp_path):
+    write_provider(profiles, "swap", label="Swap", base_url="http://127.0.0.1:9", auth="basic",
+                   secret_env="TEST_BASIC_AUTH", price={"input_per_m": 0, "output_per_m": 0}, list_models=True)
+    monkeypatch.delenv("TEST_BASIC_AUTH", raising=False)
+    monkeypatch.setattr(config, "DEFAULT_SECRETS_PATH", tmp_path / "secrets.env")
+    with pytest.raises(PlannerError, match="TEST_BASIC_AUTH"):
+        PlannerClient("http://unused.invalid", "swap/up-model", None, 5).complete_json("s", "u", None, {})
+
+
+def test_auth_header_bearer_and_short_basic_password(monkeypatch):
+    monkeypatch.setenv("TEST_AUTH_HEADER", "sk-abc")
+    assert auth_header({"secret_env": "TEST_AUTH_HEADER", "auth": "bearer"}) == ("Bearer sk-abc", ("sk-abc",))
+    monkeypatch.setenv("TEST_AUTH_HEADER", "u:short")
+    token = base64.b64encode(b"u:short").decode()
+    # a password under 8 characters is not redacted on its own
+    assert auth_header({"secret_env": "TEST_AUTH_HEADER", "auth": "basic"}) == (f"Basic {token}", (token, "u:short"))
+
+
+MODEL_LIST = {"data": [
+    {"id": "a-model"},
+    {"id": "b-alias", "meta": {"llamaswap": {"type": "alias"}}},
+    {"id": "text-embed-1"},
+    {"id": "c-model", "meta": {"llamaswap": {"type": "model"}}},
+    "not-a-dict",
+    {"id": ""},
+]}
+LIST_EXCLUDE = [{"field": "meta.llamaswap.type", "equals": "alias"}, {"field": "id", "contains": "EMBED"}]
+
+
+def list_prov(url, exclude=None, auth="bearer"):
+    prov = {"id": "swap", "label": "Swap", "base_url": url, "auth": auth, "secret_env": "TEST_LIST_KEY"}
+    if exclude is not None:
+        prov["exclude"] = exclude
+    return prov
+
+
+def test_list_provider_models_applies_exclude_rules(fake_server, monkeypatch):
+    monkeypatch.setenv("TEST_LIST_KEY", "sk-list-123")
+    fake_server.reply(MODEL_LIST)
+    assert list_provider_models(list_prov(fake_server.url, LIST_EXCLUDE)) == ["a-model", "c-model"]
+    assert fake_server.last.path == "/models"
+    assert fake_server.last.headers["Authorization"] == "Bearer sk-list-123"
+
+
+def test_list_provider_models_401_is_a_planner_error_without_the_secret(fake_server, monkeypatch):
+    monkeypatch.setenv("TEST_LIST_KEY", "sk-list-123")
+    fake_server.reply({"error": {"message": "sk-list-123 is not valid"}}, status=401)
+    with pytest.raises(PlannerError, match="model list returned HTTP 401") as exc:
+        list_provider_models(list_prov(fake_server.url))
+    assert "sk-list-123" not in str(exc.value)
+
+
+def test_list_provider_models_rejects_a_non_list_body(fake_server, monkeypatch):
+    monkeypatch.setenv("TEST_LIST_KEY", "sk-list-123")
+    fake_server.reply({"models": []})
+    with pytest.raises(PlannerError, match="not an OpenAI-style list"):
+        list_provider_models(list_prov(fake_server.url))
+
+
+def test_bool_equals_rule_does_not_match_the_number_one(fake_server, monkeypatch):
+    monkeypatch.setenv("TEST_LIST_KEY", "sk-list-123")
+    fake_server.reply({"data": [{"id": "one", "x": 1}, {"id": "two", "x": True}]})
+    assert list_provider_models(list_prov(fake_server.url, [{"field": "x", "equals": True}])) == ["one"]
+
+
+def test_list_provider_models_does_not_follow_redirects(fake_server, monkeypatch):
+    monkeypatch.setenv("TEST_LIST_KEY", "sk-list-123")
+    other = FakeServer()  # the redirect target: must never see the Authorization header
+    try:
+        fake_server.reply_raw([f"HTTP/1.1 302 Found\r\nLocation: {other.url}/models\r\nContent-Length: 0\r\n\r\n".encode()])
+        with pytest.raises(PlannerError, match="model list returned HTTP 302"):
+            list_provider_models(list_prov(fake_server.url))
+        assert other.last is None
+    finally:
+        other.close()

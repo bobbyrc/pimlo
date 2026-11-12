@@ -143,14 +143,16 @@ def request(url, data=None):
         return e.code, e.headers.get("Content-Type"), e.read()
 
 
-def test_page_and_json_gets(make_server, run_dir, static_dir):
+def test_page_and_json_gets(make_server, run_dir, static_dir, monkeypatch):
+    from pimlo import planner_client
+    monkeypatch.setattr(planner_client, "list_provider_models", lambda prov, timeout_s=5.0: [], raising=False)
     base = make_server(FakeController(run_dir))
     status, ctype, body = request(base + "/status")
     assert status == 200 and ctype == "application/json"
     assert json.loads(body) == {"frame_no": 7, "paused": False, "stream_alive": True}
 
     status, ctype, body = request(base + "/models")
-    assert status == 200 and json.loads(body) == ["m-small", "m-big"]
+    assert status == 200 and [(e["id"], e["note"]) for e in json.loads(body)] == [("m-big", ""), ("m-small", "loaded")]
 
 
 def test_notebook_served_raw(make_server, run_dir):
@@ -306,6 +308,98 @@ def test_set_models_accepts_known_id(make_server, run_dir):
     body = json.dumps({"name": "set_models", "args": {"slow": "a"}}).encode()
     assert request(base + "/command", data=body)[0] == 200
     assert ctl.commands == [("set_models", {"slow": "a"})]
+
+
+def _write_profiles(folder: Path) -> None:
+    (folder / "providers").mkdir()
+    (folder / "providers" / "swap.json").write_text(json.dumps({
+        "label": "Swap", "base_url": "https://x/v1", "secret_env": "SWAP_AUTH", "auth": "basic",
+        "price": {"input_per_m": 0, "output_per_m": 0}, "list_models": True}))
+    (folder / "providers" / "paid.json").write_text(json.dumps(
+        {"label": "Paid", "base_url": "https://y/v1", "secret_env": "PAID_KEY"}))
+    (folder / "vendor__m.json").write_text(json.dumps(
+        {"model": "vendor/m", "provider": "paid", "price": {"input_per_m": 0.1, "output_per_m": 0.5}}))
+    (folder / "vendor__broken.json").write_text(json.dumps(
+        {"model": "vendor/broken", "provider": "paid", "price": {"input_per_m": 1, "output_per_m": 2},
+         "not_working": True}))
+
+
+@pytest.fixture
+def profiles(tmp_path, monkeypatch):
+    folder = tmp_path / "profiles"
+    folder.mkdir()
+    _write_profiles(folder)
+    monkeypatch.setattr(admin.model_profiles, "PROFILE_DIR", folder)
+    return folder
+
+
+def test_model_catalog_groups_and_sorts(profiles):
+    got = admin.model_catalog(["zeta-local", "alpha-local", "vendor/m", "vendor/broken"], {"alpha-local"},
+                              {"swap": ["up-b", "up-a"]}, "host · LM Studio")
+    assert got == [
+        {"id": "alpha-local", "name": "alpha-local", "group": "host · LM Studio", "note": "loaded"},
+        {"id": "zeta-local", "name": "zeta-local", "group": "host · LM Studio", "note": ""},
+        {"id": "vendor/broken", "name": "vendor/broken", "group": "Paid",
+         "note": "$1.00 in, $2.00 out per M · not working yet"},
+        {"id": "vendor/m", "name": "vendor/m", "group": "Paid", "note": "$0.10 in, $0.50 out per M"},
+        {"id": "swap/up-a", "name": "up-a", "group": "Swap", "note": "free"},
+        {"id": "swap/up-b", "name": "up-b", "group": "Swap", "note": "free"},
+    ]
+
+
+def test_model_catalog_drops_duplicates_and_bad_values(profiles):
+    got = admin.model_catalog(["a", "a", "", None, "vendor/m"], set(), {"swap": ["x", "x"]}, "L")
+    assert [e["id"] for e in got] == ["a", "vendor/m", "swap/x"]
+
+
+def test_model_catalog_with_broken_profile_lists_everything_as_local(profiles):
+    (profiles / "broken.json").write_text("{not json")
+    got = admin.model_catalog(["a", "vendor/m"], set(), {"swap": ["x"]}, "L")
+    assert got == [{"id": i, "name": i, "group": "L", "note": ""} for i in ["a", "vendor/m", "swap/x"]]
+
+
+def test_models_route_returns_catalog_and_skips_failed_listing(make_server, run_dir, profiles, monkeypatch):
+    from pimlo import planner_client
+
+    def fake_list(prov, timeout_s=5.0):
+        if prov["id"] == "swap":
+            return ["up-a"]
+        raise planner_client.PlannerError("down")
+
+    monkeypatch.setattr(planner_client, "list_provider_models", fake_list, raising=False)
+    monkeypatch.setenv("PIMLO_PLANNER_URL", "http://aspen.local.example.com:1234")
+    base = make_server(FakeController(run_dir, models=("m-small",)))
+    status, _, body = request(base + "/models")
+    assert status == 200
+    assert json.loads(body) == [
+        {"id": "m-small", "name": "m-small", "group": "aspen · LM Studio", "note": "loaded"},
+        {"id": "swap/up-a", "name": "up-a", "group": "Swap", "note": "free"},
+    ]
+
+
+@pytest.mark.parametrize("url, label", [
+    ("http://aspen.local.example.com:1234", "aspen · LM Studio"),
+    ("http://100.64.0.1:1234", "100.64.0.1 · LM Studio"),
+    ("http://[::1]:1234", "::1 · LM Studio"),
+])
+def test_local_label_names_the_host(monkeypatch, url, label):
+    monkeypatch.setenv("PIMLO_PLANNER_URL", url)
+    assert admin._local_label() == label
+
+
+def test_local_label_survives_bad_settings(monkeypatch):
+    monkeypatch.setenv("PIMLO_PLANNER_TIMEOUT_S", "x")
+    assert admin._local_label() == "LM Studio"
+
+
+def test_set_models_accepts_listed_provider_id(make_server, run_dir, profiles):
+    ctl = FakeController(run_dir, models=["a", "b"])
+    base = make_server(ctl)
+    body = json.dumps({"name": "set_models", "args": {"slow": "swap/anything"}}).encode()
+    assert request(base + "/command", data=body)[0] == 200
+    assert ctl.commands == [("set_models", {"slow": "swap/anything"})]
+    body = json.dumps({"name": "set_models", "args": {"slow": "zzz"}}).encode()
+    assert request(base + "/command", data=body)[0] == 400
 
 
 def test_set_models_accepts_anything_when_no_models_listed(make_server, run_dir):

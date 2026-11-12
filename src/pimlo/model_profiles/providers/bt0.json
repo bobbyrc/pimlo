@@ -1,0 +1,16 @@
+{
+  "label": "bt0 · llama-swap",
+  "notes": "A friend's llama-swap server (an OpenAI-compatible proxy that loads and swaps local models on demand) behind a reverse proxy with HTTP basic auth. LLAMA_SWAP_BT0_BASIC_AUTH holds user:password. Its friends' hardware costs pimlo nothing, so the price is 0. The first request to a model it has not loaded waits while llama-swap loads it. GET /v1/models lists aliases of one model under other names (embedding and TTS ids among them, all with the same metadata), so aliases are excluded by llama-swap's own meta.llamaswap.type field, and ids naming embedding or speech models are excluded by name.",
+  "base_url": "https://ai.bt0.dev/v1",
+  "auth": "basic",
+  "secret_env": "LLAMA_SWAP_BT0_BASIC_AUTH",
+  "price": {"input_per_m": 0, "output_per_m": 0},
+  "list_models": true,
+  "exclude": [
+    {"field": "meta.llamaswap.type", "equals": "alias"},
+    {"field": "id", "contains": "embed"},
+    {"field": "id", "contains": "tts"},
+    {"field": "id", "contains": "whisper"},
+    {"field": "id", "contains": "rerank"}
+  ]
+}

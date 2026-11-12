@@ -205,7 +205,7 @@ A model role (slow or escalation) can use a remote OpenAI-compatible endpoint in
 Choose it in the admin's Models card, the same way as a local model. A remote model needs a profile
 in `src/pimlo/model_profiles/` with two keys:
 
-- `provider`: `base_url` (the endpoint) and `api_key_env` (the name of the environment variable that holds the key);
+- `provider`: the id of a provider file in `src/pimlo/model_profiles/providers/` (its endpoint and key name; see [Adding a provider](#adding-a-provider));
 - `price`: dollars per million tokens: `input_per_m`, `output_per_m`, and optionally `cached_input_per_m`.
 
 Optional: `strict_schema` (strict JSON schema, needed by OpenAI), `system_cache_control` (prompt
@@ -223,8 +223,9 @@ https://openrouter.ai/api/v1/models, read 2026-11-12:
 - **OpenRouter key on apple:** `OPENROUTER_API_KEY` in `~/.config/pimlo/secrets.env` (mode 600).
   pimlo reads the key on every call, so no restart is needed. An environment variable with the same
   name wins over the file.
-- **Direct OpenAI:** copy a profile, set `base_url` to `https://api.openai.com/v1`, `api_key_env` to
-  `OPENAI_API_KEY`, and `model` (and the file name) to the id OpenAI uses.
+- **Direct OpenAI:** add a provider file `providers/openai.json` (`base_url` `https://api.openai.com/v1`,
+  `secret_env` `OPENAI_API_KEY`), then copy a profile, set its `provider` to `openai`, and set `model`
+  (and the file name) to the id OpenAI uses.
 - **Another model:** write a JSON profile named after the model id with `/` replaced by `__`
   (`openai/gpt-6-luna` is `openai__gpt-6-luna.json`). Do not add `load`: remote models are never
   loaded or unloaded on aspen.
@@ -234,6 +235,22 @@ https://openrouter.ai/api/v1/models, read 2026-11-12:
   the run pauses (`budget_paused` event) until someone resumes it: raise the cap or wait for the next
   UTC day, then resume. Calls that fail before usage is reported are not counted, so the provider's
   dashboard is the authority.
+
+### Adding a provider
+
+A provider is a file `src/pimlo/model_profiles/providers/<id>.json` with these keys:
+
+- `label`: the group name the admin's model picker shows its models under.
+- `base_url`: an OpenAI-compatible endpoint, ending before `/chat/completions` (for example `https://host/v1`).
+- `secret_env`: the name of the key in `~/.config/pimlo/secrets.env`, never the value.
+- `auth`: `"bearer"` (default, sends `Authorization: Bearer <secret>`) or `"basic"` (the secret holds `user:password`).
+- `price`: optional dollars per million tokens (`input_per_m`, `output_per_m`).
+- `list_models`: `true` (needs a `price`) makes every model the provider's GET /models lists selectable as
+  `<id>/<model>`. `exclude` rules (`{"field": "<dotted path>", "equals": ...}` or `"contains": ...`) drop
+  embedding, speech or alias entries.
+
+A profile `<id>__<model>.json` stays optional, for sampling or thinking overrides. A provider without
+`list_models` needs one profile per model with `"provider": "<id>"`, as the OpenRouter ones do.
 
 ### Admin page
 

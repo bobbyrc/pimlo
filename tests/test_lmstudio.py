@@ -243,6 +243,21 @@ def test_remote_models_are_never_loaded_or_unloaded(tmp_path, profiles, events, 
         assert loads(stub) == ["a"]  # only the local one is loaded
 
 
+def test_listed_provider_ids_are_never_loaded_or_unloaded(tmp_path, events):
+    live = tmp_path / "live"
+    (live / "providers").mkdir(parents=True)
+    (live / "providers" / "swap.json").write_text(json.dumps({
+        "label": "Swap", "base_url": "https://swap.test/v1", "secret_env": "SWAP_KEY", "auth": "basic",
+        "price": {"input_per_m": 0, "output_per_m": 0}, "list_models": True}))
+    with StubLMStudio(catalog=["a"]) as stub:
+        m = make(tmp_path, stub, live, events)
+        assert m.ensure(["swap/some-model"]) == []
+        assert m.prune(["swap/some-model"]) == []
+        assert stub.requests == []  # a listed provider's id is remote: no call at all
+        assert m.ensure(["swap/some-model", "a"]) == []
+        assert loads(stub) == ["a"]  # only the local one is loaded
+
+
 def test_prune_of_nothing_still_unloads_pimlo_owned_models(tmp_path, profiles, events):
     with StubLMStudio(catalog=["a"]) as stub:
         m = make(tmp_path, stub, profiles, events)
