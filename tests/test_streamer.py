@@ -426,3 +426,12 @@ def test_thinking_seconds_none_without_a_turn_and_whole_seconds_with_one():
     assert streamer._thinking_s(OverlayState(), 100.0) is None
     assert streamer._thinking_s(OverlayState(thinking_since=90.0), 100.0) == 10
     assert streamer._thinking_s(OverlayState(thinking_since=99.6), 100.0) == 0
+
+
+def test_marks_move_with_the_running_press_and_the_decision_age():
+    from pimlo.streamer import _marks
+    s = OverlayState(decision_start=100.0, press_t0=101.0, press_frames=(30, 30), fps=60.0)
+    assert _marks(s, 101.1) == (None, 1, 0)
+    assert _marks(s, 101.6) == (None, 1, 1)
+    assert _marks(s, 102.5) == (None, 2, 2)
+    assert _marks(OverlayState(), 5.0) == (None, None, None)

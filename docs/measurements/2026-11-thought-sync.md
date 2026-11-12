@@ -302,3 +302,60 @@ two turns):
 ```sh
 uv run python docs/measurements/thought_sync_mockups.py <run copy> <history turns-*.jsonl> <out dir>
 ```
+
+## Implementation (owner pick: B plus A's game-picture tag, 2026-11-12)
+
+Built as mocked in `overlay.py` and `streamer.py`:
+- **While a turn thinks:** B's violet bubble, plus A's tag "pimlo is looking at this screen · n s" on the game
+  picture's lower edge and a violet edge round the picture. Amber STUCK and teal milestone edges keep priority.
+- **Once it decides:** the 4-line thought, headed "DECIDED · about this screen, n s ago" with that screen.
+- **Keys:** shown as runs ("DOWN ×6"). The running press is lit from `turn_early.frames`, a field the
+  input-effects stream adds; without it no press is lit.
+- **R1 bug fixed:** a long current goal no longer runs into its "now · N turns" tag.
+- **Source data:** the screen is the first bus frame after each `turn_start`, and "usually a–b s" is the median
+  and p90 of the last 50 turn latencies.
+- **When the streamer re-renders:** whenever the THINKING second, the decision's age or the running press
+  changes.
+
+**Against the mockups.** The images come from a local streamer run on a copy of the live run: real streamer,
+local FLV, never Twitch.
+- How the run was fed: a feeder replays the mockups' window of live events in real time, adds `frames` to each
+  `turn_early` from the archived replies, and writes each turn's screenshot to the frame bus. The picture is
+  each turn's screen; presses are not animated.
+- Mockup and implementation side by side: `2026-11-thought-sync-mockups/side-by-side-thinking.png` and
+  `side-by-side-pressing.png`. Phone comparison (today, mockup, implementation at 640 px):
+  `phone-compare-impl.png`.
+- Differences:
+  - "usually 12–23 s": the implementation uses the last 50 turns, the mockup the last 30 minutes.
+  - The live window was stuck, so the edge is amber there. The violet edge shows when not stuck (covered by a
+    test).
+  - The pressing frame was caught 0.9 s after the decision arrived, mid text-reveal (1.5 s), as R1 always did.
+
+```sh
+uv run python docs/measurements/thought_sync_bubble_run.py <run copy> <history turns-*.jsonl> \
+  docs/measurements/2026-11-thought-sync-mockups <out dir>
+```
+
+**Frame budget (before = main at 745ed22, after = this change).** These are CPU times (`process_time`). The
+machine was heavily loaded (load average 56–68), so wall-clock frame times were not usable. Both runs replay
+the same 10 minutes of the live run (33 turns), with `frames` added, through the real `EventFollower`,
+`render_layer`, `compose` and `animate`, each version re-rendering by its own rule:
+
+| | Before | After |
+|---|---|---|
+| Panel renders per second | 1.24 | 2.17 |
+| CPU per render | 32.1 ms | 31.2 ms |
+| Compose + animate per frame | 1.11 ms | 1.60 ms (with the game tag) |
+| Average CPU per stream frame | 2.45 ms | 3.87 ms |
+| A frame that renders | 33.2 ms | 32.8 ms |
+
+The average stays far inside the 33.3 ms budget. A frame that renders the panel sat at the budget before this
+change too: a render took 32 ms on the loaded machine, against 23 ms in the earlier, quieter measurement. The
+change makes renders about twice as frequent (the decision's age now ticks every second), not more expensive.
+The streamer absorbs a single late frame with its catch-up, which is how R1 already ran. If apple's M4 ever
+logs "fell behind", the next step is to render the panel off the frame loop.
+
+```sh
+PYTHONPATH=<checkout of the before commit>/src .venv/bin/python docs/measurements/thought_sync_render_cost.py <run copy> 0.1 <history>
+uv run python docs/measurements/thought_sync_render_cost.py <run copy> 0.1 <history>
+```
