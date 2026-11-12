@@ -168,14 +168,18 @@ def thinking_now(s: OverlayState) -> bool:
 def running_press(s: OverlayState, now: float) -> int | None:
     """Index of the shown decision's press running at wall time now, len(press_frames) once all have run, or None
     when the presses' lengths, start or the frame rate are unknown."""
-    if s.press_t0 is None or not s.press_frames or not s.fps:
-        return None
-    left = (now - s.press_t0) * s.fps
-    for i, n in enumerate(s.press_frames):
+    if s.press_t0 is None or not s.press_frames or not s.fps or s.status == "paused":
+        return None  # paused: the bot cleared the press queue, so nothing is running
+    return _press_at(s.press_frames, s.press_t0, s.fps, now)
+
+
+def _press_at(frames: tuple[int, ...], t0: float, fps: float, now: float) -> int:
+    left = (now - t0) * fps
+    for i, n in enumerate(frames):
         if left < n:
             return i
         left -= n
-    return len(s.press_frames)
+    return len(frames)
 
 
 def _frames(x, n: int) -> tuple[int, ...]:
@@ -189,6 +193,8 @@ def _frames(x, n: int) -> tuple[int, ...]:
 
 def _shot(frame: np.ndarray) -> tuple[int, int, bytes] | None:
     """A small copy of the game frame (fits 160x144), as plain bytes so OverlayState stays comparable."""
+    if getattr(frame, "ndim", 0) < 2 or frame.shape[0] == 0 or frame.shape[1] == 0:
+        return None
     try:
         im = Image.fromarray(np.ascontiguousarray(frame)).convert("RGB")
     except (TypeError, ValueError):
@@ -320,6 +326,8 @@ class EventFollower:
         self._decision_start: float | None = None  # turn_start t of the decision shown
         self._press_t0: float | None = None
         self._press_frames: tuple[int, ...] = ()
+        self._press_buttons: list[str] = []  # the buttons turn_early's frames belong to
+        self._press_cut: float | None = None  # t of a pause that may have cut the shown presses short
         self._lat_hist: deque[float] = deque(maxlen=50)  # recent turn latencies, for "usually a-b s"
         self._shots: dict[float, tuple[int, int, bytes]] = {}  # turn_start t -> the bus frame just after it
         self._pending_shot_t: float | None = None  # t of a turn_start whose frame is not captured yet
@@ -341,6 +349,7 @@ class EventFollower:
         self._reload_notebook()
         self._reload_run()
         self._check_progress(now)
+        self._apply_press_cut()
         while self._fast_t and self._fast_t[0] < now - FAST_WINDOW_S:
             self._fast_t.popleft()
         while self._stuck_t and self._stuck_t[0] < now - STUCK_WINDOW_S:
@@ -404,6 +413,18 @@ class EventFollower:
             usual_s=self._usual(),
             decision_shot=self._shots.get(self._decision_start) if self._decision_start is not None else None,
         )
+
+    def _apply_press_cut(self) -> None:
+        """After a pause, forget the shown presses' timing if they were still running when the queue was cleared
+        (the rest never runs). Needs the frame rate, so it waits for progress.json."""
+        if self._press_cut is None or not self._press_frames or self._press_t0 is None:
+            self._press_cut = None
+            return
+        fps = self._fps()
+        if fps:
+            if _press_at(self._press_frames, self._press_t0, fps, self._press_cut) < len(self._press_frames):
+                self._press_frames = ()
+            self._press_cut = None
 
     def _fps(self) -> float | None:
         totals = self._prog_doc.get("totals") if isinstance(self._prog_doc, dict) else None
@@ -540,6 +561,8 @@ class EventFollower:
             self._early = (thought or None, t)
             self._decision_start, self._press_t0 = self._open_start, t
             self._press_frames = _frames(ev.get("frames"), len(self._buttons))
+            self._press_buttons = list(self._buttons)
+            self._press_cut = None
         elif kind == EV_TURN:
             self._thinking_since = None
             early, self._early = self._early, None
@@ -561,7 +584,7 @@ class EventFollower:
             self._buttons = buttons
             if early is None:  # no turn_early: the presses ran from now, lengths unknown
                 self._decision_start, self._press_t0, self._press_frames = self._open_start, None, ()
-            elif len(self._press_frames) != len(buttons):
+            elif self._press_buttons != buttons:  # the frames describe other presses
                 self._press_frames = ()
             if lat is not None and lat > 0:
                 self._lat_hist.append(lat)
@@ -618,6 +641,8 @@ class EventFollower:
             self._stuck_total += 1
         elif kind == "paused":
             self._paused = True
+            if self._press_frames:  # the bot cleared the press queue here; poll() drops presses it cut short
+                self._press_cut = t
         elif kind == "resumed_play":
             self._paused = False
         elif kind == "command":
@@ -929,6 +954,8 @@ def _draw_counters(img, s: OverlayState) -> None:
 def _paste_shot(img, shot: tuple[int, int, bytes], x: int, y: int, h: int) -> int:
     """The turn screenshot scaled to height h at (x, y), with a thin frame; returns its width."""
     w0, h0, raw = shot
+    if w0 <= 0 or h0 <= 0 or len(raw) != w0 * h0 * 3:
+        return 0
     im = Image.frombytes("RGB", (w0, h0), raw)
     w = max(1, round(w0 * h / h0))
     img.paste(im.resize((w, h), Image.Resampling.LANCZOS), (x, y))

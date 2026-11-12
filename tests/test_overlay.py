@@ -854,3 +854,50 @@ def test_render_decided_has_no_tag_and_survives_every_state():
         for now in (100.1, 101.0, 130.0):
             layer = render_layer(s, now)
             assert (layer.tag is not None) == thinking_now(s)
+
+
+def test_zero_size_frame_and_bad_shot_never_raise(tmp_path):
+    from pimlo.overlay import _paste_shot, _shot
+    assert _shot(np.zeros((0, 160, 3), np.uint8)) is None and _shot(np.zeros((144, 0, 3), np.uint8)) is None
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "turn_start"})
+    f = EventFollower(tmp_path)
+    f.poll(now=100.1, frame=np.zeros((0, 0, 3), np.uint8))
+    _ev(tmp_path / "events.jsonl", {"t": 101.0, "kind": "turn", "thought": "T", "buttons": ["A"]})
+    assert f.poll(now=101.5).decision_shot is None
+    img = Image.new("RGB", (100, 100))
+    assert _paste_shot(img, (0, 0, b""), 0, 0, 50) == 0 and _paste_shot(img, (4, 4, b"x"), 0, 0, 50) == 0
+    for shot in ((0, 0, b""), (160, 0, b""), (4, 4, b"short")):
+        render_layer(OverlayState(thought="T", turn_t=100.0, decision_start=99.0, decision_shot=shot), 101.0)
+        render_layer(OverlayState(thought="T", turn_t=100.0, decision_start=99.0, decision_shot=shot,
+                                  thinking_since=100.5), 101.0)
+
+
+def test_turn_with_other_buttons_drops_early_frames(tmp_path):
+    _fps_doc(tmp_path)
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "turn_start"},
+        {"t": 102.0, "kind": "turn_early", "thought": "T", "buttons": ["A", "B"], "frames": [30, 30]},
+        {"t": 105.0, "kind": "turn", "thought": "T", "buttons": ["B", "A"]})
+    s = EventFollower(tmp_path).poll(now=106.0)
+    assert s.press_frames == () and running_press(s, 102.2) is None
+
+
+def test_pause_mid_presses_shows_no_press_state_then_none_after_resume(tmp_path):
+    _fps_doc(tmp_path, 60.0)
+    _ev(tmp_path / "events.jsonl", *_turn_events(early=102.0, end=105.0, frames=[60, 60]),
+        {"t": 102.1, "kind": "paused"})
+    f = EventFollower(tmp_path)
+    s = f.poll(now=104.0)
+    assert s.status == "paused" and running_press(s, 104.0) is None
+    _ev(tmp_path / "events.jsonl", {"t": 110.0, "kind": "resumed_play"})
+    s = f.poll(now=110.5)  # the bot cleared the queue at the pause: those presses never ran
+    assert s.status == "" and s.press_frames == () and running_press(s, 110.5) is None
+
+
+def test_pause_after_presses_finished_keeps_them_done(tmp_path):
+    _fps_doc(tmp_path, 60.0)
+    _ev(tmp_path / "events.jsonl", *_turn_events(early=102.0, end=105.0, frames=[30, 30]),
+        {"t": 106.0, "kind": "paused"})
+    f = EventFollower(tmp_path)
+    assert running_press(f.poll(now=107.0), 107.0) is None  # paused: no press state at all
+    _ev(tmp_path / "events.jsonl", {"t": 110.0, "kind": "resumed_play"})
+    assert running_press(f.poll(now=110.5), 110.5) == 2  # done before the pause: still done
