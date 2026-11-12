@@ -1207,6 +1207,24 @@ def test_turn_input_carries_goal_age_and_trips(tmp_path):
     assert inp.goal_trips == 3
 
 
+def test_turn_input_carries_stuck_reason_and_count(tmp_path):
+    brain = RecordingBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False, stuck=StuckFlag(unchanged_limit=7))
+    bot.stuck._trip("unchanged")
+    bot._stuck_pending = True
+    _start_one_turn(bot)
+    inp = brain.inputs[-1]
+    assert inp.stuck and inp.stuck_reason == "unchanged" and inp.stuck_count == 7
+
+
+def test_turn_input_has_no_stuck_reason_when_not_stuck(tmp_path):
+    brain = RecordingBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    _start_one_turn(bot)
+    inp = brain.inputs[-1]
+    assert not inp.stuck and inp.stuck_reason is None and inp.stuck_count == 0
+
+
 def test_one_pixel_change_is_not_progress(tmp_path):
     # Two frames that differ in one pixel: different SHA-1, same screen fingerprint.
     # Presses must still count toward the unchanged trip.

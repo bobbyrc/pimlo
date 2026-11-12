@@ -237,3 +237,15 @@ def test_reworded_goal_from_a_real_run_keeps_its_count():
         flag.on_turn("Select badge #2")
     assert flag.goal_age == 159 + 553
     assert flag.goal_trips == trips
+
+
+def test_count_is_the_threshold_or_the_goal_age():
+    flag = StuckFlag(repeat_limit=3, unchanged_limit=4, goal_limit=2)
+    assert flag.count() == 0
+    flag._trip("repeat")
+    assert flag.count() == 3
+    flag._trip("unchanged")
+    assert flag.count() == 4
+    for _ in range(4):
+        flag.on_turn("find the exit")
+    assert flag.reason == "goal" and flag.count() == 4  # second goal trip: the goal is 4 turns old, not the limit 2
