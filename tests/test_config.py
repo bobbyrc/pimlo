@@ -1,6 +1,7 @@
 from pathlib import Path
 
-from pimlo.config import load_settings
+from pimlo import config
+from pimlo.config import load_settings, secret
 
 
 def test_defaults_without_env_or_file(tmp_path):
@@ -105,3 +106,51 @@ def test_lmstudio_unload_unknown_opt_in_values(tmp_path):
     for value, expected in [("1", True), ("TRUE", True), ("0", False)]:
         s = load_settings(env={"PIMLO_LMSTUDIO_UNLOAD_UNKNOWN": value}, secrets_path=tmp_path / "x")
         assert s.lmstudio_unload_unknown is expected, value
+
+
+def test_secret_env_beats_file(tmp_path):
+    p = tmp_path / "secrets.env"
+    p.write_text("SOME_KEY=file\n")
+    assert secret("SOME_KEY", {"SOME_KEY": "env"}, p) == "env"
+
+
+def test_secret_uses_file_when_env_missing_or_empty(tmp_path):
+    p = tmp_path / "secrets.env"
+    p.write_text("SOME_KEY=file\n")
+    assert secret("SOME_KEY", {}, p) == "file"
+    assert secret("SOME_KEY", {"SOME_KEY": ""}, p) == "file"
+
+
+def test_secret_is_none_when_neither_has_it(tmp_path):
+    assert secret("SOME_KEY", {}, tmp_path / "missing.env") is None
+    p = tmp_path / "secrets.env"
+    p.write_text("SOME_KEY=\n")
+    assert secret("SOME_KEY", {}, p) is None
+
+
+def test_secret_reads_default_path_at_call_time(tmp_path, monkeypatch):
+    p = tmp_path / "secrets.env"
+    p.write_text("SOME_KEY=file\n")
+    monkeypatch.setattr(config, "DEFAULT_SECRETS_PATH", p)
+    assert secret("SOME_KEY", {}) == "file"
+
+
+def test_secret_defaults_to_the_process_environment(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DEFAULT_SECRETS_PATH", tmp_path / "missing.env")
+    monkeypatch.setenv("PIMLO_TEST_SECRET", "from-env")
+    assert secret("PIMLO_TEST_SECRET") == "from-env"
+
+
+def test_load_settings_reads_default_secrets_path(tmp_path, monkeypatch):
+    p = tmp_path / "secrets.env"
+    p.write_text("BONSAI_SERVER_API_KEY=file\nTWITCH_STREAM_KEY=stream\n")
+    monkeypatch.setattr(config, "DEFAULT_SECRETS_PATH", p)
+    s = load_settings(env={"BONSAI_SERVER_API_KEY": "env"})
+    assert (s.bonsai_server_api_key, s.twitch_stream_key) == ("env", "stream")
+
+
+def test_secret_is_stripped(tmp_path):
+    p = tmp_path / "secrets.env"
+    p.write_text("OPENROUTER_API_KEY=sk-abc   \n")
+    assert secret("OPENROUTER_API_KEY", {}, p) == "sk-abc"
+    assert secret("OPENROUTER_API_KEY", {"OPENROUTER_API_KEY": " sk-abc\n"}, tmp_path / "missing.env") == "sk-abc"

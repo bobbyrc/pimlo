@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import ipaddress
 import json
+import math
 import socket
 import struct
 import threading
@@ -47,6 +48,7 @@ class Controller(Protocol):
     def set_prompt(self, prompt_id: str, text: str) -> None: ...
     def reset_prompt(self, prompt_id: str) -> None: ...
     def set_run_setting(self, name: str, value: bool) -> dict: ...
+    def set_budget_cap(self, cap_usd: float) -> dict: ...  # raises ValueError or OSError, like set_run_setting
     run_dir: Path
 
 
@@ -427,7 +429,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlsplit(self.path).path
-        if path not in ("/command", "/settings") and path not in RUN_FIELDS and path not in PROMPT_FIELDS:
+        if path not in ("/command", "/settings", "/budget") and path not in RUN_FIELDS and path not in PROMPT_FIELDS:
             self._send(404, b"not found", "text/plain; charset=utf-8")
             return
         if not self._post_allowed():
@@ -441,6 +443,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._command(body)
         elif path == "/settings":
             self._settings_post(body)
+        elif path == "/budget":
+            self._budget_post(body)
         elif path in RUN_FIELDS:
             self._run_post(path, body)
         else:
@@ -517,6 +521,25 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(500, {"error": "could not save the setting: " + str(e)})
             return
         self._json(200, {"ok": True, "settings": settings})
+
+    def _budget_post(self, body: Any) -> None:
+        cap = body.get("cap_usd") if isinstance(body, dict) else None
+        try:
+            cap = float(cap) if isinstance(cap, (int, float)) and not isinstance(cap, bool) else None
+        except OverflowError:  # a huge JSON integer
+            cap = None
+        if not (cap is not None and math.isfinite(cap) and 0 <= cap <= 10000):
+            self._json(400, {"error": "cap_usd must be a number from 0 to 10000"})
+            return
+        try:
+            spend = self.server.controller.set_budget_cap(cap)
+        except ValueError as e:
+            self._json(400, {"error": str(e)})
+            return
+        except OSError as e:
+            self._json(500, {"error": "could not save the cap: " + str(e)})
+            return
+        self._json(200, {"ok": True, "spend": spend})
 
     def _run_post(self, path: str, body: Any) -> None:
         if not self._fields_ok(body, RUN_FIELDS[path]):

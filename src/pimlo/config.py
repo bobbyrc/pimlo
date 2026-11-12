@@ -37,15 +37,18 @@ def _read_secrets(path: Path) -> dict[str, str]:
     return values
 
 
+def secret(name: str, env: Mapping[str, str] | None = None, secrets_path: Path | None = None) -> str | None:
+    """The environment variable first, then the secrets file; None when both are empty or missing."""
+    env = os.environ if env is None else env
+    path = DEFAULT_SECRETS_PATH if secrets_path is None else secrets_path  # read at call time
+    value = (env.get(name) or _read_secrets(path).get(name) or "").strip()
+    return value or None
+
+
 def load_settings(
     env: Mapping[str, str] = os.environ,
-    secrets_path: Path = DEFAULT_SECRETS_PATH,
+    secrets_path: Path | None = None,
 ) -> Settings:
-    secrets = _read_secrets(secrets_path)
-
-    def secret(name: str) -> str | None:
-        return env.get(name) or secrets.get(name) or None
-
     data_dir = Path(env.get("PIMLO_DATA_DIR", DEFAULT_DATA_DIR)).expanduser()
     return Settings(
         game=env.get("PIMLO_GAME", Settings.game),
@@ -61,7 +64,7 @@ def load_settings(
         ),
         history_dir=Path(env["PIMLO_HISTORY_DIR"].strip()).expanduser()
         if env.get("PIMLO_HISTORY_DIR", "").strip() else None,
-        bonsai_server_api_key=secret("BONSAI_SERVER_API_KEY"),
-        twitch_stream_key=secret("TWITCH_STREAM_KEY"),
+        bonsai_server_api_key=secret("BONSAI_SERVER_API_KEY", env, secrets_path),
+        twitch_stream_key=secret("TWITCH_STREAM_KEY", env, secrets_path),
         lmstudio_unload_unknown=env.get("PIMLO_LMSTUDIO_UNLOAD_UNKNOWN", "").strip().lower() in {"1", "true", "yes", "on"},
     )

@@ -7,7 +7,7 @@ from pimlo.model_profiles import load_profiles
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "pimlo"
 FAMILIES = ["bonsai", "gemma", "ornith", "laya", "qwen", "llama", "mistral", "mixtral", "deepseek", "granite",
-            "gpt-oss", "prismml"]
+            "gpt-oss", "prismml", "openrouter", "claude", "gemini"]
 # A family at the start of a word in any case ("laya_bundle", "no_laya") or capitalised anywhere ("useGemma",
 # "LayaBudgetError"); "playable" does not count.
 FAMILY_RE = re.compile(r"(?<![A-Za-z0-9])(?i:" + "|".join(FAMILIES) + ")|" + "|".join(f.capitalize() for f in FAMILIES))
@@ -63,6 +63,7 @@ def test_detector():
     assert _names("a playable game") == set()
     assert _names("def useGemma(): pass") == {"gemma"}
     assert _names("model = 'gpt-oss-20b'") == {"gpt-oss"}
+    assert _names("base = 'https://openrouter.ai/api/v1'") == {"openrouter"}
 
 
 def test_no_model_names_in_product_code():

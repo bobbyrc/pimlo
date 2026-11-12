@@ -33,6 +33,8 @@ from pimlo.screens import ScreenMemory, fingerprint
 from pimlo import run_settings
 from pimlo.buttons import Press, describe, label, repeat_note, shown
 from pimlo.game_facts import Dwell
+from pimlo.model_profiles import is_remote
+from pimlo.spend import Spend
 from pimlo.motion import MotionTracker, Odometer
 from pimlo.notebook import Notebook, describe_op
 from pimlo.progress import ProgressCollector, load_probe
@@ -77,10 +79,15 @@ class Bot:
                  stuck: StuckFlag | None = None,
                  frame_sink: Callable[[np.ndarray], None] | None = None,
                  audio_sink: Callable[[np.ndarray], None] | None = None,
-                 progress_probe=None):
+                 progress_probe=None, spend: Spend | None = None):
         self.platform = emu.platform  # the console's buttons, timing, grid and memory map, from the running core
         self.slow_brain, self.fast_loop = slow_brain, fast_loop
         self.run_dir = Path(run_dir)
+        self.spend = spend or Spend(self.run_dir / "spend.json", self.run_dir.name)  # dollars per UTC day and run, for the daily cap
+        self._turn_costs: list[float] = []  # costs the running turn reported through on_cost; added to spend when it finishes
+        client = getattr(slow_brain, "client", None)
+        if client is not None:
+            client.on_cost = self._on_cost
         root = getattr(getattr(slow_brain, "settings", None), "history_dir", None)
         self.history = HistoryArchive(self.run_dir, Path(root) if isinstance(root, (str, os.PathLike)) else None)
         self._turn_frame = None  # the frame a running turn's prompt was built from, for the archive
@@ -162,6 +169,7 @@ class Bot:
             "escalation_model": getattr(s, "escalation_model", None),
             "fast_enabled": self.fast_loop is not None, "started_t": self._started_t,
             "screens_seen": len(self.screens), "operator_pending": len(self._operator_pending),
+            "spend": self.spend.snapshot(),
         }
 
     def run(self, duration_s: float | None) -> None:
@@ -216,6 +224,9 @@ class Bot:
     # -- internals ------------------------------------------------------------------------
     def _now(self) -> float:
         return self.loop.latest().frame_no / self.platform.fps
+
+    def _on_cost(self, model: str, usd: float) -> None:
+        self._turn_costs.append(usd)  # runs on the turn thread; the bot thread adds it to spend when the turn finishes
 
     def _event(self, kind: str, **fields) -> None:
         path = self.run_dir / "events.jsonl"
@@ -299,10 +310,22 @@ class Bot:
         if self._turn_future is not None and self._turn_future.done():
             self._finish_turn(obs)
         if self._turn_future is None and self._want_turn(obs, t):
+            if self._budget_pause():
+                return
             self._start_turn(obs, t)
             return
         if self.fast_loop and self.notebook.fast and not self._handed_back and self.loop.pending() == 0:
             self._fast_step(obs)
+
+    def _budget_pause(self) -> bool:
+        """Pause instead of starting a turn when today's remote spend reached the daily cap and a role uses a remote model."""
+        s = getattr(self.slow_brain, "settings", None)
+        models = [getattr(s, "slow_model", None), getattr(s, "escalation_model", None)]
+        if not any(m and is_remote(m) for m in models) or not self.spend.over_cap():
+            return False
+        self._event("budget_paused", **self.spend.snapshot())
+        self._apply_command("pause", {})
+        return True
 
     def _load_chat(self) -> tuple[deque, list[dict]]:
         """(recent chat for history, pending messages) from operator.jsonl. An operator line newer
@@ -613,6 +636,7 @@ class Bot:
         self._recent.append(memory)
         self._reads, self._feedback = [], []
         self._turn_frame = obs.frame
+        self._turn_costs = []
         self._turn_future = _submit_daemon(self.slow_brain.take_turn, inp, escalate)
 
     def _archive_turn(self, d, error: str | None = None) -> None:
@@ -630,6 +654,11 @@ class Bot:
             self._event_quiet("history_failed", error=err)
 
     def _finish_turn(self, obs) -> None:
+        cost = sum(self._turn_costs)
+        self._turn_costs = []
+        if cost > 0:
+            if err := self.spend.add(cost):
+                self._event_quiet("spend_save_failed", error=err)
         self._end_idle(obs)  # a no-op once early presses closed it
         fut, self._turn_future = self._turn_future, None
         early_started, self._early, self._early_started = self._early_started, None, False
@@ -692,7 +721,8 @@ class Bot:
                     latency_s=d.latency_s, ttft_s=getattr(d, "ttft_s", None),
                     finish_reason=getattr(d, "finish_reason", None),
                     prompt_tokens=d.prompt_tokens, completion_tokens=d.completion_tokens,
-                    problems=self._feedback, escalated=self._turn_escalated, goal=self.notebook.goal or None)
+                    problems=self._feedback, escalated=self._turn_escalated, goal=self.notebook.goal or None,
+                    cost_usd=round(cost, 6))
 
     def _fail(self, error: str) -> None:
         self._fails += 1
@@ -755,8 +785,9 @@ def main(argv: list[str] | None = None) -> None:
     s = load_settings()
     emu, brain, fast_loop = build_parts(s, args.no_laya, args.integration_dir)
     probe = load_probe(_integration_dir(s, args.integration_dir))
-    bot = Bot(emu, brain, fast_loop, args.run_dir or s.data_dir / "run", realtime=not args.fast,
-              progress_probe=probe)
+    run_dir = args.run_dir or s.data_dir / "run"
+    bot = Bot(emu, brain, fast_loop, run_dir, realtime=not args.fast,
+              progress_probe=probe, spend=Spend(s.data_dir / "spend.json", run_dir.name))
     signal.signal(signal.SIGTERM, signal.default_int_handler)  # like Ctrl-C: run's finally cleans up
     try:
         bot.run(args.minutes * 60 if args.minutes else None)

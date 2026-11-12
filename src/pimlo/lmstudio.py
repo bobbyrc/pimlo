@@ -1,6 +1,8 @@
 """Keeps exactly the models pimlo's roles use loaded on LM Studio through its REST API.
 
 It unloads only models pimlo itself loaded (ids kept in a state file) unless unload_unknown is on.
+Remote models (a profile with a provider) are never loaded or unloaded, and when every wanted model is
+remote, ensure and prune make no call at all.
 Every public method returns error strings instead of raising, so the bot never stops for the server.
 """
 import json
@@ -12,7 +14,7 @@ import urllib.request
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from pimlo.model_profiles import load_config
+from pimlo.model_profiles import is_remote, load_config
 
 
 def _describe(e: Exception) -> str:
@@ -72,6 +74,9 @@ class ModelManager:
 
     def ensure(self, wanted: Iterable[str]) -> list[str]:
         models = list(dict.fromkeys(m for m in wanted if m))
+        if models and all(is_remote(m, self.profiles_dir) for m in models):
+            return []
+        models = [m for m in models if not is_remote(m, self.profiles_dir)]
         with self._op_lock:
             try:
                 downloaded, instances = self._fetch()
@@ -116,6 +121,9 @@ class ModelManager:
             return errors + self._close(loaded=loaded, unloaded=[])
 
     def prune(self, wanted: Iterable[str]) -> list[str]:
+        wanted = list(wanted)
+        if wanted and all(is_remote(m, self.profiles_dir) for m in wanted):
+            return []
         keep = set(wanted)
         with self._op_lock:
             try:

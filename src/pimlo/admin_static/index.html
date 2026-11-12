@@ -169,6 +169,13 @@
             <button class="btn ghost sm" id="models-revert" disabled>Revert</button>
             <button class="btn primary sm" id="models-apply" disabled>Apply from next call</button></div>
           <div class="server" id="models-loaded"></div>
+          <div class="server budget" id="budget" hidden>
+            <div class="hd"><span>Remote spend</span><span id="budget-day"></span></div>
+            <div class="row"><span>Today, all runs</span><span class="ctx" id="budget-today"></span></div>
+            <div class="row"><span>This run</span><span class="ctx" id="budget-run"></span></div>
+            <div class="row"><label for="budget-cap">Daily cap (pauses the run)</label>
+              <span class="cap"><span class="ctx">$</span><input id="budget-cap" type="number" min="0" max="10000" step="0.5" inputmode="decimal" aria-label="Daily cap in dollars"><button class="btn ghost sm" id="budget-save" disabled>Save</button></span></div>
+          </div>
         </div>
       </section>
     </div>
