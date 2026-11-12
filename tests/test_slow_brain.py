@@ -1521,7 +1521,7 @@ def test_press_locations_sentence_only_when_on(tmp_path):
     assert _PRESS_LOCATIONS_SENTENCE in f.systems[-1]
 
 
-FIXED_LINE = ("After your last 4 presses that scrolled the picture, the grid cells at column 4, row 3 stayed in place "
+FIXED_LINE = ("After your last 4 turns in which the picture scrolled, the grid cells at column 4, row 3 stayed in place "
               "while the rest of the picture moved.")
 
 

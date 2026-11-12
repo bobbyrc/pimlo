@@ -479,6 +479,7 @@ class PatchEmu(FakeEmu):
 
 def test_changed_press_records_its_region_grid_cells():
     g = GameLoop(PatchEmu(), realtime=False)
+    g.measure_regions = True
     g.submit([Press(frozenset({"A"}), 1, 0)], "slow")
     g.start()
     wait_until(lambda: g.outcome_log())
@@ -496,10 +497,20 @@ def test_unchanged_press_has_default_region_fields():
     wait_until(lambda: g.outcome_log())
     g.stop()
     (o,) = g.outcome_log()
-    assert (o.changed, o.regions, o.most, o.fixed) == (False, (), False, None)
+    assert (o.changed, o.regions, o.most) == (False, (), False)
+
+
+def test_regions_stay_empty_while_measure_regions_is_off():
+    g = GameLoop(PatchEmu(), realtime=False)
+    g.submit([Press(frozenset({"A"}), 1, 0)], "slow")
+    g.start()
+    wait_until(lambda: g.outcome_log())
+    g.stop()
+    (o,) = g.outcome_log()
+    assert (o.changed, o.regions, o.most) == (True, (), False)
 
 
 def test_press_outcome_defaults_keep_four_argument_construction():
     o = PressOutcome(1, True, 0, Press(frozenset({"A"}), 1, 0))
-    assert (o.regions, o.most, o.fixed) == ((), False, None)
+    assert (o.regions, o.most) == ((), False)
 

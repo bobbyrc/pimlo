@@ -125,9 +125,9 @@ REGISTRY: tuple[_Spec, ...] = (
           ("ago", "net", "walked"),
           "Since the screen last changed completely {ago} ago: {net}, {walked} walked."),
     _Spec("turn_fixed_region", "Fixed region line",
-          "Shown while run setting fixed_region is on and recent presses scrolled the picture: the grid cells that stayed in place.",
+          "Shown while run setting fixed_region is on and recent turns scrolled the picture: the grid cells that stayed in place, measured from the settled screens at the start of consecutive turns.",
           ("n", "where"),
-          "After your last {n} presses that scrolled the picture, the grid cells at {where} stayed in place while the rest of the picture moved."),
+          "After your last {n} turns in which the picture scrolled, the grid cells at {where} stayed in place while the rest of the picture moved."),
     _Spec("turn_affordances", "On this screen before",
           "Shown when this turn's screen has recorded press sets: what each led to here earlier in the run, "
           "and the buttons not pressed on their own here yet.",

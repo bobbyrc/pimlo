@@ -67,9 +67,10 @@ _BEFORE_AFTER_SENTENCE = ("You get two images whenever there is an earlier one: 
 
 # The sentence the fixed-region switch (run setting fixed_region) adds to the EVIDENCE section and removes again.
 _FIXED_REGION_SENTENCE = (
-    "When your recent presses scrolled the picture, a line names the grid cells (column, row, counted from (0, 0) at the "
-    "top left of the screen) that stayed in place while the rest of the picture moved. It is measured from the screen "
-    "alone, and it is left out when the picture did not scroll."
+    "When the picture scrolled between your recent turns, a line names the grid cells (column, row, counted from (0, 0) at "
+    "the top left of the screen) that stayed in place while the rest of the picture moved. It is measured from the screen "
+    "alone, comparing the screen at the start of each turn with the one before, and it is left out when the picture did "
+    "not scroll."
 )
 
 # The sentence the repeat switch (run setting repeat_presses) adds under CONTROLS and removes again.

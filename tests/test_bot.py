@@ -78,6 +78,24 @@ class ButtonEmu(FakeEmu):
         return f
 
 
+class CellEmu(FakeEmu):
+    """A 160x144 screen; each frame with A held changes one 16x16 patch at grid cell (col 2, row 1)."""
+
+    def __init__(self):
+        super().__init__()
+        self.count = 0
+
+    def step(self, pressed=frozenset()):
+        super().step(pressed)
+        if "A" in pressed:
+            self.count += 1
+
+    def frame(self):
+        f = np.zeros((144, 160, 3), dtype=np.uint8)
+        f[16:32, 32:48, 0] = self.count % 256
+        return f
+
+
 class FakeBrain:
     def __init__(self, presses=(), delay=0.0):
         self.presses, self.delay = list(presses), delay
@@ -2277,32 +2295,46 @@ def test_turn_early_lists_frames_per_press_including_a_repeat(tmp_path):
 
 
 def test_turn_start_passes_each_presses_regions_of_the_previous_turn(tmp_path):
+    run_settings.save(tmp_path, "press_locations", True)
     brain = RecordingBrain([Press(frozenset({"A"}), 2, 0), Press(frozenset({"B"}), 2, 0)])
-    bot = Bot(ButtonEmu(), brain, None, tmp_path, realtime=False)
+    bot = Bot(CellEmu(), brain, None, tmp_path, realtime=False)
     t = run_bg(bot)
     wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2)
     stop_join(bot, t)
     expected = tuple((o.changed, o.regions, o.most) for o in bot.loop.outcome_log()[:2])
     assert len(expected) == 2
+    assert expected[0] == (True, ((2, 1, 2, 1),), False)  # the A press changed one cell
     assert brain.inputs[1].recent_turns[-1].press_regions == expected
 
 
-def test_fixed_region_follows_scrolling_outcomes_and_clears_on_a_change_without_scroll(tmp_path):
-    outcomes = [PressOutcome(batch=1, changed=True, frame=i + 1, press=A, fixed=frozenset({(4, 3)})) for i in range(3)]
-    bot = _outcome_bot(tmp_path, outcomes)
-    _track(bot)
-    assert bot.fixed_region.region() == (3, ((4, 3, 4, 3),))
-    outcomes.append(PressOutcome(batch=1, changed=True, frame=4, press=A))
-    _track(bot)
-    assert bot.fixed_region.region() is None
+def _scrolling_screens(n):
+    """n screens of one textured background rolled 16 px left per screen, with a fixed 16x16 block at grid cell (col 4, row 3)."""
+    rng = np.random.default_rng(0)
+    bg = rng.integers(0, 256, size=(144, 160, 3), dtype=np.uint8)
+    block = rng.integers(0, 256, size=(16, 16, 3), dtype=np.uint8)
+    screens = []
+    for k in range(n):
+        f = np.roll(bg, -16 * k, axis=1)
+        f[48:64, 64:80] = block
+        screens.append(f)
+    return screens
 
 
-def test_turn_input_carries_the_fixed_region(tmp_path):
+def _finish_turn_on(bot, frame):
+    """Run one turn that starts on this screen and finishes, as the bot loop does."""
+    obs = SimpleNamespace(frame_no=0, frame=frame, memory={})
+    bot._start_turn(obs, time.monotonic())
+    bot._turn_future.result(5)
+    bot._finish_turn(obs)
+
+
+def test_fixed_region_is_fed_once_per_turn_from_the_settled_screens(tmp_path):
     brain = RecordingBrain([])
     bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
-    for _ in range(3):
-        bot.fixed_region.add(True, frozenset({(4, 3)}))
-    t = run_bg(bot)
-    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 1)
-    stop_join(bot, t)
-    assert brain.inputs[0].fixed_region == (3, ((4, 3, 4, 3),))
+    screens = _scrolling_screens(4)
+    for f in screens[:3]:  # three screens make two comparisons: not enough yet
+        _finish_turn_on(bot, f)
+    assert bot.fixed_region.region() is None
+    _finish_turn_on(bot, screens[3])  # the third comparison counts in this turn's input
+    assert bot.fixed_region.region() == (3, ((4, 3, 4, 3),))
+    assert brain.inputs[-1].fixed_region == (3, ((4, 3, 4, 3),))

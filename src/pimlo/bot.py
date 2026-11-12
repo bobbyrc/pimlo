@@ -35,7 +35,7 @@ from pimlo.buttons import Press, describe, label, repeat_note, shown
 from pimlo.game_facts import Dwell
 from pimlo.model_profiles import is_remote
 from pimlo.spend import Spend
-from pimlo.motion import FixedRegion, MotionTracker, Odometer
+from pimlo.motion import FixedRegion, MotionTracker, Odometer, fixed_cells
 from pimlo.notebook import REFLECT_EVERY, Notebook, describe_op
 from pimlo.progress import ProgressCollector, load_probe
 from pimlo.slow_brain import PRESS_HISTORY_TURNS, TurnInput, Turn, serve_reads
@@ -474,7 +474,6 @@ class Bot:
             if o.frame > self._last_outcome_frame:
                 self._last_outcome_frame = o.frame
                 self.stuck.on_press_outcome(o.press, o.changed)
-                self.fixed_region.add(o.changed, o.fixed)
         self._poll_repeats()
 
     def _poll_repeats(self) -> None:
@@ -571,6 +570,10 @@ class Bot:
         escalate = stuck_escalate or bool(new)  # operator turns get the stronger model too
         reflect = (not new and self._since_reflect >= REFLECT_EVERY and run_settings.load(self.run_dir)["reflect"])
         self._turn_reflect = reflect
+        self.loop.measure_regions = bool(run_settings.load(self.run_dir)["press_locations"])
+        if self._seen_frame is not None:  # the picture between the last two turn screens: settled frames, not the presses' mid-step windows
+            changed = not np.array_equal(self._seen_frame, obs.frame)
+            self.fixed_region.add(changed, fixed_cells(self._seen_frame, obs.frame, self.platform.grid_px) if changed else None)
         strong = escalate or reflect  # a review turn uses the stronger model without being an escalation
         self._turn_escalated = strong
         q = queue.SimpleQueue()

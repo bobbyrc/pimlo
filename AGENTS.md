@@ -203,7 +203,7 @@ its default.
 | `repeat_presses` | on | a press may carry `"repeat": N` |
 | `press_cap` | off | reply schema `maxItems` is `run_settings.PRESS_CAP` (3) instead of 12, and the brief's number via `brief.with_press_cap` |
 | `movement_summary` | off | how far the view scrolled, in grid cells (see Movement summary) |
-| `fixed_region` | off | when the picture scrolled, a line naming the grid cells that stayed in place (left out when it did not scroll); brief sentence `brief.FIXED_REGION_TEXT` |
+| `fixed_region` | off | when the picture scrolled, a line naming the grid cells that stayed in place (left out when it did not scroll); it compares the settled screens at the start of consecutive turns (FixedRegion keeps the last 5 such turns and needs 3 that agree); brief sentence `brief.FIXED_REGION_TEXT` |
 | `press_locations` | off | each recent press marked with the grid cells that changed over it; brief sentence `brief.PRESS_LOCATIONS_TEXT` |
 | `press_outcomes` | off | each recent press marked "(changed)" / "(no change)", plus one brief sentence (`brief.PRESS_OUTCOMES_TEXT`) |
 | `thinking_escalated` | off | reasoning on only for escalated turns (stuck twice, or an operator message); with `thinking` on every turn thinks; no brief sentence |
@@ -342,9 +342,9 @@ its default.
   Limit: a press with a short wait can show its effect during the next press, which is then marked
   changed. The A/B showed no visible effect on play
   (`docs/measurements/2026-11-press-outcomes-bench.md`). Each outcome is a `runtime.PressOutcome` (batch,
-  changed, frame, press, and for the press_locations and fixed_region switches the changed grid boxes,
-  `most`, and the cells that stayed put while the picture scrolled); the stuck flag's repeat trip reads
-  them (`StuckFlag.on_press_outcome`), so a press repeated while the screen keeps changing never trips it.
+  changed, frame, press, and the changed grid boxes and `most`; the changed boxes are measured only while
+  press_locations is on); the stuck flag's repeat trip reads them (`StuckFlag.on_press_outcome`), so a press
+  repeated while the screen keeps changing never trips it.
 - **Commands during shutdown:** after SIGTERM or a run switch the old process answers the admin port
   for several seconds while its bot no longer ticks, so `/status` answering does not mean the new
   process is up. A command queued before the stop is applied on the way out; one sent after gets 503
