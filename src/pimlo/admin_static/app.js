@@ -1090,6 +1090,8 @@
       helper: "How far the view scrolled, in grid cells, over the last 10 turns and since the goal was set." },
     { name: "press_outcomes", group: "turn", label: "Press outcomes", def: false, review: true,
       helper: "Each press in the recent turns, marked with whether the screen changed over it." },
+    { name: "thinking", group: "turn", label: "Model thinking", def: false, review: true,
+      helper: "The model reasons before it answers. Turns take longer; the reply limit rises from 1024 to 4096 tokens." },
     { name: "repeat_presses", group: "controls", label: "Repeat presses", def: true,
       helper: "A press may repeat up to 16 times; it stops when the screen stops changing." },
     { name: "button_labels_note", group: "controls", label: "Button names are labels", def: false, review: true,

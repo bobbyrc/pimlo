@@ -10,7 +10,7 @@ DEFAULT = {"memory_diffs": True, "affordances": True, "goal_staleness": True,
            "movement_summary": False, "press_outcomes": False, "button_labels_note": False,
            "show_removed": False, "halve_keeps_start": False,
            "facts_location": False, "facts_player_marker": False, "facts_entities": False,
-           "facts_counters": False, "facts_dwell": False, "facts_names": False}
+           "facts_counters": False, "facts_dwell": False, "facts_names": False, "thinking": False}
 
 
 def test_no_file_gives_defaults(tmp_path):

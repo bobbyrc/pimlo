@@ -151,6 +151,24 @@ def test_reasoning_always_off(tmp_path):
     assert f.calls[0][1] == "off"
 
 
+def test_thinking_setting_turns_reasoning_on_and_raises_the_limit(tmp_path):
+    from pimlo.slow_brain import THINKING_MAX_TOKENS
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    run_settings.save(run_dir, "thinking", True)
+    f = Fake()
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=run_dir), False)
+    assert f.calls[0][1] == "on" and f.max_tokens_seen == [THINKING_MAX_TOKENS]
+
+
+def test_no_settings_file_keeps_reasoning_off_and_the_reply_limit(tmp_path):
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    f = Fake()
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=run_dir), False)
+    assert f.calls[0][1] == "off" and f.max_tokens_seen == [MAX_REPLY_TOKENS]
+
+
 def test_serve_reads_unmapped():
     assert serve_reads({0xC000: 0xAB, 0xC001: 1}, [(0xC000, 3)], 4) == "C000: AB 01 unmapped"
 

@@ -29,6 +29,7 @@ from pimlo.screen import grid_png
 
 MAX_READ_BYTES = 2048
 MAX_REPLY_TOKENS = 1024  # longest valid reply in 6,558 bench replies: 720 tokens; a runaway now stops at ~17 s, not the 180 s timeout
+THINKING_MAX_TOKENS = 4096  # reply limit while run setting thinking is on: the server counts reasoning tokens against max_tokens
 CUT_OFF_TAIL_CHARS = 1000  # end of a cut-off reply's streamed text kept in the archived answer, to show what a runaway repeats
 MAX_RECENT_TURNS = 6
 PRESS_HISTORY_TURNS = 50  # recent turns kept for the press counts line
@@ -505,6 +506,7 @@ class SlowBrain:
         movement_summary = settings["movement_summary"]
         show_removed = settings["show_removed"]
         press_outcomes = settings["press_outcomes"]
+        thinking = settings["thinking"]
         facts_on = game_facts.enabled(settings)
         facts_names = game_facts.names_on(settings)
         if not memory_diffs:
@@ -542,8 +544,9 @@ class SlowBrain:
             call_schema = {**call_schema, "required": [*call_schema["required"], "reply"]}
         watcher = _PressWatcher(inp.notebook, inp.platform, inp.on_presses)
         try:
-            res = client.complete_json(system, sections, png, call_schema, reasoning="off", on_partial=watcher.feed,
-                                       max_tokens=MAX_REPLY_TOKENS)
+            res = client.complete_json(system, sections, png, call_schema, reasoning="on" if thinking else "off",
+                                       on_partial=watcher.feed,
+                                       max_tokens=THINKING_MAX_TOKENS if thinking else MAX_REPLY_TOKENS)
         except PlannerError as e:
             # a cut-off reply still reports how long the call ran and what the server counted
             lat, pt, ct = (e.latency_s, e.prompt_tokens, e.completion_tokens) if isinstance(e, ReplyCutOff) \

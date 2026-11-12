@@ -376,13 +376,13 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
     back to the newest playable run. Never let it crash-loop.
   - The run that is playing can't be archived.
   - **A pause survives a restart** (2026-11-11): pausing writes the empty marker `runs/<id>/paused` and resuming deletes it; a bot that starts with the marker present starts paused and logs `paused` again after `start`/`resume`. Before, the pause lived only in memory and a deploy restart during a pause played 72 turns until someone pressed Resume. A turn in flight at pause is discarded (and archived) as soon as it finishes, still paused, so `/status` `turn_in_flight` goes false then; before, it stayed true until the resume.
-  - Per-run switches live in `runs/<id>/settings.json`. There are fifteen: `memory_diffs` (default
+  - Per-run switches live in `runs/<id>/settings.json`. There are sixteen: `memory_diffs` (default
     on: the turn prompt lists the memory bytes that changed) and `affordances` (default on: the
     turn prompt shows the "On this screen before" line; when off, the brief's sentences about it
     are removed too, `brief.AFFORDANCE_TEXT`; recording continues while it is off),
     `goal_staleness` (default on: the stale-goal line), `repeat_presses` (default on: a press may
     carry `repeat`; see the repeat-presses gotcha), `movement_summary` (default off: the movement
-    line; see the movement-summary gotcha), `press_outcomes` (default off: in the recent turns each press is marked "(changed)" or "(no change)", and the brief documents it in one sentence, `brief.PRESS_OUTCOMES_TEXT`; see the press-outcomes gotcha), `button_labels_note` (default off: the brief says button
+    line; see the movement-summary gotcha), `press_outcomes` (default off: in the recent turns each press is marked "(changed)" or "(no change)", and the brief documents it in one sentence, `brief.PRESS_OUTCOMES_TEXT`; see the press-outcomes gotcha), `thinking` (default off: the model reasons before it answers; the request sends reasoning on and the reply limit rises from 1024 to `slow_brain.THINKING_MAX_TOKENS`, 4096, because LM Studio counts reasoning tokens against the limit; applies to the slow and the escalation model alike), `button_labels_note` (default off: the brief says button
     names are only labels), `show_removed` (default off: under the notebook, the turn prompt lists
     the last 5 entries that left it, newest first, with how and when; the brief's sentence about it
     is removed while off, `brief.REMOVED_TEXT`), `halve_keeps_start` (default off: a stuck halving

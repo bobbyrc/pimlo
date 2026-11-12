@@ -1178,5 +1178,5 @@ def test_real_page_has_workspace_pages_and_keeps_every_control():
               "x-on", "x-changed", "x-count", "p-live", "p-experiment", "p-progress"):
         assert f'id="{i}"' in page, i
     assert "Sound starts muted" in page  # owner ruling: the sound hint stays
-    assert js.count("review: true") == 4  # goal_staleness, movement_summary, press_outcomes, button_labels_note
+    assert js.count("review: true") == 5  # goal_staleness, movement_summary, press_outcomes, thinking, button_labels_note
     assert '"awaiting review"' in js
