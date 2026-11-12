@@ -13,19 +13,24 @@ disagree, the spec wins and this file should be fixed.
    which also fails on game or genre words in brief.py, prompts.py, game_facts.py or notebook.py).
    **Facts carve-out (owner ruling 2026-11-10):** the game integration may supply plain facts about the
    current state (area and position, which figure is the player, the entities the game lists with their
-   stats, counters such as money, badges or a battle flag), shown each turn as one "Game facts" block, each fact behind its own run
+   stats, the counters it keeps), shown each turn as one "Game facts" block, each fact behind its own run
    setting `facts_<key>`; the product adds a generic time-in-area line (`facts_dwell`). The game's
    probe returns typed records, never sentences; `src/pimlo/game_facts.py` writes every word the model
-   sees. Names the game supplies show only behind `facts_names`. All facts default off. Facts describe;
-   never strategies, solutions, hints about what to do next, milestones or next goals. Product code
-   still contains no game words. The end goal stays that the bot works these out from the video, so
+   sees. Names the game supplies show only behind `facts_names`. All facts default off. Facts describe, as
+   plain statements with no imperatives; never strategies, solutions, hints about what to do next,
+   milestones or next goals. Product code still contains no game or genre words: genre concepts (a
+   party, levels, HP, battles) are data a plug-in supplies, never product vocabulary. The end goal stays that the bot works these out from the video, so
    every fact can be switched off.
 2. **Interface documentation is not game knowledge.** The models must be told they are playing a
    game, that the goal is to beat it, exactly how presses work, and every tool they can use (with
    examples). A model that cannot use its own tools from the prompt alone is a bug in the prompt.
    (This was gotten wrong once — see `tasks/lessons.md`.)
-3. **Game-agnostic.** The system must later run fighters, racers and other consoles. Prompts say
-   "on an emulator", never a console name. Don't add Game Boy or Pokémon assumptions to product code.
+3. **Game- and model-agnostic.** "If anything is model or game specific, I want to refactor it. pimlo
+   should be able to play any game loaded into the emulator on any model." (owner). That means any
+   console whose core is in the stable-retro build, any genre, and any model, local or remote.
+   Console facts come from the Platform, model differences from data in `src/pimlo/model_profiles/`,
+   game data only from an integration. Anything game-, genre-, console- or model-specific in product
+   code is a bug to refactor. Prompts say "on an emulator", never a console name.
 4. **Player name is "pimlo".** Don't add rules about other names.
 5. **No rewinds; mistakes stand.** Save states are only for crash recovery and tests, never to undo
    a bad move. **RAM is read-only.**
@@ -45,15 +50,26 @@ disagree, the spec wins and this file should be fixed.
    overnight mandate, run setting `movement_summary`, default off, for owner review). Anything else
    that helps the bot needs the owner's approval.
    **Owner review required (built default off):** the button-labels brief sentence
-   (`button_labels_note`, 2026-11-10) and per-press outcomes in the recent turns (`press_outcomes`, 2026-11-11).
+   (`button_labels_note`, 2026-11-10), per-press outcomes in the recent turns (`press_outcomes`,
+   2026-11-11; its A/B showed no visible effect on play), the list of recently removed notebook
+   entries (`show_removed`) and halving that keeps an entry's starting votes (`halve_keeps_start`).
+   **Sight-first switches** (owner-approved 2026-11-11, default off until benched): `thinking`,
+   `before_after`, `reflect`.
    **The harness never issues inputs (owner ruling 2026-11-10):** the model presses every button.
-   `forced_explore` was deleted 2026-11-10. **Game facts** (rule 1's carve-out, 2026-11-10) are
+   `forced_explore` was deleted 2026-11-10; `rules_reminder`, `contradiction_marks` and
+   `affordance_untried_first` are deleted too. **Game facts** (rule 1's carve-out, 2026-11-10) are
    approved, per-fact switches `facts_*` (location, player marker, entities, counters, dwell, names),
    all off by default.
-7. **Models:** Bonsai 2 9B is the default slow brain. The escalation model is Gemma 4 26B
+7. **Models:** a model's sampling, load settings and provider are data in its profile in
+   `src/pimlo/model_profiles/`. Current practice: the slow brain is Ornith (`ornith-1.5-35b-a3b`,
+   context 16384; the code default is still Bonsai 2 9B), and the escalation model is Gemma 4 26B
    (`google/gemma-4-26b-a4b-qat`, set by the owner), used when the bot is stuck twice in a row and on
-   every turn that carries a new operator message; thinking off. Other local models on aspen may be tried and measured the same way.
-   The admin page hot-swaps models per role without a restart. Remote frontier models (OpenRouter first) may be used in either role for comparison (owner, 2026-11-11), under a daily dollar cap that pauses the run (default $10, editable in the admin).
+   every turn that carries a new operator message; thinking off. Other models may be tried and
+   measured the same way (Qwen3.8-27B as escalation was 5x slower and no better on the Genesis run).
+   pimlo loads and unloads its role models on LM Studio itself; the admin page hot-swaps models per
+   role without a restart. Remote frontier models (OpenRouter, or any OpenAI-compatible key) may be
+   used in either role for comparison (owner, 2026-11-11), under a daily dollar cap that pauses the
+   run (default $10, editable in the admin).
 8. **Operator steering is the owner's channel.** Guidance typed in the admin chat is the only
    sanctioned way game-specific help reaches the model, and it is shown on stream. Product code still
    never hardcodes game knowledge.
@@ -66,9 +82,9 @@ disagree, the spec wins and this file should be fixed.
 
 - Never print, log or commit secrets. The Twitch key is inside the RTMP URL: log
   `rtmp://live.twitch.tv/app/<redacted>`. Secrets live in `~/.config/pimlo/secrets.env` (mode 600).
-- Ask the owner before: merging to `main`, opening PRs, posting issues/comments, deleting models or
-  files you didn't create, rebooting machines, installing system-level (sudo) things.
-- Allowed without asking: committing and pushing the working branch, restarting pimlo on apple to
+- Ask the owner before: opening PRs, posting issues/comments, deleting models or files you didn't
+  create, rebooting machines, installing system-level (sudo) things.
+- Allowed without asking: merging any PR (owner, 2026-11-11), committing and pushing the working branch, restarting pimlo on apple to
   deploy, streaming to Twitch (it is pimlo's channel), installing user-level LaunchAgents.
 - Stop processes by PID, never `pkill`/`killall` by pattern. On apple the service shows as
   `.../Python.app/Contents/MacOS/Python -m pimlo.service` (capital P) — a grep for `python -m`
@@ -97,8 +113,8 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). `apple.local` doesn't resolve f
   traceback) and exit; the watchdog restarts and the bot resumes from the newest snapshot. Don't add
   catch-alls that hide bugs.
 - **Atomic files:** write temp + `os.replace` for anything another process reads.
-- **Branches and commits:** work on a feature branch, never directly on `main`; the owner decides
-  when to merge. End commits with the co-author attribution your harness gives.
+- **Branches and commits:** work on a feature branch, never directly on `main`; merging a PR needs
+  no approval (see Safety). End commits with the co-author attribution your harness gives.
 - **Process:** plans in `docs/superpowers/plans/`, executed with subagent-driven development; per-
   plan ledgers and briefs in `.superpowers/sdd/<plan>/` (gitignored — local only). Record decisions
   as `Ruling Rn: what — why — cost if wrong`. Keep `tasks/todo.md` current and add to
