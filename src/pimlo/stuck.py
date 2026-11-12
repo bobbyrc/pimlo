@@ -12,6 +12,8 @@ from pimlo.notebook import TOPIC, _topic_similarity
 
 
 class StuckFlag:
+    """Trips on repeated or unchanged presses, and on a goal topic held too long; repeats need the press outcome."""
+
     def __init__(self, repeat_limit: int = 6, unchanged_limit: int = 20, goal_limit: int = 200):
         self.repeat_limit = repeat_limit
         self.unchanged_limit = unchanged_limit
@@ -34,17 +36,25 @@ class StuckFlag:
         self.reason = reason
 
     def on_press(self, press: Press, screen_changed: bool, named_changed: bool) -> None:
+        """Counts presses that changed nothing for the "unchanged" trip; repeats are counted by on_press_outcome."""
+        self._unchanged = 0 if screen_changed or named_changed else self._unchanged + 1
+        if self._unchanged >= self.unchanged_limit:
+            self._trip("unchanged")
+            self._repeats = 0
+            self._unchanged = 0
+
+    def on_press_outcome(self, press: Press, changed: bool | None) -> None:
+        """Counts identical presses that left the screen unchanged for the "repeat" trip; None (unknown) counts as unchanged."""
+        if changed is True:
+            self._repeats = 0
+            self._last = press
+            return
         self._repeats = self._repeats + 1 if press == self._last else 1
         self._last = press
-        self._unchanged = 0 if screen_changed or named_changed else self._unchanged + 1
         if self._repeats >= self.repeat_limit:
             self._trip("repeat")
-        elif self._unchanged >= self.unchanged_limit:
-            self._trip("unchanged")
-        else:
-            return
-        self._repeats = 0
-        self._unchanged = 0
+            self._repeats = 0
+            self._unchanged = 0
 
     def on_turn(self, goal: str) -> None:
         """Call once per turn with the notebook goal after that turn. Every goal_limit turns in a row under
