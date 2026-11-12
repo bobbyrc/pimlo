@@ -188,3 +188,61 @@ screen: 2 of 12 (both on bytes that are not the cursor).
         --replies $SP/iter/replies_rK.jsonl --run $IE/run --decoder $SP/ie/input_effects.py --work $SP/iter \
         --chains 1794503931-dsl,1794504231-dsl,1794504531-dsl,1794504531-py_long
     uv run python docs/measurements/framework_authoring_iterate.py summary --work $SP/iter
+
+## Stronger builder: Haiku 5.5 on the same gate (2026-11-12)
+
+**Result: Haiku 5.5 did no better. 0 of 12 tools typed a correct letter, and none watched memory or the
+screen.** It read the screen and the feedback more accurately than qwen and said so in plain words ("the
+grid wraps", "the cursor starts from wherever it was left"), but every fix was another blind count. It never
+named a byte, and twice it considered `until` and turned it down. The design's assumption that a builder turns
+measured feedback into tools that look **fails with a capable small model too**, so it is not only a matter of
+model size. Cost: $0.0083 for 12 requests (OpenRouter's reported `usage.cost`), against a cap of $0.25.
+
+### Method
+
+`anthropic/claude-haiku-5.5` via OpenRouter, thinking off (its profile's `reasoning_off`), the same declarative
+builder brief, player turns, feedback text and chained rounds as phase 0b. 3 chains (one per start state) ×
+(round 0 + 3 fix rounds) = 12 requests, sent from apple one at a time by `framework_call.py` with a cost cap.
+The Python form was left out: it is not the recommended option, and the 12 requests would not cover both
+forms. There was no budget left for a third builder, because Haiku did not pass early.
+
+### Per chain (name on screen after each round; the character under the cursor in brackets)
+
+| Chain | Round 0 | Round 1 | Round 2 | Round 3 |
+|---|---|---|---|---|
+| state 1 (cursor "r") | "" (homing macro stopped: count 0 out of range) | "" (same, again) | "" (a "reset to a" macro) | "-" (typed a symbol) |
+| state 2 (cursor "o") | "o" (pressed A on the cursor) | "op" (RIGHT, A: a "p", after the wrong "o") | "" (deleted both) | "q" (assumed the cursor was back on "o"; it was on "p") |
+| state 3, rival (cursor "b") | "b" (pressed A) | "bm" (move from an assumed "a") | "bm!" (homing overshot to the symbols) | "bm!" (nothing typed) |
+
+Tools that typed a correct letter in place: 0 of 12. Closed-loop tools: 0 of 12. Bytes named: 0. Replies
+valid: 12 of 12 (none cut off; 265–473 completion tokens, 1.7–8.7 s).
+
+### What it did with the feedback (quotes)
+
+- State 1, round 1: "The tool failed because a 'times' count was out of range (0 from times_from), and the
+  cursor position is unknown, so I need a fixed reset: press UP enough to reach row 1, LEFT enough to reach
+  column 1". The feedback was read correctly, and the fix was a blind count.
+- State 1, round 3: "The cursor wraps around the grid edges, so pressing UP and LEFT many times does not
+  reliably land on 'a' … I'll use an until loop that presses LEFT until the screen stops changing is
+  unreliable, so I'll build a tool that presses RIGHT a fixed number of times". It saw the wrap from the
+  per-press lines and the image, considered a closed loop, and chose a macro.
+- State 3, round 2: "the cursor-moving tool is nearly right but the cursor starts from wherever it was left,
+  not from a; the tool must return to the top-left first … using many LEFT/UP presses."
+
+The per-press lines carried what a looking tool needs in every round (one byte moving by 2 per LEFT or
+RIGHT, one by 1 per UP or DOWN, both wrapping exactly where the cursor wraps). Neither builder ever cited a
+byte from them.
+
+### Commands
+
+    uv run python docs/measurements/framework_authoring_build.py build --hist $IE/hist --run $IE/run \
+        --snapshots 1794503931,1794504231,1794504531 --samples dsl=1 --variant-name dsl_haiku \
+        --model anthropic/claude-haiku-5.5 --decoder $SP/ie/input_effects.py --out $SP/haiku/cases_h0.jsonl
+    # on apple (OPENROUTER_API_KEY read from ~/.config/pimlo/secrets.env, never printed), for round 0 and each
+    # round K's cases_rK.jsonl from the step command:
+    uv run --no-project --python 3.12 python framework_call.py --cases cases_hK.jsonl --log haiku_log.jsonl \
+        --url-prefix https://openrouter.ai/api/v1 --secret-env OPENROUTER_API_KEY --auth bearer \
+        --cost-cap 0.25 --price-in 0.1 --price-out 0.5 --gap 5
+    uv run python docs/measurements/framework_authoring_iterate.py step --round K --cases <cases for round K> \
+        --replies $SP/haiku/replies_all.jsonl --run $IE/run --decoder $SP/ie/input_effects.py --work $SP/haiku \
+        --chains 1794503931-dsl_haiku,1794504231-dsl_haiku,1794504531-dsl_haiku

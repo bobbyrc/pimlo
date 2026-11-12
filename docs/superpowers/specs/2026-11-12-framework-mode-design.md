@@ -199,6 +199,13 @@ fill the role; if it does not, the tool feedback is not usable and the design mu
 declarative tools over Python stands: in 0b the Python chain made no progress and two Python macros
 committed a wrong name.
 
+**After the stronger-builder gate (same day): shelve framework mode.** Haiku 5.5 on the same 12-request
+gate wrote 0 tools that type a correct letter and 0 that look (it never named a byte, and twice turned down
+`until`), for $0.008. Two builders of different kinds read the feedback and still answer with blind counts, so
+the weak point is the design's core assumption, not the model: builders do not turn measured evidence into
+tools that look. Keep this spec as the design record. Reopen it only if a builder with reasoning on passes the
+same gate, which is a test of under $0.50 (`2026-11-framework-authoring.md`).
+
 ## 2. The agents
 
 Three roles, at most three concurrent requests (the friend's limit is the parent plus 3 sub-agents, 4
@@ -425,7 +432,7 @@ Every phase merges on its own behind `framework_mode` (off = byte-identical, tes
 | Phase | What | Files | Depends on |
 |---|---|---|---|
 | 0 | Authoring experiment, first attempt (done, section 8) | `docs/measurements/framework_authoring_*` | — |
-| 0b | **Gate (run 2026-11-12 on qwen3.8-flash-next: not met, section 8; rerun with a stronger builder next).** Iteration: feed each phase-0 tool's run result back (stop reason, screen after, per-press memory changes) for 2 fix rounds; 3 states × 2 forms × 2 rounds = 12 requests. Go on if at least one state ends with a tool that types a correct letter by watching memory or the screen. Then the same with the coordinator writing the request and the player choosing the call | `docs/measurements/framework_authoring_*` | 0 |
+| 0b | **Gate (run 2026-11-12: not met on qwen3.8-flash-next, not met on Haiku 5.5; section 8).** Iteration: feed each phase-0 tool's run result back (stop reason, screen after, per-press memory changes) for 2 fix rounds; 3 states × 2 forms × 2 rounds = 12 requests. Go on if at least one state ends with a tool that types a correct letter by watching memory or the screen. Then the same with the coordinator writing the request and the player choosing the call | `docs/measurements/framework_authoring_*` | 0 |
 | 1 | Tool language (may start before 0b; it is small and needed by 0b's scorer anyway): schema fragment (compact, no `anyOf`), validator, pure step-machine interpreter, recognisers over fingerprints and regions, library store (atomic, versioned) | `src/pimlo/framework/tools.py`, `library.py`, tests | — |
 | 2 | Player side: `{"tool": …}` press form when on; tool runs in the game thread (generalising `_Repeat` in `runtime.py`); result line in the turn prompt; tool list in the prompt; `tool_run*` events; switch | `runtime.py`, `slow_brain.py`, `brief.py`, `prompts.py`, `run_settings.py`, `app.js` (switch only), `overlay.py` (`EventFollower` reads the new `turn` field and `tool_run*` events, per the events contract), tests | 1 (frozen: `ToolCall`, `Library.lookup`, `Interpreter.next_press(obs) -> Press | Stop`) |
 | 3 | Role runner: a generic role turn (prompt, schema, never-raise apply, events), capacity from `max_concurrent`, sequential mode; the builder role | `src/pimlo/framework/roles.py`, `builder.py`, `bot.py` (hooks only), `model_profiles/` (`max_concurrent`), `prompts.py` (builder texts), tests | 1; parallel with 2 if the hook names are frozen |
@@ -485,6 +492,10 @@ changes**, although the two cursor bytes (one moving by 2 per LEFT/RIGHT, one by
 Python chain's feedback every round. The Python chain made no progress in 3 rounds (two runs hit the 64-press
 limit), the rival-screen declarative chain was cut off at the reply cap in all 4 rounds, and two Python
 round-0 macros had already accepted a wrong name, which cannot be undone. **The gate below is not met.**
+
+**Stronger builder (Haiku 5.5, 12 requests, $0.008).** 0 of 12 tools typed a correct letter in place, 0
+watched memory or the screen, and no byte was named. It described the wrap and the cursor's real start
+correctly and still fixed every tool with blind counts. Details: `2026-11-framework-authoring.md`.
 
 **What changed in this design because of it:** run results carry per-press memory changes (section 1a); the
 Python tier needs a 2,048-token reply cap and the full builtins minus the dangerous ones (section 1b); and

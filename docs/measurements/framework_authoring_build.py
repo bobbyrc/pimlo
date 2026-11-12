@@ -14,7 +14,14 @@ folder and history archive, and of the name-screen decoder input_effects.py):
 
   uv run python docs/measurements/framework_authoring_build.py check --cases $SP/cases.jsonl
 
-Variants: dsl and py (reasoning off, 1024 tokens), dsl_think (reasoning on, 4096 tokens).
+Another builder model (a remote profile, e.g. OpenRouter), with --variant-name labelling the cases:
+
+  uv run python docs/measurements/framework_authoring_build.py build ... --samples dsl=1 --variant-name dsl_haiku \
+      --model anthropic/claude-haiku-5.5 --decoder $SP/ie/input_effects.py --out $SP/haiku/cases_h0.jsonl
+
+Variants: dsl and py (reasoning off, 1024 tokens), dsl_think (reasoning on, 4096 tokens). The --samples key picks
+the brief and the reasoning mode; --variant-name (one sample key only) replaces the label in each case's id and
+"variant" field.
 """
 
 import argparse
@@ -37,13 +44,14 @@ import framework_authoring_texts as texts  # noqa: E402
 from pimlo.brief import platform_values  # noqa: E402
 from pimlo.config import load_settings  # noqa: E402
 from pimlo.emulator import RetroEmulator  # noqa: E402
+from pimlo.model_profiles import provider  # noqa: E402
 from pimlo.planner_client import PlannerClient  # noqa: E402
 from pimlo.screen import grid_png  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 INTEGRATION = ROOT / "src/pimlo/games/pokemon_red/integration/PokemonRed-GameBoy"
-MODEL = "bt0/qwen3.8-flash-next"
-URL_PREFIX = "https://ai.bt0.dev/v1"
+MODEL = "bt0/qwen3.8-flash-next"  # the default --model
+URL_PREFIX = "https://ai.bt0.dev/v1"  # the URL prefix of a model without a provider (bt0)
 PLACEHOLDER = "placeholder:placeholder"  # stands in for the bt0 credential during build only
 PAIR_BEFORE = "Choose up to 12 button presses"
 NAMED_HEAD = "Named values: "
@@ -80,7 +88,8 @@ class _Captured(Exception):
         self.url, self.payload = url, payload
 
 
-def request_for(client: PlannerClient, system: str, user, images, *, reasoning: str, max_tokens: int, schema: dict):
+def request_for(client: PlannerClient, system: str, user, images, *, reasoning: str, max_tokens: int, schema: dict,
+                url_prefix: str):
     def fake_post(url, payload, headers, deadline, on_line=None, redact=()):  # headers are dropped, never stored
         raise _Captured(url, payload)
 
@@ -91,7 +100,7 @@ def request_for(client: PlannerClient, system: str, user, images, *, reasoning: 
         url, payload = c.url, c.payload
     else:
         raise AssertionError("no request was built")
-    assert url.startswith(URL_PREFIX), f"unexpected URL prefix: {url[:40]}"
+    assert url.startswith(url_prefix), f"unexpected URL prefix: {url[:40]}"
     return url, json.loads(payload)
 
 
@@ -132,7 +141,11 @@ def build(a) -> None:
     decode = load_decoder(Path(a.decoder))
     samples = {k: int(v) for k, v in (item.split("=") for item in a.samples.split(","))}
     snaps = [int(x) for x in a.snapshots.split(",") if x.strip()]
-    client = PlannerClient(s.planner_url, MODEL, None, 180)
+    client = PlannerClient(s.planner_url, a.model, None, 180)
+    prov = provider(a.model)
+    url_prefix = prov["base_url"] if prov is not None else URL_PREFIX
+    if a.variant_name and len(samples) != 1:
+        sys.exit("--variant-name needs exactly one --samples key")
 
     def record_frame(i: int):
         fr = recs[i].get("frame")
@@ -188,9 +201,11 @@ def build(a) -> None:
                     assert ph not in system, f"placeholder {ph} left in the {variant} system text"
                 schema = texts.dsl_schema(platform.buttons) if variant.startswith("dsl") else texts.py_schema()
                 url, payload = request_for(client, system, sections, [png], reasoning="on" if think else "off",
-                                           max_tokens=4096 if think else 1024, schema=schema)
+                                           max_tokens=4096 if think else 1024, schema=schema,
+                                           url_prefix=url_prefix)
+                label = a.variant_name or variant
                 for k in range(1, n + 1):
-                    cases.append({"id": f"{T}-{variant}-{k}", "rec": chosen, "variant": variant,
+                    cases.append({"id": f"{T}-{label}-{k}", "rec": chosen, "variant": label,
                                   "snapshot": f"snapshot-{T}.state", "url": url, "payload": payload,
                                   "named": named, "start": start, "record_start": record_start,
                                   "record_t": rec["t"], "record_match": record_match})
@@ -236,7 +251,8 @@ def check(a) -> None:
         p = c["payload"]
         system, user, images = _parts(p)
         print(f"{c['id']:16} model={p['model']} system_chars={len(system)} user_chars={len(user)} "
-              f"payload_bytes={len(json.dumps(p).encode())} images={images} max_tokens={p['max_tokens']}")
+              f"payload_bytes={len(json.dumps(p).encode())} images={images} max_tokens={p['max_tokens']} "
+              f"keys={','.join(sorted(p))}")
         assert "anyOf" not in json.dumps(p["response_format"]), f"{c['id']}: anyOf in response_format"
         assert "placeholder" not in json.dumps(p).lower(), f"{c['id']}: placeholder in payload"
         hits = sorted({m.group(1).lower() for m in pattern.finditer(system)})
@@ -252,6 +268,9 @@ def main() -> None:
     b.add_argument("--run", required=True, help="folder holding snapshot-<unixtime>.state files")
     b.add_argument("--snapshots", required=True, help="comma-separated unix times")
     b.add_argument("--samples", required=True, help="variant=count pairs, e.g. dsl=2,py=2,dsl_think=1")
+    b.add_argument("--model", default=MODEL, help=f"builder model id (default {MODEL})")
+    b.add_argument("--variant-name", default="",
+                   help="label for the cases' variant field and ids, in place of the --samples key")
     b.add_argument("--decoder", required=True, help="path to the name-screen decoder input_effects.py")
     b.add_argument("--out", required=True)
     b.set_defaults(fn=build)

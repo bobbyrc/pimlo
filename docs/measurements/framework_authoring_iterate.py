@@ -24,6 +24,7 @@ import argparse
 import base64
 import copy
 import json
+import re
 import sys
 import tempfile
 from collections import Counter
@@ -40,6 +41,8 @@ from pimlo.screen import grid_png
 
 T_VALUES = (1794503931, 1794504231, 1794504531)
 FORMS = ("dsl", "py_long")
+# A chain id: the start time, then a variant named dsl... (DSL rules) or py... (Python rules), as in the cases file.
+CHAIN_ID = re.compile(r"\d+-(?:dsl|py)\w*")
 IDLE = 30  # the scorer's usual idle frames after a restore and after a run
 PRESS_LINES = 64  # most per-press lines a feedback text carries
 
@@ -187,9 +190,10 @@ def step(ctx, args):
     replies = {r["id"]: r for r in score.read_jsonl(args.replies)}
     all_chains = [f"{t}-{form}" for t in T_VALUES for form in FORMS]
     chains = all_chains if not args.chains else [c.strip() for c in args.chains.split(",") if c.strip()]
-    unknown = [c for c in chains if c not in all_chains]
-    if unknown:
-        raise SystemExit(f"unknown chain(s): {unknown}; known: {all_chains}")
+    bad = [c for c in chains if CHAIN_ID.fullmatch(c) is None]
+    if bad:
+        raise SystemExit(f"bad chain id(s): {bad}; want <T>-<variant> with a variant starting dsl or py; "
+                         f"defaults: {all_chains}")
     rows, next_rows, feedbacks = [], [], []
     for chain in chains:
         t, form = chain.rsplit("-", 1)
@@ -248,7 +252,8 @@ def main(argv=None):
     st.add_argument("--run", required=True)
     st.add_argument("--decoder", required=True, help=score.DECODER_HELP)
     st.add_argument("--work", required=True)
-    st.add_argument("--chains", default="", help="comma-separated chain ids; default all six")
+    st.add_argument("--chains", default="",
+                    help="comma-separated chain ids <T>-<variant> (variant dsl... or py...); default all six")
     sm = sub.add_parser("summary")
     sm.add_argument("--work", required=True)
     args = ap.parse_args(argv)
