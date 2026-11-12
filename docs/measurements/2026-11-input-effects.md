@@ -279,6 +279,68 @@ Not recommended from this evidence: before_after for this model (worse on the na
 self-location), a larger screenshot (no better cursor reading), press_outcomes by itself (no
 difference: it says whether a press did something, not where).
 
+## 6. Phase 2: the four switches, replayed
+
+Built (all off by default, marked for owner review): `thinking_escalated`, `press_cap`, `press_locations`,
+`fixed_region`. With all four off, the system text, user text, schema and request parameters are
+byte-identical to before (golden tests, and a reviewer's capture from main and from the branch).
+
+**What each one changes in a real archived prompt** (rec 84, name screen; rec 296, overworld):
+
+- `press_cap`: the brief says "Send up to 3 presses per turn (this run's limit)", the closing says
+  "Choose up to 3 button presses", the schema's `maxItems` is 3, and the parser and the early-press
+  watcher drop presses past 3. A press with `"repeat"` counts as one item, as the owner's spec says,
+  so a capped turn can still run more than 3 button presses.
+- `press_locations`: one brief sentence, and every recent press is marked, for example
+  `B (changed columns 6–7, row 1), B (no change)` and `UP (changed column 3, rows 2–3)`.
+- `fixed_region`: one brief sentence, and the line "After your last 3 turns in which the picture
+  scrolled, the grid cells at column 4, row 3 stayed in place while the rest of the picture moved."
+- `thinking_escalated`: only the request changes, on escalated turns that are not review turns:
+  `enable_thinking` true and a 4,096-token limit, as with `thinking`.
+
+**fixed_region needed a redesign before it could find anything.** The first version compared the
+screen before and after each press. On real play the bot sends presses back to back (8 frames held, 4
+released), so each window ends mid-step: the picture has scrolled 8–12 of 16 pixels and the walking
+figure is mid-animation. In rec 292, 9 of 10 presses scrolled and only 2 found a fixed cell, never the
+same one twice. Comparing the screens at the start of consecutive turns works: over recs 292–295 the
+fixed cells were (4, 3), (4, 3), no scroll, and (2, 3)/(4, 3)/(4, 4), so the region became column 4,
+row 3, which is pimlo's figure. It still needs 3 of the last 5 scrolling turns to agree. Of 7 snapshot
+chains, 4 replay the archive exactly (0–121 pixels apart) and 1 of those 4 produced a region; the other
+3 diverge from the archive within one turn and cannot be used.
+
+**Replay** on `bt0/qwen3.8-flash-next` (26 requests, one at a time, 40 s apart, live guard on). It
+used the 8 name prompts from section 3 (base, press_cap, press_locations; scored by simulating the
+presses from the true screen) and 1 overworld prompt (base, fixed_region; read by hand). The phase-1
+replies (old schema, `expect` optional) and the live replies are shown for comparison.
+
+| Variant | Name read | Cursor read | Next letter right | Repaired | Typed a wrong letter | Press items / presses per turn | Turns with a first wrong letter | Presses after it (max) |
+|---|---|---|---|---|---|---|---|---|
+| live (archived) | 7 | 3 | 0 | 4 | 4 | 5.8 / 9.6 | 2 | 23 |
+| phase-1 base | 7 | 4 | 0 | 3 (+2 over-deleted) | 3 | 8.6 / 12.8 | 1 | 13 |
+| base | 6 | 3 | 1 | 5 | 2 | 6.6 / 8.9 | 1 | 21 |
+| press_cap | 7 | 4 | 0 | 3 (+1 over-deleted) | 2 (+1 partial delete counted as wrong) | 2.1 / 3.5 | 0 | – |
+| press_locations | 7 | 3 | 0 | 3 (+1 over-deleted) | 4 | 7.0 / 7.0 | 2 | 0 |
+
+- **press_cap stops the blind batches.** No capped reply kept pressing after a wrong letter (base: one
+  reply sent 21 presses after it), and presses per turn fell from 8.9 to 3.5. It does not make the
+  plan better: the same 2 prompts (96, 100) still typed a wrong letter, now one letter each. The price
+  is speed: deleting 4 letters takes two turns instead of one (rec 84 left "c"; the scoring rule
+  counts that partial delete as wrong).
+- **press_locations: no effect, if anything worse** (4 wrong letters against 2). The marks are
+  accurate, and cursor reading did not improve.
+- **fixed_region, one prompt:** base: "The stairs are to the right" → RIGHT×3, DOWN×9. With the line:
+  "the stairs (the brown object at the bottom left) … to the left and down from the player's current
+  position" → LEFT×2, DOWN×6. The exit mat is to the left of pimlo, so the fixed-region reply had the
+  right direction and base did not. One sample: direction only.
+- **thinking_escalated:** not replayed; phase 1 measured thinking itself (section 3), and the owner has
+  `thinking` on for the live run.
+
+Load on the shared server: the first pass stopped itself after 10 requests because the live run's median
+turn latency (46.7 s) passed twice its starting value. That was the turn mix, not a slowdown: a
+3,200-token turn takes about 52 s. Live throughput was 51–63 tokens/s before the replay and 44–63 during
+it, with no failed turns. The guard now compares tokens per second (pause below 0.6× the value at start:
+57.7 and 53.0 tokens/s) and never paused in the remaining 16 requests.
+
 ## Commands
 
 Copies (read-only on apple):
@@ -305,6 +367,16 @@ Replay (cases built on hyperion, sent from apple, one at a time, 20 s apart, liv
     uv run --no-project --python 3.12 python input_effects_call.py --cases cases.jsonl --log replies.jsonl \
         --gap 20 --max-calls 60 --live-events ~/.local/share/pimlo/runs/qwen3-8-flash-next-20261112-120814/events.jsonl
     uv run python docs/measurements/input_effects_score.py --hist $S/hist --replies $S/replies.jsonl --out $S/scores.jsonl
+
+Phase 2 (switch replay; on apple the call script also takes `--selftest`):
+
+    uv run python docs/measurements/input_effects_replay.py build2 --hist $S/hist --events $S/run/events.jsonl \
+        --name-recs 84,88,92,96,100,104,110,116 --chain-snapshot $S/run/snapshot-1794503931.state --chain-rec 76 \
+        --world-snapshots $S/run/snapshot-1794504831.state,... --max-world 3 --out $S/r2/cases.jsonl --render $S/r2/render
+    uv run --no-project --python 3.12 python input_effects_call.py --cases r2/cases.jsonl --log r2/replies.jsonl \
+        --gap 40 --max-calls 24 --live-events ~/.local/share/pimlo/runs/qwen3-8-flash-next-20261112-120814/events.jsonl
+    uv run python docs/measurements/input_effects_score.py score2 --hist $S/hist --replies $S/r2/replies.jsonl \
+        --phase1 $S/replies.jsonl --replies2 $S/r2/world_replies.jsonl --out $S/r2/scores2.jsonl
 
 `$S` is any scratch folder. The credential is read on apple from `~/.config/pimlo/secrets.env` by the
 call script and is never printed or stored; the cases hold no credential.
