@@ -80,11 +80,12 @@ disagree, the spec wins and this file should be fixed.
 
 | Host | Role | Notes |
 |---|---|---|
-| hyperion | development (M1 Max) | repo worktree; ROM present; ffmpeg present |
+| hyperion | development (M1 Max) | repo worktrees; ROMs present; ffmpeg present |
 | apple | runtime (M4, 16 GB) | `~/code/pimlo`; LaunchAgent `com.bcraig.pimlo.agent`; also runs GitHub runners and openclaw |
-| aspen | LM Studio (M5 Pro, 64 GB) | port 1234, API token; `~/.lmstudio/bin/lms`; Tailscale `100.64.0.1` |
+| aspen | LM Studio (M5 Pro, 64 GB) | port 1234, API token; `~/.lmstudio/bin/lms`; Tailscale `100.64.0.1`; pimlo loads its role models (now Ornith `ornith-1.5-35b-a3b` and `google/gemma-4-26b-a4b-qat`, 16384 context each); per-model default configs hold context and GPU offload; memwatch alert job (its ntfy token is unresolved: posts get 401) |
 
-SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequoia.
+SSH: `ssh apple`, `ssh aspen` (BatchMode works). `apple.local` doesn't resolve from hyperion; use
+`apple.local.example.com`. Host health: Beszel hub on sequoia.
 
 ## Conventions
 
@@ -95,38 +96,6 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
 - **Crash = restart + resume.** Unexpected exceptions in the bot loop log a `fatal` event (with
   traceback) and exit; the watchdog restarts and the bot resumes from the newest snapshot. Don't add
   catch-alls that hide bugs.
-- **Events** (`runs/<id>/events.jsonl`, one JSON object per line with `t` and `kind`) are the
-  contract between bot, overlay and admin.
-  - **Kinds:**
-    - lifecycle: `start, resume, snapshot, fatal`;
-    - turns: `turn_start, turn, turn_failed, turn_discarded, escalate` (escalate has `reason` when it is `operator`);
-    - review turns: `reflect` (`ops`: notebook operations in a review turn's reply; logged right before that turn's `turn` event; logged only, the overlay ignores it; a review turn uses the escalation model without an `escalate` event);
-    - fast layer: `fast, handback`;
-    - harness: `explore` (`button`, `turns`; old runs only; nothing writes it since 2026-11-10);
-    - stuck flag and notebook: `stuck, notebook_drop`;
-    - repeat presses: `repeat` (`buttons`, `of`, `ran`, `stopped`: unchanged|limit; one per repeat press, logged when it ends; logged only, the overlay ignores it).
-    - admin commands: `command, command_failed, paused, resumed_play, run_switch, prompt_edit,
-      setting` (`prompt_edit` has `id` and `action` set|reset; `setting` has `name` and `value`,
-      one per flip of a per-run switch, and `daily_cap_usd` (a number `value`) when the daily cap changes; all logged only, never shown on stream);
-    - operator chat: `operator, reply, operator_dropped, operator_undeliverable`.
-    - history archive: `history_failed` (`error`; logged once per outage, e.g. the archive drive is not mounted).
-    - model loading: `models_loaded` (`models`: list of {`model`, `instance_id`, `context_length`, `by_pimlo`}; `loaded`: model ids this step loaded; `unloaded`: instance ids it unloaded; logged once at startup and whenever the set of loaded instances changes), `models_load_failed` (`model` or null, `error`). Both logged only; the overlay ignores them.
-    - budget: `budget_paused` (`day`, `today_usd`, `run_usd`, `cap_usd`; today's remote spend reached the daily cap while a role uses a remote model; followed by `paused`), `spend_save_failed` (`error`).
-  - Runs written before the look → turn rename (2026-11-09) use `look_start, look, look_failed,
-    look_discarded`; product readers map them with `progress.event_kind` (the standalone scripts in
-    `docs/measurements/` keep their own copy of the map), and old files are never rewritten.
-  - **`turn` fields:** `thought, buttons, expect, notebook_ops, goal, model, latency_s, ttft_s, finish_reason, problems, cost_usd`.
-    `ttft_s` is the seconds until the first streamed token (a model load shows as a spike there), and
-    `finish_reason` is the server's reason for ending the reply (`stop`, `length`); both are null when unknown.
-    `cost_usd` is the dollars for the turn's planner calls (provider-reported `usage.cost`, else profile prices; 0 for local models).
-  - **`turn_start` fields:** `model, escalated, screen_changed` (whether the screen changed since the previous turn), `screen_new` (this turn's screen was never seen before), `screen_seen` (times it was seen before), `press_outcomes` (the previous turn's presses in its `buttons` order: whether the screen changed over each one, a list of booleans; null when unknown: the first turn of a process, a turn without presses, or a count that does not match; recorded whatever the run setting says).
-  - **`stuck` fields:** `reason`: `repeat` (6 identical presses), `unchanged` (20 presses without a new turn screen or a named-byte change) or `goal` (200 turns under one goal topic; rewordings count as the same goal).
-  - If you add or rename a field, update `overlay.py`'s `EventFollower` and its tests in the same
-    change.
-- **Progress format** (`progress.json`, `progress.jsonl`) is version 2: totals `turns`/`turn_failures`
-  and `turns` in reached stamps and history lines. Version 1 said `looks`/`look_failures`; readers go
-  through `progress.upgrade_progress`/`upgrade_sample`, and the collector rewrites a v1 progress.json
-  as v2 on startup with every total carried forward.
 - **Atomic files:** write temp + `os.replace` for anything another process reads.
 - **Branches and commits:** work on a feature branch, never directly on `main`; the owner decides
   when to merge. End commits with the co-author attribution your harness gives.
@@ -134,359 +103,360 @@ SSH: `ssh apple`, `ssh aspen` (BatchMode works). Host health: Beszel hub on sequ
   plan ledgers and briefs in `.superpowers/sdd/<plan>/` (gitignored — local only). Record decisions
   as `Ruling Rn: what — why — cost if wrong`. Keep `tasks/todo.md` current and add to
   `tasks/lessons.md` after any correction from the owner.
-- Measurements and experiment results go in `docs/measurements/` with the exact command to rerun.
+- **Measurements** and experiment results go in `docs/measurements/` with the exact command to
+  rerun. Never bench against the model the live stream is using: they share its context.
 - **Console facts come from the Platform** (`src/pimlo/platform.py`): the loaded stable-retro core
   supplies the buttons, frame rate, screen size and readable memory (`emulator.MEMORY_MAPS` narrows a
-  core's map where it maps more than the game's RAM: work and high RAM on the current console).
-  Everything console-dependent is derived from it and filled into the brief (`brief.platform_values`),
-  the turn prompt and the reply schema (`slow_brain.schema(platform.buttons)`) every turn: the grid
-  every `grid_px` pixels (about 10 cells across, a multiple of 8: 16 at 160 px wide, 32 at 320), the
-  address width (`address_digits`), and every timing, chosen in seconds and converted with the core's
-  fps, rounded up: settle 0.5 s, repeat settle 0.26 s, hold up to 1 s, wait up to 2 s, a tap 0.13 s
-  (30, 16, 60, 120 and 8 frames at 59.73 fps). With no known memory map the brief says memory reads
-  are not available and read and name ops are refused. Product code never names a console
-  (`tests/test_no_game_knowledge.py`).
+  core's map where it maps more than the game's RAM). Everything console-dependent is derived from it
+  and filled into the brief (`brief.platform_values`), the turn prompt and the reply schema
+  (`slow_brain.schema(platform.buttons)`) every turn: the grid every `grid_px` pixels (about 10 cells
+  across, a multiple of 8: 16 at 160 px wide, 32 at 320), the address width (`address_digits`), and
+  every timing, chosen in seconds and converted with the core's fps, rounded up: settle 0.5 s,
+  repeat settle 0.26 s, hold up to 1 s, wait up to 2 s, a tap 0.13 s. With no known memory map the
+  brief says memory reads are not available and read and name ops are refused.
+- **Model facts come from profiles** (`src/pimlo/model_profiles/<id with / as __>.json`, keyed by
+  the `model` field inside): sampling for thinking off and on (`reasoning_off`, `reasoning_on`), the
+  LM Studio `load` settings (context length), and for a remote model `provider` (`base_url`,
+  `api_key_env`), `price`, `strict_schema` and `system_cache_control`. A new model needs a profile,
+  never a code branch.
+- **Prompts** live in the registry `src/pimlo/prompts.py`; the owner can override any text in the
+  admin (`<data_dir>/prompts/<id>.txt`, read every turn). Whatever reached the model last is in
+  `runs/<id>/last_prompt.json`.
+
+### Events contract
+
+`runs/<id>/events.jsonl`: one JSON object per line with `t` and `kind`; every event goes through
+`Bot._event`. It is the contract between bot, overlay and admin. If you add or rename a field, update
+`overlay.py`'s `EventFollower` and its tests in the same change. The overlay reads `start, turn_start,
+turn, escalate, turn_failed, turn_discarded, fast, operator, reply, stuck, paused, resumed_play,
+command`; every other kind is logged only.
+
+| Group | Kinds (fields besides `t`, `kind`) |
+|---|---|
+| lifecycle | `start` (resumed, fast), `resume` (snapshot), `resume_fresh`, `snapshot` (file, bytes), `fatal` (error, traceback) |
+| turns | `turn_start`, `turn`, `turn_failed` (error, retry_in_s), `turn_discarded` (reason: paused), `escalate` (reason, only when `operator`), `reflect` (ops: the number of notebook operations in a review turn; logged right before that turn's `turn`; a review turn uses the escalation model without an `escalate` event) |
+| fast layer | `fast` (buttons, probs, latency_ms), `handback` (reason) |
+| stuck flag, notebook | `stuck` (reason: `repeat` 6 identical presses, `unchanged` 20 presses without a new turn screen or named-byte change, `goal` 200 turns under one goal topic), `notebook_drop` (ids) |
+| repeat presses | `repeat` (buttons, of, ran, stopped: unchanged\|limit; one per repeat press, when it ends) |
+| admin | `command` (name, args), `command_failed` (name, error), `paused`, `resumed_play`, `run_switch` (from, to), `prompt_edit` (id, action: set\|reset), `setting` (name, value: one per flip of a run switch, and `daily_cap_usd` with a number when the cap changes) |
+| operator chat | `operator`, `reply`, `operator_dropped`, `operator_undeliverable` (text) |
+| models | `models_loaded` (models: list of {model, instance_id, context_length, by_pimlo}; loaded: model ids this step loaded; unloaded: instance ids it unloaded; at startup and whenever the set of loaded instances changes), `models_load_failed` (model or null, error) |
+| budget | `budget_paused` (day, today_usd, run_usd, cap_usd; followed by `paused`), `spend_save_failed` (error) |
+| errors kept going | `history_failed` (error; once per outage), `restore_failed` (file, error), `snapshot_failed`, `progress_failed`, `frame_sink_failed`, `turn_png_failed`, `notebook_load_failed`, `notebook_save_failed`, `operator_save_failed`, `screens_load_failed`, `screens_save_failed`, `affordances_load_failed`, `affordances_save_failed` (error) |
+
+- **`turn`:** thought, presses (count), buttons, expect, notebook_ops, ops (count), goal, model,
+  escalated, latency_s, ttft_s, finish_reason, prompt_tokens, completion_tokens, problems, cost_usd.
+  `ttft_s` is the seconds until the first streamed token (a model load shows as a spike there);
+  `finish_reason` is the server's reason for ending the reply (`stop`, `length`); both null when
+  unknown. `cost_usd` is the dollars for the turn's planner calls (provider-reported `usage.cost`,
+  else profile prices; 0 for local models).
+- **`turn_start`:** model, escalated, screen_changed (since the previous turn), screen_new (never seen
+  before), screen_seen (times seen before), press_outcomes (the previous turn's presses in `buttons`
+  order: whether the screen changed over each, a list of booleans; null on the first turn of a
+  process, a turn without presses, or a count mismatch; recorded whatever the run setting says).
+- **Old names:** runs written before the look → turn rename (2026-11-09) use `look_start, look,
+  look_failed, look_discarded`; product readers map them with `progress.event_kind` (the scripts in
+  `docs/measurements/` keep their own copy), and old files are never rewritten. `explore` (`button`,
+  `turns`) appears only in old runs; nothing writes it since 2026-11-10.
+- **Progress format** (`progress.json`, `progress.jsonl`) is version 2 (`turns`/`turn_failures`).
+  Version 1 said `looks`/`look_failures`; readers go through `progress.upgrade_progress` /
+  `upgrade_sample`, and the collector rewrites a v1 progress.json as v2 on startup.
+- **Admin `/status`:** frame_no, paused, stopping, turn_in_flight, fails, slow_model,
+  escalation_model, fast_enabled, started_t, screens_seen, operator_pending, spend (day, today_usd,
+  run_usd, cap_usd), plus run, stream_alive, stream_restarts and settings from the service.
+  `stopping` is true once the bot has stopped (shutdown or run switch); `POST /command` then gets
+  HTTP 503.
+
+### Run settings
+
+Per-run switches in `runs/<id>/settings.json`; `run_settings.DEFAULTS` is the authoritative list
+(eighteen). The admin's Experiment page writes them (`POST /settings`) and every turn reads them, so
+a flip applies from the next turn. Saved values win over defaults; unknown keys (deleted switches
+such as `forced_explore`, `rules_reminder`, `contradiction_marks`, `affordance_untried_first`,
+`facts_money`, `facts_badges`, `facts_party`, `facts_battle`) are dropped on load. A new switch needs
+an entry in DEFAULTS and in `admin_static/app.js` `RUN_SETTINGS` with a `group` and a `def` equal to
+its default.
+
+| Switch | Default | What it does |
+|---|---|---|
+| `memory_diffs` | on | the turn prompt lists the memory bytes that changed; off rewords the brief (`brief.MEMORY_DIFF_TEXT`) |
+| `affordances` | on | the "On this screen before" line; off removes its brief sentences (`brief.AFFORDANCE_TEXT`); recording continues |
+| `goal_staleness` | on | the stale-goal line (see Stuck flag) |
+| `repeat_presses` | on | a press may carry `"repeat": N` |
+| `movement_summary` | off | how far the view scrolled, in grid cells (see Movement summary) |
+| `press_outcomes` | off | each recent press marked "(changed)" / "(no change)", plus one brief sentence (`brief.PRESS_OUTCOMES_TEXT`) |
+| `thinking` | off | reasoning on for both roles; reply limit rises from 1024 to `slow_brain.THINKING_MAX_TOKENS` (4096), because LM Studio counts reasoning tokens against it |
+| `before_after` | off | two images per turn: the screen of the previous finished turn and the current one; closing line `turn_closing_pair`; brief sentence `brief.BEFORE_AFTER_TEXT`; the first turn of a process sends one image |
+| `button_labels_note` | off | the brief says button names are only labels |
+| `show_removed` | off | the last 5 entries that left the notebook, newest first, under it (outside the cap); brief sentence `brief.REMOVED_TEXT` |
+| `halve_keeps_start` | off | a stuck halving never lowers an entry below its starting 2 votes |
+| `reflect` | off | every `notebook.REFLECT_EVERY` (50) turns a review turn by the escalation model: all recent turns listed, closing `turn_reflect`, reply schema `slow_brain.reflect_schema` (thought and notebook ops only), no presses; the count resets on restart; brief sentence `brief.REFLECT_TEXT` |
+| `facts_location`, `facts_player_marker`, `facts_entities`, `facts_counters`, `facts_dwell`, `facts_names` | off | the Game facts block, one switch per fact (see Game facts) |
 
 ## Gotchas (each one cost time)
 
-- **LM Studio thinking:** Bonsai is a thinking model. Send `reasoning_effort: "none"`; `"off"`
-  returns HTTP 400 and `"low"/"medium"` are silently ignored (27B then took 20+ min per call).
-- **Response schema keys:** the slow-brain SCHEMA sets `additionalProperties: false` everywhere;
-  without it the escalation model (gemma-4-26b) misspelled "notebook" and "expect" in 49 of 55
-  replies, and those turns silently lost their ops. `parse()` also repairs near-miss top-level keys
-  generically (`slow_brain.normalise_keys`): an unknown key that shares a 4-character prefix with
-  exactly one reply key, or is within edit distance 2 of exactly one, is read as that key and reported
-  as a problem line ("field 'expected' read as 'expect'"); other unknown keys are reported as
-  problems. The old per-model alias list is gone. A new reply field or op key must be added to
-  SCHEMA, or the model cannot send it
-  (`docs/measurements/2026-11-move-and-see.md`). The constrained grammar also fixes key order:
-  notebook ops are an anyOf of one schema per op (`slow_brain._NOTEBOOK_OP`), each listing only its
-  own fields in writing order. One flat op object put "name" before "text" for every op, so an
-  edit that had written "id" could not write "text"; 85 of 98 edits were refused in ARM3.
-- **Reply token cap** (`slow_brain.MAX_REPLY_TOKENS`, 1024): Gemma 4 26B sometimes keeps generating
-  after a normal reply until the call is cut off: 9 of 609 turns in night-bench ARM4, each losing the
-  whole 180 s `planner_timeout_s`. The old 16384-token default takes about 260 s at gemma's ~63
-  tokens/s, so it never stopped one. The longest valid reply in 6,558 bench replies was 720 tokens.
-  A capped runaway ends after about 17 s with finish_reason "length", which `PlannerClient` reports as
-  "reply hit the 1024-token limit"; presses already streamed still run. A cut-off turn's archived
-  answer keeps the last 1,000 streamed characters as `cut_off_tail`, so the next runaway shows what it
-  repeats (`docs/measurements/2026-11-gemma-timeouts.md`).
+### Models and LM Studio
+
+- **Thinking off on LM Studio:** send `reasoning_effort: "none"` (`planner_client.py`); `"off"`
+  returns HTTP 400 and `"low"/"medium"` were silently ignored by Bonsai (the 27B then took 20+ min per
+  call). Remote requests send no `reasoning_effort`, only the profile's `reasoning_off`/`reasoning_on`.
+- **Reply schema keys:** `slow_brain.schema()` sets `additionalProperties: false` everywhere; without
+  it gemma misspelled "notebook" and "expect" in 49 of 55 replies and those turns silently lost their
+  ops. `slow_brain.normalise_keys` also repairs near-miss top-level keys generically (a 4-character
+  shared prefix or edit distance ≤ 2 with exactly one reply key) and reports it as a problem line. A
+  new reply field or op key must be added to the schema, or the model cannot send it. The
+  constrained grammar fixes key order: notebook ops are an anyOf of one schema per op
+  (`slow_brain._notebook_op`), each listing only its own fields in writing order; one flat op object
+  put "name" before "text" and 85 of 98 edits were refused (`docs/measurements/2026-11-move-and-see.md`).
+- **Reply token cap** (`slow_brain.MAX_REPLY_TOKENS`, 1024): gemma sometimes keeps generating after a
+  valid reply until cut off; with the old 16384 cap each runaway lost the whole 180 s
+  `planner_timeout_s`. The longest valid reply in 6,558 bench replies was 720 tokens. A capped runaway
+  ends with finish_reason "length" ("reply hit the N-token limit"); presses already streamed still
+  run, and the archived answer keeps the last 1,000 streamed characters as `cut_off_tail`
+  (`docs/measurements/2026-11-gemma-timeouts.md`).
+- **pimlo loads its own models** (`src/pimlo/lmstudio.py`, REST `GET /api/v1/models`, `POST
+  /api/v1/models/load`, `/unload`). At startup and on every model switch it loads each role's model
+  that has no instance, with the profile's context length, hands the new model to the bot, waits for a
+  running turn, then unloads models it loaded that no role uses. It never loads a model that already
+  has an instance (a second load makes a duplicate `<id>:2`), never reloads one whose context differs,
+  and unloads only instances it recorded in `<data_dir>/lmstudio_loaded.json` unless
+  `PIMLO_LMSTUDIO_UNLOAD_UNKNOWN=1`. It polls the list every 60 s (`service.MODELS_POLL_S`). A failed
+  load logs `models_load_failed` and play continues on LM Studio's just-in-time load. Why: a JIT load
+  unloads the previously JIT-loaded model, so every escalation swapped the two models (next slow turn
+  32-35 s instead of 7.7 s), and JIT picks its own GPU offload (Ornith got 12 layers: 40 tok/s against
+  76 with all layers).
+- **GPU offload and context on aspen:** the load API has no offload field (HTTP 400
+  `unrecognized_keys`), so full offload comes only from the per-model default config files on aspen
+  (`deploy/aspen/README.md`). LM Studio runs 4 parallel slots sharing one KV cache, so a model's context
+  is the total over concurrent requests: Ornith at 8192 failed whenever a second request arrived
+  during a 5.8k-token turn; 16384 holds two. Check offload with llama-server's `--n-gpu-layers`, and
+  never print its full command line (it has `--api-key`).
+- **LM Studio logs** every request with the screenshot inline (~100 MB/day); pruned after 7 days by
+  `deploy/aspen/com.bcraig.lmstudio-log-cleanup.plist`. LM Studio logs no line for a JIT unload.
+- **Remote models:** a profile with `provider` and `price` is remote (`model_profiles.is_remote`): it is
+  never loaded on LM Studio, and the key is read on each call from the variable `api_key_env` names
+  (environment, then `~/.config/pimlo/secrets.env`) and never logged or shown. The examples send
+  `provider: {require_parameters: true}` so OpenRouter routes only to providers that honour
+  `response_format`. `"strict_schema": true` sends the strict schema form (`slow_brain._strict`:
+  every key required, optional ones nullable); OpenAI needs it and Anthropic refuses it ("compiled
+  grammar is too large"), so it is per profile. Every parser reads null as absent
+  (`slow_brain._drop_nulls`). A reply with text after its first JSON object uses that object and the
+  turn gets a problem line (`PlanResult.trailing_text`). HTTP errors show OpenRouter's
+  `error.metadata.raw`, key redacted. Anthropic models cache only with `system_cache_control`. GPT-6
+  Luna is not working yet; Haiku 5.5 is (`docs/measurements/2026-11-frontier-fixes.md`).
+- **Spend** (`src/pimlo/spend.py`, `<data_dir>/spend.json`): a call that fails before the provider
+  reports usage is not counted, and a turn already running when the cap is reached still finishes, so
+  the provider's dashboard is the authority.
+
+### Machines
+
 - **Local Network privacy (macOS):** a detached or launchd-started Homebrew Python on apple gets
-  `[Errno 65] No route to host` to LAN addresses. Apple's `/usr/bin/curl` is exempt, so testing
-  with curl lies. Use aspen's Tailscale address, or a root LaunchDaemon (exempt).
-- **stable-retro:** the PyPI wheel has no Game Boy core (pinned source build). The pinned build has
-  cores for Game Boy/Color, NES, SNES, Genesis/Master System/Game Gear, 32X, GBA, Atari 2600, PC
-  Engine, Saturn and DS on hyperion and apple. A game is supported when its system has a core
-  (`emulator.core_system`), and ROMs are matched by stable-retro's own SHA-1 (`groom_rom`: an iNES
-  header is skipped). Integration folders are found by name in `runs.game_roots()` (pimlo's
-  `games/`, then stable-retro's bundled data); the free Genesis homebrew `Airstriker-Genesis-v0`
-  ships there and is used in tests. There is no console reset that keeps cartridge RAM
-  (`env.reset()` restores the initial state and wipes the save). The bundled `start.state` is
-  gzip-compressed.
-- **Generated integrations** (2026-11-11, genesis-smoke F1): a ROM in the ROM folder that no integration
-  matches by SHA-1 gets a data-only integration from `runs.list_games` (the admin's Runs → Rescan and the
-  bot's `find_game` both go through it) in `<data_dir>/integrations/<Name>-<System>-v0/`: `rom.sha` plus
-  `data.json` `{"info": {}}`, `metadata.json` `{}` and `scenario.json` `{"reward": {}, "done": {}}`; no
-  state, labels or probe, so the game boots from power-on. The console comes from the file extension
-  (`emulator.rom_extensions`: stable-retro's `EMU_EXTENSIONS` narrowed to systems with a core). `<Name>` is
-  the file name with bracketed tags dropped and words joined ("Phantasy Star II (USA, Europe) (Rev A).md"
-  → `PhantasyStarII`); it is only the admin's game id and never reaches the model. A run's game id is looked up exactly, else ignoring case (`runs.match_game`, used by `find_game` and the service's run checks): the hand-made Phantasy Star II folder (`src/pimlo/games/phantasy_star_ii/`, PR #56) was deleted 2026-11-11, its runs on apple name `PhantasyStarII-Genesis-v0`, and the integration generated from `phantasy_star_ii.md` is `PhantasyStarIi-Genesis-v0`. No run file records a ROM hash, and run files are never rewritten. An integration in
-  `src/pimlo/games/` or stable-retro's data with the same hash always wins: the generated root is searched
-  last and no folder is written for a known hash. An id already taken by a different ROM, ignoring case (macOS
-  folder names ignore it), gets the first 7 hash digits appended; names are cut at 64 characters; copies of
-  one ROM give one integration. A ROM whose folder cannot be written (read-only or full data dir) is refused;
-  it never hides the other games. Refused, with a reason from
-  `runs.make_integrations` (not shown in the admin yet): extensions with no core here, including `.bin`
-  (several consoles share it: rename the file to its console's extension), and archives (`.zip`, `.7z`,
-  ...: never unpacked; extract the ROM yourself). Tests point `runs.generated_root` at a temp dir (autouse
-  fixture in `tests/conftest.py`).
-- **Laya:** the ANE bundle has a 96-token budget per call; the client raises `LayaBudgetError` on
-  truncation. Batched yes/no per option works (18–19/20); multiple-choice styles are near chance.
-  The bot's fast question needs ≥ 2 non-empty options and at least one `{named_byte}` slot.
-- **Notebook cap (6000 chars):** routines (max 8) and named bytes (max 24) are bounded because
-  `enforce_cap` can only delete beliefs/lessons/places; unbounded routines once wiped every lesson.
-  - **Eviction:** it protects the 5 newest entries, then drops the lowest votes and least recently
-    confirmed first. Evicting by `(votes, created)` killed every new 2-vote entry at once.
-  - **Votes** are capped at 20, so superstitions can be voted out.
-  - **Stuck escalations halve votes** (owner-approved 2026-11-09): on an escalation for being
-    stuck, every entry except the 5 newest keeps half its votes (rounded down, at least 1); entries
-    that still work are voted back up. Without it, near-copies of one false lesson held 20 votes
-    each for hours and the bot stayed in a dead end (`docs/measurements/2026-11-stuck-analysis.md`).
-    Halving acts at most once per 100 turns (`notebook.HALVE_EVERY`, 2026-11-10): it ran 15.6 times
-    an hour and kept every entry at 1 vote (`docs/measurements/2026-11-notebook-health.md`).
-    With the run setting `halve_keeps_start` (default off, 2026-11-10) halving never lowers an entry
-    below its starting 2 votes: in the 9B facts bench 17 halvings lowered 64 entries, nearly all from
-    2 to 1 vote, and 50 of the run's 161 removals were entries a halving had left one -1 from deletion
-    (`docs/measurements/2026-11-notebook-wipe.md`).
-  - **At most 2 adds per turn.**
-  - **Dedupe** needs word Jaccard ≥ 0.75 and no button or number in the difference ("Press A…" and
-    "Press B…" are different facts). A duplicate add is rejected and is **not** a vote: re-adding a
-    superstition every time the bot repeated it kept false beliefs at 20 votes.
-  - **Topic dedupe** (owner-approved 2026-11-09): an add whose character-trigram cosine with an
-    entry of the same kind is ≥ 0.45 is refused ("same topic as l7"), with no button or number
-    exception; the bot must edit that entry instead. Rewordings of one lesson (19 of 25 live
-    entries) shared too few whole words for the word dedupe (`docs/measurements/2026-11-memory-tools-2.md`).
-  - **Entry hygiene** (2026-11-10): add, edit and merge strip a copied render prefix ("p6 [2] ")
-    with a note, and refuse a one-word text ("p2_cabinet_x_minus_1_y_plus_0") and thinking aloud
-    in text or evidence: a "?" outside quotes, a sentence starting with "wait" plus punctuation
-    ("Wait —", "Wait,"; not "Wait, then" or "wait 30 frames"), "let me", "maybe I should". The brief
-    states the rule (owner rule 2). There is no length cap: 140 characters would have refused 33-46%
-    of real adds. Prefix echoes were 9-15% of adds overnight
-    (`docs/measurements/2026-11-evidence-over-belief.md`).
-- **Stuck line and notebook wipes** (2026-11-10): the stuck line used to say "The goal and notebook
-  entries you followed in your recent turns got you here: vote them down or forget them." The escalation
-  model, called in on exactly those turns, applied it to the whole notebook: 16 -1 votes on turn 946 and 7
-  and 9 forgets on turns 1385 and 1539 of the 9B facts bench, 7 such turns in 4 runs. With 64% of entries
-  at 1 vote, a -1 is a delete. The default text now scopes the audit to the one or two entries the bot
-  relied on and says one -1 deletes an entry at [1]. The run setting `show_removed` (default off) lists the
-  last 5 removed entries under the notebook, outside the 6000-char cap. Not a harness bug: a replay of
-  every archived answer reproduced each removal (`docs/measurements/2026-11-notebook-wipe.md`,
-  `notebook_wipe.py`).
-- **Frame bus:** never truncate `frame.bin` while a reader has it mapped (SIGBUS). The writer only
-  grows the file and zeroes the header.
-- **Turn screenshot settle:** every turn waits until the press queue has been empty for
-  `Platform.settle_frames` (0.5 s; 30 frames at 59.73 fps), whatever started it (stuck flag, timer,
-  operator, hand-back); only while the notebook holds a fast question do those triggers skip it.
-  Games take 5-25 frames to show a press, so a screenshot taken at once showed the pre-press screen
-  and the bot saw each menu toggle a turn late. Waiting until the screen stops changing instead would
-  fire before the press shows.
-- **Repeat presses** (`Platform.repeat_settle`, 0.26 s; 16 frames at 59.73 fps): each repetition
-  waits at least that many idle frames before the exact frame check, whatever its own wait. Checked
-  at once, a step still animating hid 119 of 122 walls; with the settle, indoors caught every wall and
-  outdoors 165 of 260 (animated tiles; a miss only costs time). The press is logged once (stuck flag
-  counts it as one press; the affordance key is the plain label). Exact equality never gave a false
-  stop in 222 moves (`docs/measurements/2026-11-move-and-see.md`). On a game that animates everywhere
-  the screen never repeats exactly, so repeats run to their limit (at most 16).
-- **Press outcomes** (2026-11-11, run setting `press_outcomes`, default off pending review): the game thread
-  (`GameLoop.outcome_log`) records for every press whether the screen changed over it: exact pixel equality, the
-  same comparison as the turn-level "screen changed" (an exact hash), between the frame just before the press's first
-  frame and the frame just before the next press's first frame, or, after the last press, once the queue has been
-  idle for `Platform.repeat_settle` frames (0.26 s). A repeated press counts as one press. It copies one frame per
-  press and adds no settle time. Each `submit` returns a batch id; at the next turn start the bot keeps the entries
-  of the previous turn's batch and uses them only when there is one per press (else null). Why: in the Phantasy Star
-  II bench the model only knew whether the screen changed over a whole turn and credited the wrong press ("START
-  for C,Y", a text box it believed never closed; `docs/measurements/2026-11-ps2-bench.md`). Limit: a press with a
-  short wait can show its effect during the next press, which is then marked "changed"; the brief sentence says so.
-- **Stuck flag progress and goal age** (owner-approved 2026-11-09): progress is a turn screen not
-  seen before by fingerprint (`screens.py`: difference hash, same screen within 4 bits, kept in
-  `runs/<id>/screens.json`), or a change in a named byte. A near-blank fingerprint (at most 4 bits
-  set) matches only an identical one (`screens.nearest`, also used by action memory): fades,
-  letterboxes and screens with no left-to-right brightness rise all hash near 0, and the live run's
-  bucket 0 had absorbed 777 of 2,748 visits (2026-11-10). An exact hash of every frame counted
-  6,393 "new" screens in 58 minutes while the bot walked ground it knew, so the flag rarely
-  tripped. The exact hash still drives the "screen changed" yes/no. Every 200 turns under one goal
-  topic also count as a trip (reason `goal`); a reworded goal (char-trigram cosine >= 0.45, the
-  notebook's topic test) is the same topic, so rewording no longer restarts the count (2026-11-10).
-- **Stale goal** (added 2026-11-10 under the owner's overnight mandate; per-run switch
-  `goal_staleness`, default on, pending review): `StuckFlag` counts stuck trips and turns under the
-  current goal topic (`goal_trips`, `goal_age`). From 3 trips on, every turn states only a fact:
-  `Your goal "…" has been the same for N turns, and you have been stuck M times under it.` The
-  prompt no longer advises a change of goal. Live fixation stretches reached 3 trips at turn
-  35-126; productive goals at 93-200. The counters live in memory, so a restart resets them.
+  `[Errno 65] No route to host` to LAN addresses. Apple's `/usr/bin/curl` is exempt, so testing with
+  curl lies. Use aspen's Tailscale address, or a root LaunchDaemon (exempt).
+- **macOS privacy (TCC) on external drives:** the first time a launchd-started process touches a
+  removable volume (`/Volumes/Data`), macOS shows a consent dialog on apple's screen and holds the file
+  call until someone answers. The grant is attributed to the responsible binary
+  (`/opt/homebrew/Cellar/uv/<version>/bin/uv`), so a `brew upgrade uv` asks again; ssh sessions are
+  exempt, so testing over ssh lies. The history archive therefore writes on its own thread: a held
+  call becomes one `history_failed` ("stalled"), never a hung turn. Check with `log show --predicate
+  'subsystem == "com.apple.TCC"' --last 30m`.
+- **Worktree subagents** can't write files outside their worktree; have them return reports inline.
+
+### Emulator, games and the Platform
+
+- **stable-retro:** the PyPI wheel has no Game Boy core, so it is built from a pinned source commit.
+  The build has cores for Game Boy/Color, NES, SNES, Genesis/Master System/Game Gear, 32X, GBA, Atari
+  2600, PC Engine, Saturn and DS. A game is supported when its system has a core
+  (`emulator.core_system`); ROMs match by stable-retro's SHA-1 (an iNES header is skipped).
+  Integration folders are found in `runs.game_roots()`: pimlo's `src/pimlo/games/`, then stable-retro's
+  bundled data, then generated ones. The bundled free Genesis homebrew `Airstriker-Genesis-v0` is used
+  in tests. There is no console reset that keeps cartridge RAM (`env.reset()` wipes the save), so the
+  admin's Reset logs `command_failed`. The bundled `start.state` is gzip-compressed.
+- **Generated integrations** (`runs.make_integrations`, via `runs.list_games`): a ROM no integration
+  matches by SHA-1 gets a data-only folder `<data_dir>/integrations/<Name>-<System>-v0/` (`rom.sha`,
+  `data.json` `{"info": {}}`, `metadata.json` `{}`, `scenario.json` `{"reward": {}, "done": {}}`; no
+  state, labels or probe, so it boots from power-on). The console comes from the extension
+  (`emulator.rom_extensions`). `<Name>` is the file name with bracketed tags dropped and words joined;
+  it is only the admin's game id and never reaches the model. An id taken by a different ROM
+  (ignoring case) gets 7 hash digits appended; names are cut at 64 characters. A known hash always
+  wins. Refused with a reason: extensions with no core here, including `.bin` (several consoles share
+  it: rename the file), archives (never unpacked), and ROMs whose folder cannot be written. Tests point
+  `runs.generated_root` at a temp dir (autouse fixture in `tests/conftest.py`).
+- **Game ids match ignoring case** (`runs.match_game`, used by `find_game` and the service's run
+  checks): Phantasy Star II runs on apple name `PhantasyStarII-Genesis-v0` (the hand-made folder,
+  deleted 2026-11-11), while the integration generated from `phantasy_star_ii.md` is
+  `PhantasyStarIi-Genesis-v0`. Run files record no ROM hash and are never rewritten.
+- **Hex addresses:** the brief never shows a concrete address, only the placeholder `{hex_address}`
+  (one X per hex digit): a concrete example once leaked into the bot's world model as an object name.
+  `notebook.parse_address` accepts hex with or without `0x`; Python's `int(s, 0)` rejects bare hex,
+  which once silently broke every memory read and `name` op.
+- **Screenshot scale** (`screen.scale_for`): the integer scale whose area is nearest 480×432, at most
+  ×3 (160×144 → ×3, 320×224 → ×2). A fixed ×3 made a 320×224 screen about 630 image tokens against 210;
+  an integer scale keeps game pixels square and the grid on pixel edges
+  (`docs/measurements/2026-11-genesis-fixes.md`).
+- **Memory-diff floods** (`memory.format_changes`): up to 80 changed bytes
+  (`slow_brain.MEMORY_LIST_CAP`) are listed one per line. Past 80 the prompt gives the count, the 3
+  largest blocks (8 or more changed bytes, gaps of at most 2) as ranges, and the 40 most isolated other
+  bytes. A scene change on a 320×224 game changed 7,117 bytes and the old list showed only graphics data.
+- **Archived frames** keep every game pixel up to 640×480 (`history.MAX_THUMB_W/H`).
+
+### Turns and presses
+
+- **Turn screenshot settle:** every turn waits until the press queue has been idle for
+  `Platform.settle_frames` (0.5 s), whatever started it; only while the notebook holds a fast question
+  do triggers skip it. Games take 5-25 frames to show a press, so a screenshot taken at once showed the
+  pre-press screen. Waiting until the screen stops changing instead would fire before the press shows.
+- **Repeat presses** (`Platform.repeat_settle`, 0.26 s): each repetition waits at least that many idle
+  frames before an exact frame check, and stops at the first unchanged repetition or at 16
+  (`buttons.REPEAT_MAX`). Checked at once, a step still animating hid 119 of 122 walls. The press is
+  logged once (the stuck flag counts one press; the affordance key is the plain label). On a game that
+  animates everywhere the screen never repeats exactly, so repeats run to their limit
+  (`docs/measurements/2026-11-move-and-see.md`).
+- **Press outcomes:** the game thread (`GameLoop.outcome_log`) records per press whether the screen
+  changed (exact pixel equality between the frame before the press and the frame before the next
+  press, or after the last press once the queue has been idle for `repeat_settle`). Each `submit`
+  returns a batch id; the next turn start uses the previous batch only when it has one entry per press.
+  Limit: a press with a short wait can show its effect during the next press, which is then marked
+  changed. The A/B showed no visible effect on play
+  (`docs/measurements/2026-11-press-outcomes-bench.md`).
+- **Commands during shutdown:** after SIGTERM or a run switch the old process answers the admin port
+  for several seconds while its bot no longer ticks, so `/status` answering does not mean the new
+  process is up. A command queued before the stop is applied on the way out; one sent after gets 503
+  and `/status` says `"stopping": true`. Before this, such commands returned `{"ok": true}` and were
+  lost.
+- **A pause survives a restart:** pausing writes the empty marker `runs/<id>/paused`, resuming deletes
+  it, and a bot that starts with it present starts paused and logs `paused`. A turn in flight at pause
+  is discarded (`turn_discarded`) and archived as soon as it finishes.
+
+### Stuck flag and memory aids
+
+- **Screen memory and stuck progress** (`screens.py`, `runs/<id>/screens.json`): progress is a turn
+  screen not seen before by 64-bit difference-hash fingerprint (same screen within 4 bits) or a change
+  in a named byte. A near-blank fingerprint (at most 4 bits set) matches only an identical one
+  (`screens.nearest`): fades and letterboxes all hash near 0, and one bucket once absorbed 777 of 2,748
+  visits. An exact hash of every frame counted 6,393 "new" screens in 58 minutes of known ground, so the
+  flag rarely tripped; the exact hash still drives the "screen changed" yes/no.
+- **Escalation and goal age** (`stuck.py`): two trips without progress in between escalate. Every 200
+  turns under one goal topic count as a trip; a reworded goal (char-trigram cosine ≥ 0.45, the
+  notebook's topic test) is the same topic.
+- **Stale goal** (`goal_staleness`): from 3 trips under one goal topic every turn states only a fact,
+  `Your goal "…" has been the same for N turns, and you have been stuck M times under it.`; the line
+  gives no advice. Live fixation stretches reached 3 trips at turn 35-126, productive goals at 93-200. The
+  counters live in memory, so a restart resets them.
+- **Stuck line scope:** it once said "The goal and notebook entries you followed in your recent turns
+  got you here: vote them down or forget them", and the escalation model, called in on exactly those
+  turns, applied it to the whole notebook (16 -1 votes in one turn; with 64% of entries at 1 vote a -1
+  is a delete). The text now scopes the audit to the one or two entries the bot relied on and says one
+  -1 deletes an entry at [1] (`prompts.py` `turn_stuck`; `docs/measurements/2026-11-notebook-wipe.md`).
 - **Action memory** (`affordances.py`, `runs/<id>/affordances.json`): at each turn start the bot
-  credits the presses that ran since the previous turn start (all sources) to the previous turn's
-  screen. "Nothing changed" uses the exact pixel hash, not the fingerprint: 38% of same-fingerprint
-  turns still changed pixels (`docs/measurements/2026-11-affordances.md`). Per press is not
-  possible: only turn-start screens are settled. While the fast loop runs, turns don't wait for a
-  settle, so a few fast presses can be credited to the next turn.
-- **Affordance untried list counts presses alone** (always on; a correctness fix): a button counts
-  as tried on a screen only when some recorded press set held that button alone. Before, any press
-  set counted all its buttons as tried. In night-bench ARM3's stuck menu the affordance line showed
-  "UP then SELECT → same screen, something changed 28×" (UP moved the cursor) next to "SELECT →
-  nothing changed 70×", so SELECT read as tried and useful. The file format and key scheme are
-  unchanged.
-- **Game facts** (`game_facts.py`; the game's probe result key `facts` is a list of typed records): the
-  probe runs every 8 frames on the game thread and the progress collector keeps the latest valid
-  result's facts and (area id, x, y); a turn shows them as they were at most 7 frames before its
-  screenshot (after the 30-frame settle nothing has moved). Record shapes: `location` {area, name?, x,
-  y}; `player_marker` {col, row, facing?}; `entities` {entities: [{id, name?, stats: [{name?, value,
-  max?}]}]}; `counters` {counters: [{name, value}]}. Role-playing concepts are data, not product words:
-  Pokémon Red supplies its party as entities with "level" and "HP" stats, and money, badges and "in
-  battle" (0 or 1) as counters; `tests/test_no_game_knowledge.py` bans party, creature, level, HP and
-  battle in product text. The probe never supplies sentences: `game_facts.py` writes every word the
-  model sees. Names the game supplies (area, entity, stat and counter names) appear only while
-  `facts_names` is on; otherwise they are neutral ids ("area 38", "entity 4 (stat 1: 5, stat 2:
-  20/20)", "counter 1"). A game with no plug-in gets no facts block and no errors. An invalid probe (game not
-  started) or a probe disabled by an error shows no facts. A fact whose key has no `facts_<key>` run
-  setting is never shown: a new fact needs an entry in `run_settings.DEFAULTS` and a switch in
-  `admin_static/app.js`, in its `RUN_SETTINGS` list, with a `group` (the Experiment page section it
-  appears under) and a `def` (its default, the same as in DEFAULTS). The dwell line ("Time in this area") is product code computed from the
-  plug-in's area id: it counts turns since the area id last changed and the positions over the last 200
-  of them; it lives in memory, so a restart starts it again, and with no plug-in it is left out. The
-  player marker reads the player sprite's screen position and is left out while the sprite is not drawn
-  (image index 0xFF, e.g. under the save menu) or in battle. Facts never feed the stuck flag, action
-  memory or anything else. Measurements: `docs/measurements/2026-11-game-facts.md`.
-- **Stream journey thumbnails:** the streamer keeps a small picture of the game frame each time a
-  `turn_start` says `screen_new` (the screen was never seen before). `EventFollower.poll` takes the
-  frame from the frame bus (`frame.bin`, the file the game writes each frame into and the streamer
-  reads) and does this only when that event is less than 10 s old, so a `screen_new` replayed from an
-  old events file at startup is never paired with today's frame. A picture is kept only when its
-  fingerprint (`screens.py`) has more than 4 bits set and differs from every kept one in at least 20
-  bits. Files are `runs/<id>/journey/NNNNNN.png` (frames larger than 320×288 are shrunk) plus
-  `index.json`, both written atomically. At most 128 are kept: past that, every second one is dropped,
-  and the newest always stays. The strip shows 7 spread evenly, newest marked NEW. Errors never raise:
-  the stream must keep running.
-- **Operator toast:** operator messages and pimlo's replies show as a lower third over the journey
-  strip. One shows at a time. Each starts when it arrives or when the previous one ends, whichever is
-  later, and disappears `TOAST_S` (30 s, `overlay.py`) after its last update (its arrival, or its
-  reply if that came later). Later ones queue behind it, shown as "+N waiting". A reply attaches to
-  every unanswered message sent before it. The toast never moves other content.
-- **Stream audio:** the game loop writes samples to `runs/<id>/audio.bin`; the streamer is the
-  clock and writes exactly rate/fps samples per video frame through a writer thread (one thread
-  writing both ffmpeg pipes can deadlock).
+  credits the presses since the previous turn start (all sources) to the previous turn's screen.
+  "Nothing changed" uses the exact pixel hash, not the fingerprint: 38% of same-fingerprint turns still
+  changed pixels. Per press is not possible: only turn-start screens are settled. While the fast loop
+  runs, a few fast presses can be credited to the next turn. A button counts as tried on a screen only
+  when some press set held it alone; before, "UP then SELECT" made SELECT read as tried and useful.
+- **Movement summary** (`motion.py`): phase correlation between every 4th changed frame, no window.
+  1 px shifts read as zero, and a Hann window weighted the screen centre where a still player sprite
+  sits. A blank frame between comparisons or a correlation peak below 0.1 counts as "the screen
+  changed completely" (`docs/measurements/2026-11-dead-reckoning.md`).
+
+### Notebook
+
+- **Cap 6000 chars:** routines (max 8) and named bytes (max 24) are bounded because `enforce_cap` can
+  only delete beliefs, lessons and places; unbounded routines once wiped every lesson. Eviction
+  protects the 5 newest, then drops the lowest votes and least recently confirmed first (evicting by
+  `(votes, created)` killed every new 2-vote entry at once).
+- **Votes** are capped at 20, so superstitions can be voted out. At most 2 adds per turn.
+- **Stuck escalations halve votes:** every entry except the 5 newest keeps half its votes (rounded
+  down, at least 1; with `halve_keeps_start` never lowered below 2, and an entry at 1 stays at 1), at most once per 100 turns
+  (`notebook.HALVE_EVERY`). Without halving, near-copies of one false lesson held 20 votes for hours;
+  halving on every escalation ran 15.6 times an hour and kept every entry at 1 vote
+  (`docs/measurements/2026-11-stuck-analysis.md`, `2026-11-notebook-health.md`).
+- **Dedupe:** an add needs word Jaccard < 0.75 with every entry of its kind, unless a button or number differs
+  ("Press A…" and "Press B…" are different facts). A duplicate add is refused and is **not** a vote:
+  re-adding a superstition each time kept false beliefs at 20 votes. **Topic dedupe:** an add whose
+  char-trigram cosine with an entry of the same kind is ≥ 0.45 is refused ("same topic as l7"), with
+  no exception; the bot must edit that entry (`docs/measurements/2026-11-memory-tools-2.md`).
+- **Entry hygiene:** add, edit and merge strip a copied render prefix ("p6 [2] ") with a note, and
+  refuse a one-word text and thinking aloud ("?" outside quotes, a sentence starting "wait" plus
+  punctuation, "let me", "maybe I should"). There is no length cap: 140 characters would have refused
+  a third of real adds (`docs/measurements/2026-11-evidence-over-belief.md`).
+- **Laya** (fast layer): the ANE bundle has a 96-token budget per call and `laya_client` raises
+  `LayaBudgetError` on truncation. Batched yes/no per option works (18–19/20); multiple-choice styles
+  are near chance. A fast question needs ≥ 2 non-empty options and at least one `{named_byte}` slot.
+
+### Game facts
+
+- `game_facts.py` writes every word; the game's probe (`probe` key `facts`, typed records) never
+  supplies sentences. Record shapes: `location` {area, name?, x, y}; `player_marker` {col, row,
+  facing?}; `entities` {entities: [{id, name?, stats: [{name?, value, max?}]}]}; `counters`
+  {counters: [{name, value}]}. Genre concepts are data: Pokémon Red supplies its party as entities with
+  "level" and "HP" stats and money, badges and "in battle" as counters, while
+  `tests/test_no_game_knowledge.py` bans those words in product text. Names show only with
+  `facts_names`; otherwise neutral ids ("area 38", "entity 4 (stat 1: 5, stat 2: 20/20)", "counter 1").
+- The probe runs on the bot thread at most every 8 frames (`progress.PROBE_EVERY_FRAMES`); a turn
+  shows facts at most 7 frames old. A game with no plug-in, an invalid probe or a probe disabled by an
+  error shows no block. A fact key without a `facts_<key>` run setting is never shown. The dwell line
+  (`facts_dwell`) is product code over the area id (turns since it changed, positions over the last
+  200), in memory only. The player marker is left out while the sprite is not drawn or in battle.
+  Facts never feed the stuck flag, action memory or anything else
+  (`docs/measurements/2026-11-game-facts.md`).
+
+### Stream
+
+- **Frame bus:** never truncate `frame.bin` while a reader has it mapped (SIGBUS). The writer keeps
+  it at one fixed size and only zeroes the header.
+- **Audio:** the game loop writes samples to `runs/<id>/audio.bin`; the streamer is the clock and
+  writes rate/fps samples per video frame (cumulative rounding) through a writer thread: one thread
+  writing both ffmpeg pipes can deadlock.
 - **Child processes:** the streamer exits when its parent changes (otherwise an orphan keeps the
-  Twitch connection and the next ffmpeg exits 251 — Twitch allows one connection per key). The
-  service waits 12 s before SIGKILL so the streamer can reap ffmpeg first.
+  Twitch connection and the next ffmpeg exits 251: Twitch allows one connection per key). The service
+  waits 12 s before SIGKILL so the streamer can reap ffmpeg first.
 - **Threads at exit:** turns run on daemon threads and the planner deadline timer is a daemon;
   non-daemon threads held the process open for up to 180 s.
-- **Commands during shutdown** (2026-11-11): after SIGTERM or a run switch the old process keeps answering the admin port for several seconds (final snapshot, then up to 12 s for the streamer) while its bot no longer ticks, so `/status` answering does not mean the new process is up. A `POST /command` accepted then was lost (`{"ok": true}`, no `command` event, no effect). Now a command queued before the bot stopped is applied on the way out (a pause still writes its marker), one sent after gets HTTP 503 with the reason, and `/status` says `"stopping": true`.
-- **LM Studio model residency** (2026-11-10): pimlo loads and unloads the slow and escalation models itself
-  through LM Studio's REST API (`src/pimlo/lmstudio.py`: `GET /api/v1/models`, `POST /api/v1/models/load`,
-  `POST /api/v1/models/unload`). At startup (before the first turn) and on every `set_models`, it loads each
-  role's model that is not loaded yet, with the context length from its profile in
-  `src/pimlo/model_profiles/` (Bonsai 9B 32768, 27B 65536, gemma 16384, Ornith 16384, qwen3.8-27b and its community merge 16384), then unloads the models
-  it loaded that no role uses. A switch loads the new model first, hands it to the bot, waits for a running
-  turn to finish, and only then unloads the old one. It never loads a model that already has an instance (a
-  second load makes a duplicate instance named `<id>:2`), and never reloads a loaded model whose context
-  differs from its profile. It unloads only instances it loaded itself, recorded in
-  `<data_dir>/lmstudio_loaded.json` (apple: `~/.local/share/pimlo/lmstudio_loaded.json`), unless the
-  environment variable `PIMLO_LMSTUDIO_UNLOAD_UNKNOWN=1` is set (default off), which lets it unload any model
-  no role uses. A failed load logs `models_load_failed`; the bot keeps playing, and LM Studio loads the model
-  "just in time" (JIT) on the first request, the old path, whose latency shows. Every 60 s pimlo reads the
-  model list and logs `models_loaded` when the set of loaded instances changed. The load API has no
-  GPU-offload field (HTTP 400 `unrecognized_keys` for any unknown key), so full offload still comes only from
-  the per-model default config files on aspen; whether a REST load honours their `offloadRatio` is not verified.
-  Why: a JIT load unloads the previously JIT-loaded model (`unloadPreviousJITModelOnLoad`, on). With the slow
-  and escalation models both JIT-loaded, each escalation unloaded one and reloaded the other (next slow turn
-  32-35 s instead of 7.7 s), and a JIT load picks its own GPU offload (how is not known): Ornith got 12 GPU
-  layers while both Bonsai models were resident (40 tok/s, 7.6 s median turn) and all layers when loaded
-  explicitly with `--gpu max` next to gemma (76 tok/s, 2.6 s). The manual `lms load` commands in
-  `deploy/aspen/README.md` are now a fallback; the per-model default configs on aspen stay, because they are
-  the only source of full GPU offload. Check with `lms ps` (an explicit load shows no TTL) and llama-server's
-  `--n-gpu-layers` after a load (never print its full command line: it has `--api-key`). LM Studio logs no
-  line for a JIT unload. aspen's memory pressure and swap alert through `deploy/aspen/aspen-memwatch.sh`
-  (`docs/measurements/2026-11-aspen-memory.md`). LM Studio runs every model with 4 parallel slots sharing one KV cache (llama-server `--kv-unified`), so a model's context is the total over all requests running on it at once: Ornith at 8192 failed both requests whenever a second one arrived during a 5.8k-token turn ("Context size has been exceeded", 2026-11-10); the load API has no parallel field, so the fix is context (16384 holds two turns).
-- **LM Studio logs** every request with the screenshot inline (~100 MB/day); pruned after 7 days by
-  `deploy/aspen/com.bcraig.lmstudio-log-cleanup.plist`.
-- **Movement summary** (`motion.py`): phase correlation between every 4th changed frame, no window. The game scrolls 1 px per frame and 1 px shifts read as zero, and a Hann window weighted the screen centre where a still player sprite sits (both read most movement as zero). A blank frame between comparisons or a correlation peak below 0.1 counts as "the screen changed completely". Accuracy and limits: docs/measurements/2026-11-dead-reckoning.md.
-- **Worktree subagents** can't write files outside their worktree; have them return reports inline.
-- **Hex addresses:** the brief shows addresses only as the placeholder `{hex_address}`, one X per hex digit of `Platform.address_digits` (`XXXX` for 16-bit addresses) — a concrete example, `C0F3`, leaked into the bot's world model as an object name ("robot at C0F3", 2026-11-10); `parse_address` must accept hex with or
-  without `0x`. Python's `int(s, 0)` rejects bare hex, which silently broke every memory read and
-  `name` op until it was fixed.
-- **Runs:** each run's data lives in `~/.local/share/pimlo/runs/<id>/`; `runs/current` names the
-  playing run. Switching exits the service with code 4 and the watchdog restarts into the new run.
-  - If the current run's game isn't playable (missing ROM) or the pointer is broken, startup falls
-    back to the newest playable run. Never let it crash-loop.
-  - The run that is playing can't be archived.
-  - **A pause survives a restart** (2026-11-11): pausing writes the empty marker `runs/<id>/paused` and resuming deletes it; a bot that starts with the marker present starts paused and logs `paused` again after `start`/`resume`. Before, the pause lived only in memory and a deploy restart during a pause played 72 turns until someone pressed Resume. A turn in flight at pause is discarded (and archived) as soon as it finishes, still paused, so `/status` `turn_in_flight` goes false then; before, it stayed true until the resume.
-  - Per-run switches live in `runs/<id>/settings.json`. There are eighteen: `memory_diffs` (default
-    on: the turn prompt lists the memory bytes that changed) and `affordances` (default on: the
-    turn prompt shows the "On this screen before" line; when off, the brief's sentences about it
-    are removed too, `brief.AFFORDANCE_TEXT`; recording continues while it is off),
-    `goal_staleness` (default on: the stale-goal line), `repeat_presses` (default on: a press may
-    carry `repeat`; see the repeat-presses gotcha), `movement_summary` (default off: the movement
-    line; see the movement-summary gotcha), `press_outcomes` (default off: in the recent turns each press is marked "(changed)" or "(no change)", and the brief documents it in one sentence, `brief.PRESS_OUTCOMES_TEXT`; see the press-outcomes gotcha), `thinking` (default off: the model reasons before it answers; the request sends reasoning on and the reply limit rises from 1024 to `slow_brain.THINKING_MAX_TOKENS`, 4096, because LM Studio counts reasoning tokens against the limit; applies to the slow and the escalation model alike), `before_after` (default off: each turn sends two images, the screen the model saw on its previous finished turn and the current screen, and the closing line is `turn_closing_pair`; the brief's sentence about it is removed while off, `brief.BEFORE_AFTER_TEXT`; the first turn of a process has no earlier screen and sends one image), `button_labels_note` (default off: the brief says button
-    names are only labels), `show_removed` (default off: under the notebook, the turn prompt lists
-    the last 5 entries that left it, newest first, with how and when; the brief's sentence about it
-    is removed while off, `brief.REMOVED_TEXT`), `halve_keeps_start` (default off: a stuck halving
-    never lowers an entry below the 2 votes it started with; see Stuck escalations halve votes),
-    `reflect` (default off: every `notebook.REFLECT_EVERY`, 50, turns is a review turn by the escalation model: the prompt lists all recent turns and closes with `turn_reflect`, the reply schema holds only a thought and notebook operations (`slow_brain.reflect_schema`), and no presses run; the count lives in memory, so a restart starts it again; the brief's sentence about it is removed while off, `brief.REFLECT_TEXT`), and the six game-fact switches `facts_location`, `facts_player_marker`, `facts_entities`,
-    `facts_counters`, `facts_dwell` and `facts_names`, all default off (see the Game
-    facts gotcha). `run_settings.DEFAULTS` is the authoritative list. Saved values win over the
-    defaults, so older runs keep what they saved. A `settings.json` that still holds a deleted key
-    (`forced_explore`, `rules_reminder`, `contradiction_marks`, `affordance_untried_first`,
-    `facts_money`, `facts_badges`, `facts_party`, `facts_battle`) loads fine; the key is dropped and
-    nothing is mapped to the new keys, so the defaults apply. The admin
-    page writes it (`POST /settings`) and every turn reads it, so a flip applies from the next
-    turn; when off, the brief's sentences about the memory list are reworded too
-    (`brief.MEMORY_DIFF_TEXT`).
-- **Operator chat:** messages live in `runs/<id>/operator.jsonl`.
-  - `delivered` marker lines record what has reached the model, so pending messages survive
-    restarts.
-  - Up to 5 messages go out per turn, with 20 pending at most; a message is given up after 3
-    failed turns.
-  - A small model can invert an instruction: operator turns use the escalation model and must
-    `reply`.
-- `apple.local` doesn't resolve from hyperion; use `apple.local.example.com`.
-- **History archive:** `PIMLO_HISTORY_DIR` (apple: `/Volumes/Data/pimlo/history`, the external SSD) holds
-  `<run id>/` with gzipped old event segments (kept forever) and hourly per-turn records (prompt, raw
-  answer, lossless frame; kept 90 days); unset, it is `runs/<id>/history/`. A path under
-  `/Volumes/<name>/` is used only while that volume is mounted (an unmounted drive leaves a missing
-  or stale plain folder that would put the archive on the internal disk); otherwise archiving is
-  skipped with one `history_failed` and resumes by itself. Records link to turns by time; no event
-  field carries them.
-- **macOS privacy (TCC) on external drives:** the first time a launchd-started process touches a
-  removable volume (`/Volumes/Data`), macOS shows a "Removable Volumes" consent dialog on apple's
-  screen and holds the file call until someone answers it. The PR #22 deploy (2026-11-09 22:13)
-  froze on its first turn this way: `tccd` logged `AUTHREQ_PROMPTING ...
-  kTCCServiceSystemPolicyRemovableVolumes` for pimlo's Python, and the grant is attributed to the
-  responsible binary, `/opt/homebrew/Cellar/uv/<version>/bin/uv`, so a `brew upgrade uv` asks
-  again. ssh sessions are exempt, so testing over ssh lies (like the Local Network gotcha). The
-  archive therefore writes on its own thread: a held call becomes one `history_failed` ("stalled"),
-  never a hung turn. Check with `log show --predicate 'subsystem == "com.apple.TCC"' --last 30m`.
-- **Screenshot scale** (`screen.scale_for`, 2026-11-11): the model's image is the screen at the integer
-  scale nearest the one giving 480×432 (a 160×144 screen at ×3), at most ×3: 160×144 stays ×3, 320×224 is
-  ×2 (640×448). A fixed ×3 made a 320×224 screen 960×672, about 630 image tokens against 210. An integer
-  scale keeps every game pixel square and the grid on pixel edges; the grid is still every `grid_px` game
-  pixels (`docs/measurements/2026-11-genesis-fixes.md`).
-- **Memory-diff floods** (`memory.format_changes`, 2026-11-11): up to 80 changed bytes
-  (`slow_brain.MEMORY_LIST_CAP`) are listed one per line as before. Past 80 the prompt gives the count, the
-  3 largest blocks (8 or more changed bytes, at most 2 unchanged bytes between neighbours) as address
-  ranges, and the 40 most isolated other bytes. Buffers change in blocks and state bytes mostly alone. A
-  scene change on a 320×224 game changed 7,117 bytes, and the old list showed its 80 lowest addresses,
-  all graphics data.
-- **Archived frames** keep every game pixel up to 640×480 (`history.MAX_THUMB_W/H`); the old 256×240 cap
-  stored 320×224 screens at 160×112.
-- **Remote models and spend** (2026-11-11): a profile with `provider` and `price` makes its model remote
-  (`model_profiles.is_remote`). Calls go to the profile's `base_url`; the model is never loaded or unloaded
-  on LM Studio, and `ModelManager` makes no HTTP call when every role is remote. The profile names the
-  key's environment variable (`api_key_env`), never the key: the value is read on each call from the
-  environment, then `~/.config/pimlo/secrets.env`, and is never logged, put in an event or shown in an
-  error. Remote requests send no `reasoning_effort` (the LM Studio thinking gotcha above does not apply);
-  they send the profile's `reasoning_off`/`reasoning_on` fields only. The examples send
-  `provider: {require_parameters: true}` so OpenRouter routes only to providers that honour
-  `response_format`; a provider that rejects the schema shows as "planner returned HTTP 400: <message>".
-  Each call's dollars go to `Spend` (`src/pimlo/spend.py`, `<data_dir>/spend.json`, per UTC day and per
-  run). Before a turn starts, `_tick` logs `budget_paused` and then `paused` (the existing pause marker)
-  when today's total has reached the cap and a role is remote. A turn already running still finishes, so
-  spend can pass the cap by the cost of that turn. A call that fails before the provider reports usage (a
-  timeout, a dropped stream, or a turn cut short by a restart) is not counted at all, so the provider's own
-  dashboard is the authority.
-- **Remote schema, trailing text, provider errors, caching** (2026-11-12): a profile with
-  `"strict_schema": true` gets the strict form of the reply schema (`slow_brain._strict`: every key
-  listed in `required`, optional ones nullable, the fast question's options one field per button) and
-  `json_schema.strict: true`; OpenAI's strict mode refuses the plain schema with HTTP 400, and Anthropic
-  refuses the strict one ("compiled grammar is too large"), so it is per profile, never for every remote
-  model. Every model's parser reads null as absent (`_drop_nulls`). A reply whose first JSON object is
-  followed by more text uses that object and the turn gets "your reply had text after the JSON; it was
-  ignored" (`PlanResult.trailing_text`); nothing else is salvaged. HTTP and stream errors show
-  OpenRouter's `error.metadata.raw` (the provider's real reason; OpenRouter's own message is often only
-  "Provider returned error"), key redacted. `system_cache_control` in a profile puts that
-  `cache_control` on the system prompt: Anthropic models on OpenRouter cache only with an explicit
-  marker (haiku: 5,361 of 6,807 prompt tokens cached, $0.00027 a turn). gpt-6-luna is not working yet:
-  even on OpenAI in strict mode 2 of 4 replies were not fully valid
-  (`docs/measurements/2026-11-frontier-fixes.md`).
+- **Journey thumbnails** (`journey.py`): kept on a `turn_start` with `screen_new` only when that event
+  is under 10 s old, so a replayed old event is never paired with today's frame; a fingerprint with
+  more than 4 bits set and at least 20 bits from every kept one. Files `runs/<id>/journey/NNNNNN.png`
+  plus `index.json`, atomic; at most 128 (then every second one is dropped, the newest stays); the strip
+  shows 7. Errors never raise.
+- **Operator toast:** messages and replies show as a lower third over the journey strip, one at a
+  time, each for `overlay.TOAST_S` (30 s) after its last update; later ones queue as "+N waiting". A
+  reply attaches to every unanswered message sent before it.
+
+### Runs, operator chat and history
+
+- **Runs** live in `<data_dir>/runs/<id>/`; `runs/current` names the playing run. Switching exits
+  the service with code 4 and the watchdog restarts into the new run. If the current run's game isn't
+  playable or the pointer is broken, startup falls back to the newest playable run: never let it
+  crash-loop. The playing run can't be archived.
+- **Operator chat** (`runs/<id>/operator.jsonl`): `delivered` marker lines record what reached the
+  model, so pending messages survive restarts. Up to 5 messages per turn, 20 pending at most; a
+  message is given up after 3 failed turns (counted in memory). A small model can invert an
+  instruction, so operator turns use the escalation model and must `reply`.
+- **History archive** (`PIMLO_HISTORY_DIR`; apple: `/Volumes/Data/pimlo/history`; unset:
+  `runs/<id>/history/`): a path under `/Volumes/<name>/` is used only while that volume is mounted (an
+  unmounted drive leaves a plain folder that would fill the internal disk); otherwise archiving is
+  skipped with one `history_failed` and resumes by itself. Records link to turns by time.
 
 ## Where to look
 
 | Need | Look at |
 |---|---|
-| What the bot sees and may do | `src/pimlo/brief.py`, `slow_brain.py` (`build_prompt`, `SCHEMA`) |
+| What the bot sees and may do | `src/pimlo/brief.py`, `slow_brain.py` (`build_prompt`, `schema`) |
 | Console facts (buttons, fps, screen, memory map, timings) | `src/pimlo/platform.py`, `emulator.py` (`MEMORY_MAPS`, `core_system`) |
-| Every prompt text, overrides, what the model got last | `src/pimlo/prompts.py` (registry; overrides in `<data_dir>/prompts/<id>.txt`, read every turn), `runs/<id>/last_prompt.json` |
+| Model settings, local or remote | `src/pimlo/model_profiles/`, `docs/measurements/2026-11-model-profiles.md` |
+| Every prompt text, overrides, what the model got last | `src/pimlo/prompts.py`, `<data_dir>/prompts/<id>.txt`, `runs/<id>/last_prompt.json` |
 | Why a decision was made | the spec ("Decided by the owner"), plan "Rulings", `tasks/lessons.md` |
 | What's left | `tasks/todo.md` |
-| Live behaviour | apple `~/.local/share/pimlo/runs/<id>/events.jsonl` (`runs/current` names the run), admin `/events` |
+| Live behaviour | apple `~/.local/share/pimlo/runs/<id>/events.jsonl`, admin `/events` |
 | Operator conversation | `runs/<id>/operator.jsonl`, admin `/chat` |
-| What pimlo saw, thought and did at turn N | `uv run python -m pimlo.replay <run_dir> --turn N` (or `--at TIME`, `--list`, `--png out.png`); `docs/measurements/2026-11-run-log.md` |
-| Model performance | `docs/measurements/2026-11-fast-vision.md`, `2026-11-bonsai-*.md` |
-| Whether a change helped play | `docs/measurements/2026-11-memory-tools.md`, `2026-11-operator-chat.md` (method: 16-min windows, screenshots every 2 min) |
-| How far the view moved (movement line) | `src/pimlo/motion.py`, `docs/measurements/2026-11-dead-reckoning.md` |
-| Repetition, stuck trips by cause, 27B use | `docs/measurements/memory_tools.py thoughts`, `2026-11-memory-tools-2.md` |
+| What pimlo saw, thought and did at turn N | `uv run python -m pimlo.replay <run_dir> --turn N` (or `--at TIME`, `--list`, `--png out.png`, `--system`); `docs/measurements/2026-11-run-log.md` |
+| Comparing runs or settings | `uv run python -m pimlo.benchmark report RUN_DIR...`, `docs/measurements/short_bench.py`, `docs/measurements/2026-11-sight-first.md` |
+| Whether a model can see what a press did | `docs/measurements/eye_test.py`, `docs/measurements/2026-11-sight-first.md` |
+| Which local models fit and how fast | `docs/measurements/2026-11-model-scout.md`, `2026-11-pure-ornith-bench.md`, `2026-11-ps2-bench.md`, `2026-11-gemma-bench.md` |
+| Whether a change helped play | `docs/measurements/2026-11-memory-tools.md`, `2026-11-operator-chat.md`, `2026-11-press-outcomes-bench.md` |
+| Repetition, stuck trips by cause | `docs/measurements/memory_tools.py thoughts`, `2026-11-memory-tools-2.md`, `2026-11-stuck-analysis.md` |
 | What each press did on a screen | `src/pimlo/affordances.py`, `runs/<id>/affordances.json`, `docs/measurements/2026-11-affordances.md` |
-| Notebook belief vs screen evidence | `docs/measurements/2026-11-evidence-over-belief.md`, `docs/measurements/evidence_replay.py` |
-| Image scale, repeat presses | `docs/measurements/2026-11-move-and-see.md` |
-| Whether a model can see what a press did; comparing settings over several short runs | `docs/measurements/eye_test.py`, `docs/measurements/short_bench.py`, `docs/measurements/2026-11-sight-first.md` (never bench against the model the live stream is using: they share its context) |
-| Which models aspen keeps loaded, GPU offload, memory alerts | `deploy/aspen/README.md`, `docs/measurements/2026-11-aspen-memory.md`, `src/pimlo/lmstudio.py` (loading), the admin Models card and `models_loaded` events |
+| Notebook health, belief vs evidence | `docs/measurements/2026-11-notebook-wipe.md` (`notebook_wipe.py`), `2026-11-evidence-over-belief.md` (`evidence_replay.py`) |
+| aspen: loaded models, GPU offload, memory alerts | `deploy/aspen/README.md`, `docs/measurements/2026-11-aspen-memory.md`, `src/pimlo/lmstudio.py`, admin Models card, `models_loaded` events |
 | Stream overlay (layout, toast, journey strip) | `src/pimlo/overlay.py`, `src/pimlo/journey.py`, `docs/measurements/2026-11-stream-redesign.md` |
-| Remote models, cost, daily cap | `src/pimlo/model_profiles/` (provider, price), `src/pimlo/planner_client.py`, `src/pimlo/spend.py`, `<data_dir>/spend.json`, docs/measurements/2026-11-frontier-fixes.md (strict schema, caching) |
+| Remote models, cost, daily cap | `src/pimlo/planner_client.py`, `src/pimlo/spend.py`, `<data_dir>/spend.json`, `docs/measurements/2026-11-frontier-fixes.md` |

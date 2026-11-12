@@ -1,5 +1,9 @@
 # pimlo — work tracker
 
+## Docs refresh (2026-11-12)
+- [x] README.md and AGENTS.md audited against main and the owner decisions of 2026-11-10 to 11-12: obsolete entries removed; events contract, run settings and gotchas regrouped; README keeps what pimlo is and how to run it.
+- [ ] **Owner:** approve the owner-rule edits (rules 1, 3, 6, 7 and the merge line) in the docs-refresh PR.
+
 ## Sight-first harness (2026-11-11, owner approved all five)
 Why: the models cannot see what their presses did (one still picture per turn, thinking off, notebook
 rarely written), and every past comparison was one run per arm. New switches are built default off
@@ -24,9 +28,9 @@ Spec: docs/superpowers/specs/2026-11-08-pimlo-emulator-bot-design.md (revision 2
 ## Plans
 - [x] Plan 1 — Foundation (docs/superpowers/plans/2026-11-08-pimlo-plan-1-foundation.md); measurements in docs/measurements/2026-11-plan-1.md
 - [x] Plan 2a — Building blocks + experiments (docs/superpowers/plans/2026-11-09-pimlo-plan-2a-experiments.md). All four experiments no-go: memory naming (1, 1b), Bonsai-written Laya questions (2), 9B screen navigation (3). Owner: keep every rule and **stream the struggle**.
-- [ ] Plan 2b — The live learning loop on these blocks: 9B slow brain (screen-first + memory diffs + notebook, thinking off), 27B when stuck, Laya when a question exists, stuck flag, notebook discipline, crash snapshots incl. notebook. Needs its own threading/frame pacing (planner calls block; apply_press steps up to 180 frames).
-- [ ] Plan 3 — Stream + supervisor (Cockpit overlay process, ffmpeg → Twitch, LaunchDaemon on apple)
-- [ ] Plan 4 — Admin web UI (mockups first)
+- [x] Plan 2b — The live learning loop on these blocks: 9B slow brain (screen-first + memory diffs + notebook, thinking off), 27B when stuck, Laya when a question exists, stuck flag, notebook discipline, crash snapshots incl. notebook. Needs its own threading/frame pacing (planner calls block; apply_press steps up to 180 frames).
+- [x] Plan 3 — Stream + supervisor (Cockpit overlay process, ffmpeg → Twitch, LaunchDaemon on apple)
+- [x] Plan 4 — Admin web UI (mockups first)
 
 ## Open going into Plan 2
 - [x] **Laya question style decided:** batched yes/no per option (18/20 valid moves, ~31 ms, high confidence); multiple-choice styles were near chance. See docs/measurements/2026-11-laya-styles.md and spec section 5.
@@ -68,8 +72,8 @@ Delivered: settings/secrets, read-only emulator adapter with raw memory reads (s
 - [x] Laya idle on stream: the 9B wrote one unusable fast question (empty options, no named bytes) → 281 low-confidence hand-backs. Now rejected with feedback, and the brief has a worked fast-question example (c69b138). Watch whether it names bytes.
 - [x] LM Studio request logs (~100 MB/day, screenshots inline) pruned after 7 days on aspen.
 - [x] Plan 4: runs (create/switch/rename/archive from admin; game catalog from stable-retro + pimlo integrations; legacy run migrated) and memory tooling (edit/merge ops, dedupe-as-vote, vote cap 20, recent turns with `expect`, hex addresses without 0x). See docs/measurements/2026-11-memory-tools.md.
-- [ ] **Owner:** merge PR #5. Consider the 27B as slow brain or earlier escalation (the 9B's reasoning is now the limit).
-- [ ] Other consoles: generalise the button set (`notebook.BUTTONS`) and memory regions (`REGIONS["GameBoy"]`) so non-Game Boy games can be enabled in the catalog.
+- [x] **Owner:** merge PR #5. Consider the 27B as slow brain or earlier escalation (the 9B's reasoning is now the limit).
+- [x] Other consoles: generalise the button set (`notebook.BUTTONS`) and memory regions (`REGIONS["GameBoy"]`) so non-Game Boy games can be enabled in the catalog. Done: buttons, memory map and timings come from `src/pimlo/platform.py` (PRs #46, #49).
 - [x] Game audio on stream: the game loop writes samples to `runs/<id>/audio.bin`; the streamer writes exactly rate/fps samples per video frame through a writer thread. Silent when the file is absent. Test: `test_game_audio_run_is_audible_and_locked_to_video`.
 - [ ] Parked: collapse repeated fast entries in the action log; lessons sub-label; follower loses the old file's tail on rotation; latched turn_now bypasses backoff; flaky test_streamer::test_killed_ffmpeg_is_restarted under load.
 
