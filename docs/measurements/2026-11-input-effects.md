@@ -372,7 +372,7 @@ Phase 2 (switch replay; on apple the call script also takes `--selftest`):
 
     uv run python docs/measurements/input_effects_replay.py build2 --hist $S/hist --events $S/run/events.jsonl \
         --name-recs 84,88,92,96,100,104,110,116 --chain-snapshot $S/run/snapshot-1794503931.state --chain-rec 76 \
-        --world-snapshots $S/run/snapshot-1794504831.state,... --max-world 3 --out $S/r2/cases.jsonl --render $S/r2/render
+        --world-snapshots $S/run/snapshot-17945{04831,05131,05431,05731}.state ... --max-world 3 --out $S/r2/cases.jsonl --render $S/r2/render
     uv run --no-project --python 3.12 python input_effects_call.py --cases r2/cases.jsonl --log r2/replies.jsonl \
         --gap 40 --max-calls 24 --live-events ~/.local/share/pimlo/runs/qwen3-8-flash-next-20261112-120814/events.jsonl
     uv run python docs/measurements/input_effects_score.py score2 --hist $S/hist --replies $S/r2/replies.jsonl \
