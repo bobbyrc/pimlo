@@ -15,7 +15,7 @@ from pimlo.platform import Platform
 from pimlo.planner_client import PlannerError, PlanResult, ReplyCutOff
 from pimlo.buttons import Press
 from pimlo.slow_brain import (CUT_OFF_TAIL_CHARS, MAX_REPLY_TOKENS, SlowDecision, TurnInput, SlowBrain,
-                             TRAILING_TEXT_PROBLEM, Turn, _COMPACT_ORDER, _PressWatcher, _is_no_reply, _press_counts, _top_level_fields, build_prompt, build_sections, normalise_keys, parse, reflect_schema, schema, serve_reads)
+                             TRAILING_TEXT_PROBLEM, Turn, _COMPACT_ORDER, _PressWatcher, _is_no_reply, _press_counts, _strict, _top_level_fields, build_prompt, build_sections, normalise_keys, parse, reflect_schema, schema, serve_reads)
 
 GB = Platform(("A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT"), 59.7275, 160, 144,
               ((0xC000, 0x2000), (0xFF80, 0x7F)))
@@ -1208,6 +1208,21 @@ def test_strict_fast_options_list_each_button():
     fast = next(b for b in branches if b["properties"]["op"]["enum"] == ["fast"])
     assert list(fast["properties"]["options"]["properties"]) == list(GB.buttons)
     assert fast["properties"]["options"]["required"] == list(GB.buttons)
+
+
+def test_strict_optional_enum_accepts_null():
+    s = _strict({"type": "object", "properties": {"a": {"type": "string", "enum": ["x", "y"]},
+                                                   "b": {"type": "string", "enum": ["x"]}},
+                 "required": ["b"]})
+    assert s["properties"]["a"] == {"type": ["string", "null"], "enum": ["x", "y", None]}
+    assert s["properties"]["b"] == {"type": "string", "enum": ["x"]}  # a required enum stays as it was
+    assert s["required"] == ["b", "a"]
+
+
+def test_terra_profile_gets_strict_schema(tmp_path):
+    f = Fake()
+    SlowBrain(f, Settings(data_dir=tmp_path, slow_model="openai/gpt-6.1-terra")).take_turn(inp(), False)
+    assert f.schemas[0] == schema(GB.buttons, strict=True)
 
 
 def test_nulls_parse_as_absent():

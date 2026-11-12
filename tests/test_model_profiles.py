@@ -367,6 +367,7 @@ def test_strict_schema_is_false_for_a_broken_profile(tmp_path):
 
 def test_shipped_strict_schema_profiles():
     assert strict_schema("openai/gpt-6-luna") is True
+    assert strict_schema("openai/gpt-6.1-terra") is True
     assert strict_schema("anthropic/claude-haiku-5.5") is False
 
 

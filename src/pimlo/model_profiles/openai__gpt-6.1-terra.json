@@ -1,8 +1,9 @@
 {
   "model": "openai/gpt-6.1-terra",
-  "notes": "Remote via OpenRouter. Ids and prices from https://openrouter.ai/api/v1/models, read 2026-11-12 00:16 UTC: input $1.00, output $5.00, cached input $0.05 per million tokens. The listing shows image input, structured_outputs, response_format and reasoning effort none. pimlo records the cost OpenRouter reports in usage.cost; the prices here are only the fallback when it sends none.",
+  "notes": "Remote via OpenRouter. Ids and prices from https://openrouter.ai/api/v1/models, read 2026-11-12 00:16 UTC: input $1.00, output $5.00, cached input $0.05 per million tokens. The listing shows image input, structured_outputs, response_format and reasoning effort none. pimlo records the cost OpenRouter reports in usage.cost; the prices here are only the fallback when it sends none. Working (2026-11-12, docs/measurements/2026-11-terra-profile.md): 10 of 10 archived turns replayed with reasoning off gave valid replies with no text after the JSON, median 3.9 s and $0.0035 per turn. With reasoning on, 2 of 4 were valid and 2 ran to the 4,096-token reply limit with about 30 reasoning tokens each, so the runaway was in the reply text. strict_schema is on: OpenAI refuses pimlo's plain schema with HTTP 400 (\"'required' is required to be supplied\"). Routing is not pinned: all 14 calls were served by OpenAI. OpenRouter also lists Azure (not seen in these calls, so untested) and Amazon Bedrock, which has no response_format support and is skipped because of require_parameters. Pin to OpenAI as gpt-6-luna does if a turn served elsewhere ignores the schema.",
   "provider": "openrouter",
   "price": {"input_per_m": 1.00, "output_per_m": 5.00, "cached_input_per_m": 0.05},
+  "strict_schema": true,
   "reasoning_off": {"reasoning": {"effort": "none"}, "provider": {"require_parameters": true}},
   "reasoning_on": {"reasoning": {"effort": "medium"}, "provider": {"require_parameters": true}}
 }
