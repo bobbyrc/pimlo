@@ -435,6 +435,19 @@ its default.
   more than 4 bits set and at least 20 bits from every kept one. Files `runs/<id>/journey/NNNNNN.png`
   plus `index.json`, atomic; at most 128 (then every second one is dropped, the newest stays); the strip
   shows 7. Errors never raise.
+- **Thought bubble** (`overlay._draw_bubble`, `_draw_actions`; owner pick B, 2026-11-12,
+  `docs/measurements/2026-11-thought-sync.md`): while a turn has no decision yet (`thinking_now`: a
+  `turn_start` with no `turn_early` or `turn` after it) the bubble is violet with "THINKING n s", "usually
+  a–b s" (median and p90 of the last 50 `turn` latencies, from 5 turns on), and the previous decision
+  shrunk to one dated "Last move" line; the game picture gets a violet edge and the tag "pimlo is looking
+  at this screen · n s" (`Layer.tag`, pasted by `animate` every frame, after `compose`). Amber STUCK and
+  teal milestone edges win over violet. Once the turn decides, the bubble shows its thought headed
+  "DECIDED · about this screen, n s ago" with the screen kept at that `turn_start` (the first bus frame
+  polled after it, at most 10 s late; 4 kept). Keys show as runs ("DOWN ×6"); the running one is lit with
+  a pip per press when `turn_early` carries `frames` (per-press frame counts, aligned with `buttons`) and
+  progress.json gives the frame rate (`frames / emulated_s`); without them, or when they are malformed, no
+  press is lit. The streamer re-renders when the THINKING second, the decision's age or the running press
+  changes (`streamer._marks`).
 - **Operator toast:** messages and replies show as a lower third over the journey strip, one at a
   time, each for `overlay.TOAST_S` (30 s) after its last update; later ones queue as "+N waiting". A
   reply attaches to every unanswered message sent before it.

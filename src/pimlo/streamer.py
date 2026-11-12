@@ -24,7 +24,7 @@ from PIL import Image
 from pimlo.audiobus import AudioBus
 from pimlo.config import load_settings
 from pimlo.framebus import FrameBus
-from pimlo.overlay import EventFollower, OverlayState, animate, compose, render_layer
+from pimlo.overlay import EventFollower, OverlayState, animate, compose, render_layer, running_press
 
 TWITCH_LOG_TARGET = "rtmp://live.twitch.tv/app/<redacted>"  # the real URL holds the stream key
 BACKOFF_START, BACKOFF_MAX, HEALTHY_S = 2.0, 60.0, 300.0
@@ -35,6 +35,13 @@ CATCHUP_MAX_S, STATS_EVERY_S = 2.0, 600.0
 def _thinking_s(state: OverlayState, wall: float) -> int | None:
     """Whole seconds the panel shows as THINKING, or None when no turn is open (same formula as the panel)."""
     return None if state.thinking_since is None else int(wall - state.thinking_since)
+
+
+def _marks(state: OverlayState, wall: float) -> tuple:
+    """What the panel shows that moves with the clock: the THINKING seconds (also on the game tag), the shown
+    decision's age, and its running press. The panel re-renders when any of them changes."""
+    age = None if state.decision_start is None else int(wall - state.decision_start)
+    return _thinking_s(state, wall), age, running_press(state, wall)
 
 
 def ffmpeg_args(out: str, fps: int, encoder: str, audio: tuple[str, int] | None = None) -> list[str]:
@@ -226,7 +233,7 @@ class _Streamer:
         parent = os.getppid()
         state = last_key = panels = layer = None
         last_poll = last_jpg = last_parent = float("-inf")
-        last_thinking_s = None
+        last_marks = None
         frames, work_s = 0, 0.0
         run_t0 = last_stats = time.monotonic()
         stats_frames = 0
@@ -247,11 +254,11 @@ class _Streamer:
                     state = follower.poll(time.time(), frame)
                     # uptime_s moves every poll, so compare it at whole seconds only
                     key = replace(state, uptime_s=float(int(state.uptime_s)))
-                    thinking = _thinking_s(state, time.time())
-                    if panels is None or key != last_key or thinking != last_thinking_s:
+                    marks = _marks(state, time.time())
+                    if panels is None or key != last_key or marks != last_marks:
                         layer = render_layer(state, time.time())
                         panels = layer.img
-                        last_key, last_thinking_s = key, thinking
+                        last_key, last_marks = key, marks
 
                 composed = np.ascontiguousarray(compose(panels, frame))
                 animate(composed, layer, time.time())
