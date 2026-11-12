@@ -17,6 +17,7 @@ from pimlo import streamer
 from pimlo.audiobus import AudioBus
 from pimlo.config import Settings
 from pimlo.framebus import FrameBus
+from pimlo.overlay import OverlayState
 from pimlo.streamer import ffmpeg_args, main
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not on PATH")
@@ -415,3 +416,13 @@ def test_overlay_run_writes_stream_jpg_and_never_touches_progress(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert Image.open(run / "stream.jpg").size == (1920, 1080)
     assert (progress.read_bytes(), progress.stat().st_mtime_ns) == before
+
+
+def test_poll_every_tenth_of_a_second_or_faster():
+    assert streamer.POLL_EVERY_S <= 0.1
+
+
+def test_thinking_seconds_none_without_a_turn_and_whole_seconds_with_one():
+    assert streamer._thinking_s(OverlayState(), 100.0) is None
+    assert streamer._thinking_s(OverlayState(thinking_since=90.0), 100.0) == 10
+    assert streamer._thinking_s(OverlayState(thinking_since=99.6), 100.0) == 0

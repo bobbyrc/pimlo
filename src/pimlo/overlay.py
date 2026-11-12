@@ -7,7 +7,7 @@ import functools
 import json
 import math
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -258,7 +258,9 @@ class EventFollower:
         self._notebook_ops: list[str] = []
         self._problems = 0
         self._turn_t: float | None = None
+        self._early: tuple[str | None, float] | None = None  # (thought or None, t) of a turn_early not yet closed
         self._turns = 0
+        self._turn_times: deque[float] = deque(maxlen=2000)  # t of each turn event, for the progress count
         self._esc_reason: str | None = None
         self._turn_error: str | None = None
         self._last_stuck: float | None = None
@@ -324,8 +326,7 @@ class EventFollower:
             turn_error=self._turn_error,
             stuck_since=(self._last_stuck
                          if self._last_stuck is not None and now - self._last_stuck < STUCK_SHOW_S else None),
-            progress=(_progress_view(self._prog_doc, self._prog_reached, now)
-                      if self._prog_doc is not None else None),
+            progress=self._progress(now),
             milestone=(self._milestone
                        if self._milestone is not None and now - self._milestone[2] < MILESTONE_SHOW_S else None),
             screens_found=self._screens_count if self._screens_count is not None else self._new_screens,
@@ -338,6 +339,17 @@ class EventFollower:
             toast=_toast(self._exchanges, now),
             journey=self._journey.picks(),
         )
+
+    def _progress(self, now: float) -> ProgressView | None:
+        """The progress doc's view, with the turns the bot has finished since it wrote the doc (it rewrites it
+        only every few seconds, so its own count lags)."""
+        if self._prog_doc is None:
+            return None
+        view = _progress_view(self._prog_doc, self._prog_reached, now)
+        updated = _num(self._prog_doc.get("updated"))
+        if updated is None:
+            return view
+        return replace(view, turns=view.turns + sum(1 for x in self._turn_times if x > updated))
 
     def _check_progress(self, now: float) -> None:
         """Re-read progress.json at most every PROGRESS_POLL_S seconds, and only when its mtime changed."""
@@ -427,6 +439,7 @@ class EventFollower:
             self._start_t = t
         elif kind == EV_TURN_START:
             self._thinking_since = t
+            self._early = None
             self._slow_model = _text(ev.get("model"), 200) or None
             self._escalated = bool(ev.get("escalated"))
             if ev.get("screen_new") is True:
@@ -436,8 +449,18 @@ class EventFollower:
                 self._esc_reason = None
             elif self._esc_reason is None:  # the bot emits "escalate" before every escalated turn
                 self._esc_reason = "stuck"
+        elif kind == "turn_early":  # the presses of a turn whose reply is still being written
+            self._buttons = _buttons(ev)
+            self._expect = ""
+            self._turn_error = None
+            thought = _text(ev.get("thought"))
+            if thought:
+                self._thought = thought
+                self._turn_t = t
+            self._early = (thought or None, t)
         elif kind == EV_TURN:
             self._thinking_since = None
+            early, self._early = self._early, None
             self._thought = _text(ev.get("thought"))
             self._goal = _text(ev.get("goal")) or None
             self._latency_s = _num(ev.get("latency_s"))
@@ -456,8 +479,10 @@ class EventFollower:
             self._buttons = buttons
             self._notebook_ops = [_text(s, 500) for s in _items(ev.get("notebook_ops")) if isinstance(s, str)][:20]
             self._problems = len(_items(ev.get("problems")))
-            self._turn_t = t
+            if early is None or early[0] != self._thought:  # else keep the early time: no second text wipe
+                self._turn_t = t
             self._turns += 1
+            self._turn_times.append(t)
             self._turn_error = None
             g = self._goal
             if g:
@@ -472,9 +497,11 @@ class EventFollower:
             self._esc_reason = "operator" if ev.get("reason") == "operator" else "stuck"
         elif kind == EV_TURN_FAILED:
             self._thinking_since = None
+            self._early = None
             self._turn_error = _text(ev.get("error")) or "turn failed"
         elif kind == "turn_discarded":
             self._thinking_since = None
+            self._early = None
         elif kind == "fast":
             self._fast_total += 1
             self._fast_t.append(t)

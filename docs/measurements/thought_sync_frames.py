@@ -40,6 +40,7 @@ class Turn:
     j: int
     t_s: float
     t_e: float | None = None
+    t_early: float | None = None  # the turn_early event's t (panel shows it at once), if any
     failed: bool = False
     latency_s: float | None = None
     ok_index: int = -1  # index among successful turns, -1 for failed
@@ -81,6 +82,9 @@ def build_turns(events, counts):
                 counts["orphan_turn_start"] += 1  # never closed: dropped below
             open_turn = Turn(j=len(turns), t_s=e["t"])
             turns.append(open_turn)
+        elif kind == "turn_early":
+            if open_turn is not None and open_turn.t_early is None:
+                open_turn.t_early = e["t"]
         elif kind in ("turn", "turn_failed", "turn_discarded"):
             if open_turn is None:
                 counts["orphan_end"] += 1
@@ -206,8 +210,11 @@ def analyse(data: dict, counts: Counter) -> dict:
         if p.owner is not None:
             best = max(best, p.owner.j)
         prefix_owner.append(best)
-    ok_by_end = sorted(ok, key=lambda tu: tu.t_e)
-    ok_t_e = [tu.t_e for tu in ok_by_end]
+    # A panel can show a turn from its turn_early event or from its turn event.
+    ok_times = sorted([(tu.t_e, tu) for tu in ok]
+                      + [(tu.t_early, tu) for tu in ok if tu.t_early is not None],
+                      key=lambda x: x[0])
+    ok_t = [t for t, _ in ok_times]
 
     # Composed rows: panel turn K, running press turn E, latest pressed turn L, class.
     rows = []
@@ -215,12 +222,12 @@ def analyse(data: dict, counts: Counter) -> dict:
         F = bus_frame(c["seq"])
         K = None
         if c.get("turn_t") is not None:
-            k = bisect.bisect_left(ok_t_e, c["turn_t"])
-            near = [x for x in (k - 1, k) if 0 <= x < len(ok_by_end)]
+            k = bisect.bisect_left(ok_t, c["turn_t"])
+            near = [x for x in (k - 1, k) if 0 <= x < len(ok_times)]
             if near:
-                x = min(near, key=lambda x: abs(ok_t_e[x] - c["turn_t"]))
-                if abs(ok_t_e[x] - c["turn_t"]) < 1e-3:
-                    K = ok_by_end[x].j
+                x = min(near, key=lambda x: abs(ok_t[x] - c["turn_t"]))
+                if abs(ok_t[x] - c["turn_t"]) < 1e-3:
+                    K = ok_times[x][1].j
             if K is None:
                 counts["turn_t_unmatched"] += 1
         E = L = P = None
@@ -472,6 +479,17 @@ def _selfcheck():
     assert A["rows"][0]["lag"] == 1, A["rows"][0]
     assert A["ok"][0].early_t and A["ok"][0].m["n_presses"] == 1
     assert A["ok"][0].m["pickup_s"] == 0.0 and A["ok"][1].m["est_err_s"] is not None
+
+    # A turn_early event between turn_start and turn: the panel's turn_t can be its t.
+    early = dict(data, events=[
+        {"t": 100.5, "kind": "turn_start"},
+        {"t": 101.5, "kind": "turn_early", "thought": "A", "buttons": ["A"]},
+        {"t": 103.0, "kind": "turn", "thought": "A", "latency_s": 2.5, "ttft_s": 0.5},
+    ], presses=presses[:1], submits=submits[:1], served=served[:1],
+        composed=[comp(2 * 65, 101.5, None)])
+    A = analyse(early, Counter())
+    assert A["turns"][0].t_early == 101.5, A["turns"][0].t_early
+    assert A["rows"][0]["K"] == 0 and A["rows"][0]["cls"] == "match", A["rows"][0]
 
 
 def main(argv=None):

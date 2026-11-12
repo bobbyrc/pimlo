@@ -619,3 +619,107 @@ def test_poll_without_a_frame_or_with_a_bad_one_keeps_nothing(tmp_path):
     f = EventFollower(tmp_path)
     assert f.poll(now=1000.0).journey == ()
     assert f.poll(now=1001.0, frame="not a frame").journey == ()
+
+
+def test_turn_early_shows_keys_and_thought_before_the_turn_event(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "turn_start"},
+        {"t": 101.0, "kind": "turn_early", "thought": "T1", "buttons": ["UP", "UP"]})
+    s = EventFollower(tmp_path).poll(now=102.0)
+    assert s.thought == "T1" and s.buttons == ["UP", "UP"] and s.expect == ""
+    assert s.turns == 0 and s.thinking_since == 100.0
+    assert s.turn_t == 101.0
+
+
+def test_turn_after_turn_early_counts_once_and_keeps_early_time(tmp_path):
+    ev = tmp_path / "events.jsonl"
+    _ev(ev, {"t": 100.0, "kind": "turn_start"},
+        {"t": 101.0, "kind": "turn_early", "thought": "T1", "buttons": ["UP", "UP"]},
+        {"t": 103.0, "kind": "turn", "thought": "T1", "buttons": ["UP", "UP"], "expect": "x"})
+    s = EventFollower(tmp_path).poll(now=104.0)
+    assert s.turns == 1 and s.expect == "x"
+    assert s.turn_t == 101.0 and s.thinking_since is None
+
+
+def test_turn_early_with_partial_thought_then_full_thought_moves_turn_time(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "turn_start"},
+        {"t": 101.0, "kind": "turn_early", "thought": "partial", "buttons": ["A"]},
+        {"t": 103.0, "kind": "turn", "thought": "full", "buttons": ["A"]})
+    s = EventFollower(tmp_path).poll(now=104.0)
+    assert s.thought == "full" and s.turn_t == 103.0
+
+
+def test_turn_early_with_empty_thought_keeps_old_thought_and_time(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "turn", "thought": "old", "buttons": ["A"]},
+        {"t": 110.0, "kind": "turn_start"},
+        {"t": 111.0, "kind": "turn_early", "thought": "", "buttons": ["B"]})
+    s = EventFollower(tmp_path).poll(now=112.0)
+    assert s.thought == "old" and s.buttons == ["B"] and s.turn_t == 100.0
+    assert s.turns == 1
+
+
+def test_turn_early_clears_expect_and_turn_error(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "turn", "thought": "a", "expect": "e"},
+        {"t": 101.0, "kind": "turn_failed", "error": "boom"},
+        {"t": 102.0, "kind": "turn_early", "thought": "b", "buttons": []})
+    s = EventFollower(tmp_path).poll(now=103.0)
+    assert s.expect == "" and s.turn_error is None
+
+
+def test_turn_early_then_failure_or_discard_does_not_count_a_turn(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "turn_start"},
+        {"t": 101.0, "kind": "turn_early", "thought": "T1", "buttons": ["A"]},
+        {"t": 102.0, "kind": "turn_failed", "error": "boom"})
+    s = EventFollower(tmp_path).poll(now=103.0)
+    assert s.turns == 0 and s.thinking_since is None and s.turn_error == "boom"
+    _ev(tmp_path / "events.jsonl", {"t": 200.0, "kind": "turn_start"},
+        {"t": 201.0, "kind": "turn_early", "thought": "T2", "buttons": ["B"]},
+        {"t": 202.0, "kind": "turn_discarded", "reason": "paused"})
+    s = EventFollower(tmp_path).poll(now=203.0)
+    assert s.turns == 0 and s.thinking_since is None
+
+
+def test_turn_early_then_failure_leaves_no_stale_pairing_for_the_next_turn(tmp_path):
+    closings = [{"kind": "turn_failed", "error": "boom"}, {"kind": "turn_discarded", "reason": "paused"}]
+    for closing in closings:
+        run = tmp_path / closing["kind"]
+        run.mkdir()
+        _ev(run / "events.jsonl", {"t": 100.0, "kind": "turn_start"},
+            {"t": 101.0, "kind": "turn_early", "thought": "T1", "buttons": ["A"]},
+            {"t": 102.0, **closing},
+            {"t": 110.0, "kind": "turn_start"},
+            {"t": 115.0, "kind": "turn", "thought": "T1", "buttons": ["B"], "expect": "e"})
+        s = EventFollower(run).poll(now=116.0)
+        assert s.thought == "T1" and s.buttons == ["B"] and s.expect == "e"
+        assert s.turns == 1 and s.turn_t == 115.0
+        assert s.turn_error is None and s.thinking_since is None
+
+
+def test_old_format_log_without_turn_early_is_unchanged(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "turn_start"},
+        {"t": 105.0, "kind": "turn", "thought": "T", "buttons": ["A"], "expect": "e"})
+    s = EventFollower(tmp_path).poll(now=106.0)
+    assert s.turns == 1 and s.turn_t == 105.0 and s.thought == "T"
+    assert s.buttons == ["A"] and s.expect == "e" and s.thinking_since is None
+
+
+def test_malformed_turn_early_does_not_raise(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "turn_early", "thought": 5, "buttons": "x"},
+        {"t": 101.0, "kind": "turn_early", "thought": {"a": 1}, "buttons": None})
+    s = EventFollower(tmp_path).poll(now=102.0)
+    assert s.buttons == [] and s.turns == 0
+
+
+def test_turns_from_progress_doc_plus_turns_finished_after_it_was_written(tmp_path):
+    doc = {"version": 2, "updated": 1000.0, "totals": {"wall_s": 50.0, "turns": 120, "presses": 9},
+           "milestones": [], "display": []}
+    (tmp_path / "progress.json").write_text(json.dumps(doc))
+    _ev(tmp_path / "events.jsonl", {"t": 999.0, "kind": "turn"},
+        {"t": 1001.0, "kind": "turn"}, {"t": 1002.0, "kind": "turn"})
+    assert EventFollower(tmp_path).poll(now=1003.0).progress.turns == 122
+
+
+def test_turns_from_progress_doc_unchanged_without_turn_events(tmp_path):
+    doc = {"version": 2, "updated": 1000.0, "totals": {"wall_s": 50.0, "turns": 120, "presses": 9},
+           "milestones": [], "display": []}
+    (tmp_path / "progress.json").write_text(json.dumps(doc))
+    assert EventFollower(tmp_path).poll(now=1001.0).progress.turns == 120
