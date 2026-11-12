@@ -273,3 +273,99 @@ was sent:
   start, reaches the goal there too. The gate passes only if both tasks pass.
 - **Money:** a hard cap of $0.50 for everything, counted from OpenRouter's reported cost; stop on 2 errors in a
   row. bt0 and aspen are not used.
+
+### Result: FAIL
+
+**Task 1 (name screen) fails for every builder; task 2 (walk until blocked) passes; the gate needs both, so it
+fails.** No counted tool typed a correct letter by watching memory or the screen. In the walk task the
+reasoning builder wrote the right closed-loop tool (`until <direction> when screen same`) on two states, and one
+of them also reached the goal from a third state's start. Total cost: $0.124 for 26 requests (plus one request
+refused by the provider with HTTP 400 before any work, $0), 0 errors.
+
+| Builder | Task | Requests | Cost | Valid | Closed loop (valid tools) | Reached the goal | … by watching (pass) | Reproduced |
+|---|---|---|---|---|---|---|---|---|
+| Haiku 5.5, reasoning on | name | 12 | $0.017 | 9 | 2 (both a B-clear `until`, nothing typed) | 1 ("p", a fixed 3-press fix) | 0 | — |
+| Haiku 5.5, reasoning on | walk | 8 (chains stop once they pass) | $0.006 | 8 | 8 | 2 (+5 trivial: a direction blocked at once) | 2 (two states) | yes: 2 chains, and a cross-run on the third state |
+| GPT-6.1 Terra, reasoning on | name | 6 | $0.101 | 2 | 0 | 2 ("pimlo", "piml": fixed macros) | 0 | — |
+
+Name task, per chain (name on screen after each round):
+
+| Chain | Haiku r0 | r1 | r2 | r3 | Terra r0 | Terra r1 |
+|---|---|---|---|---|---|---|
+| state 1 (cursor "r") | "q" | "q" | **"p"** (fixed: B, LEFT, A) | "pb" | **"pimlo"** (fixed 20-press macro) | cut off at 4,096 |
+| state 2 (cursor "o") | "" (closed-loop B-clear) | refused (an invalid step list) | "qanmp" | refused | cut off at 4,096 | cut off at 4,096 |
+| state 3, rival (cursor "b") | "]" | "" (deleted) | "" | refused (not exactly one tool) | **"piml"** (fixed macro) | refused (see below) |
+
+Walk task, per chain (direction, the reference's moving presses, outcome):
+
+| Chain | r0 | r1 | r2 | r3 |
+|---|---|---|---|---|
+| 1794504831 | UP 1: trivial | UP 0: trivial | UP 0: trivial (a "test one step" tool) | LEFT 4: stopped short (`until … changed`, max 2) |
+| 1794505131 | RIGHT 0: trivial | RIGHT 0: trivial | **DOWN 6: reached, pass** | — |
+| 1794505431 | **UP 5: reached, pass** | — | — | — |
+
+Cross-run: the pass from 1794505131 (DOWN until the screen stays the same) also reached the goal from
+1794504831's start (moving 6). The 1794505431 tool (UP) was trivial on the other two starts (UP moves at most 1
+there).
+
+**Why the walk pass says little.** The walk request names the stop rule ("until a press stops having any
+effect"), and the tool is that sentence in the step language. The player can already do the same with a
+repeat press (`"repeat": N`, which stops when a repetition leaves the screen unchanged, owner-approved
+2026-11-10). So task 2 shows that a reasoning builder can translate a stated rule into a tool, not that it can
+find the rule. Its misses were choices of direction: 5 of 8 tools walked a direction where fewer than 2 presses move at all.
+
+### The one sign that the design's idea can work (not counted)
+
+Terra's round-1 reply at the rival state used the per-press feedback exactly as the design intends. It named
+the cursor's column and row bytes, the name length and the first letter's byte. All four are the right bytes,
+read from the per-press lines (the cursor bytes moving by 2 and 1 per press). It wrote: "The tool entered piml
+correctly; this one verifies it, adds o, and selects End". The tool checks those four bytes, presses A, then
+`until DOWN when cursor_row == 5` and `until RIGHT when cursor_column == 17`, then A. **It was refused because
+of a defect in this experiment, not the model:** in the strict schema form, `screen` is an enum without null,
+so a strict reply cannot leave it empty, and every byte condition also carried `"screen": "same"` ("condition
+has both byte and screen"). Run offline with that forced value removed (no request, outside the pre-registered
+count), the tool typed the "o", walked the cursor to End by watching the bytes, and confirmed the name: memory
+afterwards holds `pimlo<end>`. One state only, and the tool is specific to that state (it checks
+`name_length == 4`), so it would not be reproduced even if counted. Terra's state-1 reply in round 1 had begun
+naming the same bytes before it was cut off at 4,096 tokens by a run of whitespace.
+
+### Quotes
+
+- Haiku (reasoning), walk, 1794505131 round 2, the pass after two trivial rounds: "The until step already stops
+  when a press leaves the screen unchanged, so RIGHT was blocked at the wall; the player needs to move in a
+  different direction, and a tool that presses DOWN until blocked lets it slide toward the room's exit."
+- Haiku (reasoning), name, state 1 round 2: "The first slot holds q and the cursor is actually on q, not p, so
+  the tool must delete it, step LEFT once onto p, and then press A." It read the screen correctly and wrote a
+  fixed 3-press fix, which typed the right letter without watching anything.
+- Terra, name, state 1 round 0: "The name is empty and the cursor is on r; the tool enters pimlo from that
+  position." A 20-press fixed macro that was entirely right.
+
+### Findings outside the gate
+
+- `openai/gpt-6.1-terra`'s profile on main has no `"strict_schema": true`. OpenRouter routed it to OpenAI,
+  which refused pimlo's schema with HTTP 400 ("'required' is required to be supplied"), so the product would
+  fail every Terra turn. Here it was sent with `--strict`, as the product does for a profile with the flag.
+- Strict form and optional enums: `slow_brain._strict` makes an optional property nullable but keeps its enum,
+  which has no null, so a strict reply cannot leave an optional enum field empty. It hit this experiment's
+  `screen` field. Not checked: whether the product sends any optional enum field in strict mode.
+- GPT-6.1 Terra with reasoning on hit the 4,096-token cap in 3 of 6 replies by emitting long runs of
+  whitespace inside the JSON.
+
+### Commands (final gate)
+
+    uv run python docs/measurements/framework_authoring_build.py build --hist $IE/hist --run $IE/run \
+        --snapshots 1794503931,1794504231,1794504531 --samples dsl_think=1 --variant-name dsl_hthink \
+        --model anthropic/claude-haiku-5.5 --decoder $SP/ie/input_effects.py --out $SP/final/name_h0.jsonl
+    uv run python docs/measurements/framework_authoring_build.py build --hist $IE/hist --run $IE/run \
+        --snapshots 1794504831,1794505131,1794505431 --samples dsl_think=1 --variant-name dsl_hthink_walk \
+        --closing walk --model anthropic/claude-haiku-5.5 --decoder $SP/ie/input_effects.py --out $SP/final/walk_h0.jsonl
+    uv run python docs/measurements/framework_authoring_build.py build ... --variant-name dsl_terra \
+        --model openai/gpt-6.1-terra --strict ... --out $SP/final/terra_h0.jsonl
+    # each round: send with framework_call.py on apple (--auth bearer --secret-env OPENROUTER_API_KEY
+    # --cost-cap 0.50, prices from the profile), then
+    uv run python docs/measurements/framework_authoring_iterate.py step --task name|walk --round K ...
+    uv run python docs/measurements/framework_authoring_iterate.py selftest-walk --run $IE/run --decoder $SP/ie/input_effects.py --work $SP/final/selftest
+
+Walk start states: 1794505131 and 1794505431 match their archived player turn pixel for pixel; 1794504831's
+turn differs by 81 pixels (the image is always the snapshot's own screen). Rounds chain as in phase 0b; a
+chain that passes is not sent further.

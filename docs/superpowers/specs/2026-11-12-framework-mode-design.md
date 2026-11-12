@@ -1,6 +1,6 @@
 # Framework mode: the bot builds its own tools to play with
 
-Status: design for owner approval · 2026-11-12 · switch `framework_mode` (default off) · nothing built yet
+Status: **not built**: the owner's final gate failed (2026-11-12, section 9) · design record · switch `framework_mode` (never added)
 
 ## Why, in one paragraph
 
@@ -504,6 +504,15 @@ on this model; the recommendation in section 1 changes accordingly.
 
 ## 9. Decisions for the owner
 
+**Decided by the owner (2026-11-12).** D0: "One final gate, then decide": build only if a builder with
+reasoning on passes. **Result: the final gate failed** (`2026-11-framework-authoring.md`, "Final gate"). On
+the name screen no counted tool reached its goal by watching memory or the screen (Haiku 5.5 with reasoning,
+12 requests; GPT-6.1 Terra, 6). Walk-until-blocked passed, but it restates what repeat presses already do. So,
+by the owner's rule, framework mode is **not built**. The one positive sign: Terra named the right cursor
+bytes from the per-press feedback and wrote a working closed-loop tool, which was refused by a defect in the
+experiment's strict schema and works when run offline. That was one state, uncounted. D3: **no reset for
+now** (owner, 2026-11-12). D1, D2 and D4–D7 lapse with D0.
+
 **D0. Build framework mode at all** (a new aid under rule 6, default off). Options: build it as specified
 *(recommended)*; build only the player's tool calls and the builder, no coordinator (cheaper, loses the
 rule-book curation and the friend's three-role shape); don't build.
@@ -526,7 +535,7 @@ logs `command_failed`. Rule 5: "No rewinds; mistakes stand. Save states are only
 tests." A real console's reset button is a legitimate player action, but reset followed by loading the last
 in-game save undoes everything since that save. Many games also have their own soft-reset button combination;
 that is already reachable today, because it is only presses. Options:
-- *No reset at all* *(recommended for now)*: nothing changes; fully within rule 5.
+- *No reset at all* *(recommended for now; **decided by the owner, 2026-11-12**)*: nothing changes; fully within rule 5.
 - *Reset that keeps the in-game save*: the libretro core keeps the battery save in its save-RAM area; we would
   copy that area before `env.reset()` and write it back before the first frame, which needs a binding to the
   core's save-RAM in our pinned stable-retro build (to be checked; not exposed in the Python API we use today)
