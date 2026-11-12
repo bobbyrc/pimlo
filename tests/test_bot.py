@@ -78,6 +78,24 @@ class ButtonEmu(FakeEmu):
         return f
 
 
+class CellEmu(FakeEmu):
+    """A 160x144 screen; each frame with A held changes one 16x16 patch at grid cell (col 2, row 1)."""
+
+    def __init__(self):
+        super().__init__()
+        self.count = 0
+
+    def step(self, pressed=frozenset()):
+        super().step(pressed)
+        if "A" in pressed:
+            self.count += 1
+
+    def frame(self):
+        f = np.zeros((144, 160, 3), dtype=np.uint8)
+        f[16:32, 32:48, 0] = self.count % 256
+        return f
+
+
 class FakeBrain:
     def __init__(self, presses=(), delay=0.0):
         self.presses, self.delay = list(presses), delay
@@ -104,13 +122,13 @@ class RecordingBrain(FakeBrain):
         return super().take_turn(inp, escalate)
 
 
-def wait_until(pred, timeout=5):
+def wait_until(pred, timeout=5, what="a condition"):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         if pred():
             return
         time.sleep(0.005)
-    raise AssertionError("timed out")
+    raise AssertionError(f"timed out after {timeout} s waiting for {what}")
 
 
 def run_bg(bot, duration=None):
@@ -306,14 +324,63 @@ def test_turn_input_carries_idle_memory(tmp_path):
         assert pair == ({}, {})  # memory never changes here, so nothing changed on its own
 
 
+class GatedCountingEmu(CountingEmu):
+    """CountingEmu that runs no frame while its gate is cleared, so the frame the bot reads for its idle
+    memory is at most one frame before the frame its first press runs on."""
+
+    def __init__(self):
+        super().__init__()
+        self.gate = threading.Event()
+        self.gate.set()
+
+    def step(self, pressed=frozenset()):
+        self.gate.wait()
+        super().step(pressed)
+
+
+class HeldReplyBrain(RecordingBrain):
+    """Hands its presses over during its first turn and keeps that turn open until the bot has written
+    turn_early, so the idle pair is recorded before the second turn starts. The emulator is frozen from the
+    hand-over until the presses are queued, so the bot's memory read cannot run ahead of the press."""
+
+    def __init__(self, presses, emu, run_dir):
+        super().__init__(presses)
+        self.emu, self.run_dir = emu, run_dir
+
+    def take_turn(self, inp, escalate):
+        self.inputs = getattr(self, "inputs", []) + [inp]
+        self.calls.append(escalate)
+        first = len(self.inputs) == 1
+        if first:
+            start = self.emu.n
+            wait_until(lambda: self.emu.n >= start + 2, timeout=30, what="the emulator to run two frames")
+            self.emu.gate.clear()
+        try:
+            inp.on_presses(list(self.presses), "t")
+            wait_until(lambda: turn_early_written(self.run_dir), timeout=30,
+                       what="the bot to start the early presses")
+        finally:
+            if first:
+                self.emu.gate.set()
+        return SlowDecision("t", list(self.presses), [], [], [], "m", 0.0, None, None)
+
+
+def turn_early_written(run_dir):
+    path = run_dir / "events.jsonl"
+    return path.exists() and '"kind": "turn_early"' in path.read_text()
+
+
 def test_idle_memory_pairs_turn_start_with_a_later_memory(tmp_path):
-    brain = EarlyNoWaitBrain([A])  # its presses start early, through _start_early_presses
-    emu = CountingEmu()
+    emu = GatedCountingEmu()
+    brain = HeldReplyBrain([A], emu, tmp_path)  # its presses start early, through _start_early_presses
     bot = Bot(emu, brain, None, tmp_path, realtime=False)
     t = run_bg(bot)
-    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2)
-    bot.stop()
-    t.join(5)
+    try:
+        wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2, timeout=30, what="the second turn to start")
+    finally:
+        emu.gate.set()
+        bot.stop()
+        t.join(5)
     assert len(brain.inputs[1].idle_memory) == 1
     pair = brain.inputs[1].idle_memory[0]
     assert 0xC000 in pair[0]
@@ -2032,6 +2099,23 @@ def test_turn_start_reports_each_press_outcome_of_the_previous_turn(tmp_path):
     assert brain.inputs[1].recent_turns[-1].press_outcomes == (True, False)
 
 
+def test_press_regions_are_unknown_when_a_press_was_measured_while_press_locations_was_off(tmp_path):
+    brain = RecordingBrain([Press(frozenset({"A"}), 2, 0), Press(frozenset({"B"}), 2, 0)])
+    take = brain.take_turn
+
+    def take_and_switch(inp, escalate):  # press_locations goes on after the first batch was pressed
+        run_settings.save(tmp_path, "press_locations", True)
+        return take(inp, escalate)
+
+    brain.take_turn = take_and_switch
+    bot = Bot(CellEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2)
+    stop_join(bot, t)
+    assert brain.inputs[1].recent_turns[-1].press_outcomes == (True, False)
+    assert brain.inputs[1].recent_turns[-1].press_regions is None
+
+
 def test_turn_without_presses_has_no_press_outcomes(tmp_path):
     brain = RecordingBrain([])
     bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
@@ -2225,3 +2309,61 @@ def test_turn_early_lists_frames_per_press_including_a_repeat(tmp_path):
     early = next(e for e in events(tmp_path) if e["kind"] == "turn_early")
     assert len(early["buttons"]) == 2
     assert early["frames"] == [1, 36]
+
+
+def test_turn_start_passes_each_presses_regions_of_the_previous_turn(tmp_path):
+    run_settings.save(tmp_path, "press_locations", True)
+    brain = RecordingBrain([Press(frozenset({"A"}), 2, 0), Press(frozenset({"B"}), 2, 0)])
+    bot = Bot(CellEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2)
+    stop_join(bot, t)
+    expected = tuple((o.changed, o.regions, o.most) for o in bot.loop.outcome_log()[:2])
+    assert len(expected) == 2
+    assert expected[0] == (True, ((2, 1, 2, 1),), False)  # the A press changed one cell
+    assert brain.inputs[1].recent_turns[-1].press_regions == expected
+
+
+def _scrolling_screens(n):
+    """n screens of one textured background rolled 16 px left per screen, with a fixed 16x16 block at grid cell (col 4, row 3)."""
+    rng = np.random.default_rng(0)
+    bg = rng.integers(0, 256, size=(144, 160, 3), dtype=np.uint8)
+    block = rng.integers(0, 256, size=(16, 16, 3), dtype=np.uint8)
+    screens = []
+    for k in range(n):
+        f = np.roll(bg, -16 * k, axis=1)
+        f[48:64, 64:80] = block
+        screens.append(f)
+    return screens
+
+
+def _finish_turn_on(bot, frame):
+    """Run one turn that starts on this screen and finishes, as the bot loop does."""
+    obs = SimpleNamespace(frame_no=0, frame=frame, memory={})
+    bot._start_turn(obs, time.monotonic())
+    bot._turn_future.result(5)
+    bot._finish_turn(obs)
+
+
+def test_failed_turns_on_the_same_screen_do_not_add_more_scroll_masks(tmp_path):
+    bot = Bot(FakeEmu(), RecordingBrain([]), None, tmp_path, realtime=False)
+    s0, s1 = _scrolling_screens(2)
+    _finish_turn_on(bot, s0)  # the scroll: s0 -> s1 is seen once the next turn starts
+    for _ in range(3):  # three starts on s1, each failed (its future dropped, never finished)
+        obs = SimpleNamespace(frame_no=0, frame=s1, memory={})
+        bot._start_turn(obs, time.monotonic())
+        bot._turn_future.result(5)
+        bot._turn_future = None
+    assert bot.fixed_region.region() is None  # one scroll is one mask; three would have made a region
+
+
+def test_fixed_region_is_fed_once_per_turn_from_the_settled_screens(tmp_path):
+    brain = RecordingBrain([])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    screens = _scrolling_screens(4)
+    for f in screens[:3]:  # three screens make two comparisons: not enough yet
+        _finish_turn_on(bot, f)
+    assert bot.fixed_region.region() is None
+    _finish_turn_on(bot, screens[3])  # the third comparison counts in this turn's input
+    assert bot.fixed_region.region() == (3, ((4, 3, 4, 3),))
+    assert brain.inputs[-1].fixed_region == (3, ((4, 3, 4, 3),))

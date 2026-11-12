@@ -1286,7 +1286,7 @@ def test_real_page_has_workspace_pages_and_keeps_every_control():
               "x-on", "x-changed", "x-count", "p-live", "p-experiment", "p-progress"):
         assert f'id="{i}"' in page, i
     assert "Sound starts muted" in page  # owner ruling: the sound hint stays
-    assert js.count("review: true") == 7  # goal_staleness, movement_summary, press_outcomes, thinking, button_labels_note, before_after, reflect
+    assert js.count("review: true") == 11  # goal_staleness, movement_summary, fixed_region, press_outcomes, press_locations, thinking, thinking_escalated, press_cap, button_labels_note, before_after, reflect
     assert '"awaiting review"' in js
 
 
@@ -1330,3 +1330,14 @@ def test_budget_post_huge_integer_is_400_without_calling(make_server, run_dir):
     assert status == 400
     assert "cap_usd must be a number from 0 to 10000" in json.loads(raw)["error"]
     assert ctl.calls == []
+
+
+def test_app_js_run_switch_defaults_match_run_settings():
+    import re
+    from pimlo.run_settings import DEFAULTS
+    js = (admin.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    found = dict((name, d == "true") for name, d in re.findall(
+        r'name: "(\w+)", group: "\w+", label: "[^"]*", def: (true|false)', js))
+    assert found == DEFAULTS
+    for name in ("thinking_escalated", "press_locations", "fixed_region", "press_cap"):
+        assert found[name] is False

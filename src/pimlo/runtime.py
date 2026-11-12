@@ -15,6 +15,7 @@ import numpy as np
 
 from pimlo.buttons import Press
 from pimlo.memory import snapshot_memory
+from pimlo.motion import change_regions
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,9 @@ class PressOutcome:
     changed: bool   # the screen just before the next press (or, after the last press, once the queue has been idle repeat_settle frames) differs from the screen just before this press
     frame: int      # frame_no of the press's first frame: equals that press's pressed_log() entry's frame_no
     press: Press
+    regions: tuple[tuple[int, int, int, int], ...] = ()  # grid-cell boxes that changed over the press (motion.change_regions); () when unchanged or when most is True
+    most: bool = False  # the change covered most of the screen or too many places (motion.change_regions)
+    measured: bool = False  # True when the game loop measured regions for this press (GameLoop.measure_regions was on)
 
 
 class _Repeat:
@@ -54,6 +58,7 @@ class GameLoop:
         self.realtime = realtime
         self.publish_memory_every = publish_memory_every
         self.audio_sink = audio_sink
+        self.measure_regions = False  # set by the bot each turn from run setting press_locations; a plain bool, read on the game thread
         self.platform = emu.platform  # the console's buttons, timing and memory
         self.thread_ident: int | None = None
         self._lock = threading.Lock()
@@ -210,8 +215,13 @@ class GameLoop:
             return
         batch, ref, frame, press = self._outcome
         self._outcome = None
+        changed = not np.array_equal(cur, ref)
+        measured = self.measure_regions  # read once: the bot may flip it between turns
+        # the region work only runs for presses that changed the screen, and only while press_locations is on
+        regions, most = change_regions(ref, cur, self.platform.grid_px) if changed and measured else ((), False)
+        outcome = PressOutcome(batch, changed, frame, press, regions, most, measured)
         with self._lock:
-            self._outcome_log.append(PressOutcome(batch, not np.array_equal(cur, ref), frame, press))
+            self._outcome_log.append(outcome)
 
     def _loop(self) -> None:
         self.thread_ident = threading.get_ident()

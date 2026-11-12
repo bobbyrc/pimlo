@@ -3,7 +3,7 @@ import json
 import pytest
 
 from pimlo import run_settings
-from pimlo.run_settings import DEFAULTS, load, save
+from pimlo.run_settings import DEFAULTS, PRESS_CAP, load, save
 
 DEFAULT = {"memory_diffs": True, "affordances": True, "goal_staleness": True,
            "repeat_presses": True,
@@ -11,7 +11,8 @@ DEFAULT = {"memory_diffs": True, "affordances": True, "goal_staleness": True,
            "show_removed": False, "halve_keeps_start": False,
            "facts_location": False, "facts_player_marker": False, "facts_entities": False,
            "facts_counters": False, "facts_dwell": False, "facts_names": False, "thinking": False,
-           "before_after": False, "reflect": False}
+           "before_after": False, "reflect": False, "thinking_escalated": False, "press_cap": False,
+           "press_locations": False, "fixed_region": False}
 
 
 def test_no_file_gives_defaults(tmp_path):
@@ -153,3 +154,12 @@ def test_removed_facts_keys_in_settings_file_are_ignored(tmp_path):
     assert "facts_money" not in load(tmp_path) and "facts_badges" not in load(tmp_path)
     assert "facts_party" not in load(tmp_path) and "facts_battle" not in load(tmp_path)
     assert load(tmp_path)["facts_counters"] is False and load(tmp_path)["facts_entities"] is False  # not mapped across
+
+
+def test_input_effects_switches_default_off_and_round_trip(tmp_path):
+    assert PRESS_CAP == 3
+    for key in ("thinking_escalated", "press_cap", "press_locations", "fixed_region"):
+        assert load(None)[key] is False
+        assert save(tmp_path, key, True) == {**DEFAULT, key: True}
+        assert load(tmp_path) == {**DEFAULT, key: True}
+        assert save(tmp_path, key, False) == DEFAULT

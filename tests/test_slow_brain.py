@@ -1141,10 +1141,11 @@ def test_reflect_turn_never_hands_over_presses_even_if_the_reply_has_them(tmp_pa
 class SystemFake(Fake):
     def __init__(self):
         super().__init__()
-        self.systems = []
+        self.systems, self.users = [], []
 
     def complete_json(self, system, user, img, schema, **kw):
         self.systems.append(system)
+        self.users.append("\n\n".join(user) if isinstance(user, list) else user)
         return super().complete_json(system, user, img, schema, **kw)
 
 
@@ -1370,3 +1371,179 @@ def test_compact_profile_gets_compact_schema(tmp_path, monkeypatch):
     monkeypatch.setattr("pimlo.slow_brain.compact_schema", lambda m: False)
     b.take_turn(inp(), False)
     assert f.schemas[-1] == schema(GB.buttons)
+
+
+class PressesFake(Fake):
+    """Replies with `n` presses, recording each call's schema and system text."""
+
+    def __init__(self, n):
+        super().__init__()
+        self.n, self.systems, self.users = n, [], []
+
+    def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None, max_tokens=None):
+        self.systems.append(system)
+        self.users.append("\n\n".join(user) if isinstance(user, list) else user)
+        super().complete_json(system, user, img, schema, reasoning, on_partial, max_tokens)
+        return PlanResult({"thought": "x", "presses": [{"buttons": ["A"], "hold": 4}] * self.n}, None, 1.5, 7, 9, None)
+
+
+def _press_cap_dir(tmp_path):
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    run_settings.save(run_dir, "press_cap", True)
+    return run_dir
+
+
+def test_press_cap_off_keeps_twelve_and_todays_text(tmp_path):
+    f = PressesFake(0)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=run_dir), False)
+    assert f.schemas[-1]["properties"]["presses"]["maxItems"] == 12
+    assert "Choose up to 12 button presses" in f.users[-1]
+    assert "Send up to 12 presses per turn in" in f.systems[-1]
+    assert "(this run's limit)" not in f.systems[-1]
+
+
+def test_press_cap_on_limits_schema_text_and_reply(tmp_path):
+    f = PressesFake(5)
+    run_dir = _press_cap_dir(tmp_path)
+    handed = []
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=run_dir, on_presses=lambda p, t: handed.append(p)), False)
+    assert f.schemas[-1]["properties"]["presses"]["maxItems"] == 3
+    assert "Choose up to 3 button presses" in f.users[-1] and "Choose up to 12" not in f.users[-1]
+    assert "Send up to 3 presses per turn (this run's limit)" in f.systems[-1]
+    assert "Send up to 12" not in f.systems[-1]
+
+
+def test_press_cap_cuts_reply_to_three_with_problem_line(tmp_path):
+    press = {"buttons": ["A"], "hold": 4}
+    d = parse({"presses": [press] * 5}, Notebook(platform=GB), GB, 3)
+    assert len(d.presses) == 3 and "too many presses; only the first 3 were used" in d.problems
+    run_dir = _press_cap_dir(tmp_path)
+    d = SlowBrain(PressesFake(5), Settings(data_dir=tmp_path)).take_turn(inp(run_dir=run_dir), False)
+    assert len(d.presses) == 3 and "too many presses; only the first 3 were used" in d.problems
+
+
+def test_press_cap_watcher_hands_over_at_most_three(tmp_path):
+    handed = []
+    reply = json.dumps({"thought": "go", "presses": [{"buttons": ["UP"], "hold": 4}] * 5, "expect": "x", "notebook": []})
+    run_dir = _press_cap_dir(tmp_path)
+    SlowBrain(StreamFake(reply), Settings(data_dir=tmp_path)).take_turn(
+        inp(run_dir=run_dir, on_presses=lambda p, t: handed.append(p)), False)
+    assert len(handed) == 1 and len(handed[0]) == 3
+    watcher = _PressWatcher(Notebook(platform=GB), GB, lambda p, t: None, 3)
+    watcher.feed(reply)
+    assert len(watcher.presses) == 3
+
+
+def test_schema_max_presses_sets_limit_and_default_is_twelve():
+    assert schema(GB.buttons, max_presses=3)["properties"]["presses"]["maxItems"] == 3
+    assert schema(GB.buttons)["properties"]["presses"]["maxItems"] == 12
+
+
+def test_thinking_escalated_thinks_only_on_escalated_turns(tmp_path):
+    from pimlo.slow_brain import THINKING_MAX_TOKENS
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    run_settings.save(run_dir, "thinking_escalated", True)
+    f = Fake()
+    b = SlowBrain(f, Settings(data_dir=tmp_path))
+    b.take_turn(inp(run_dir=run_dir), True)
+    b.take_turn(inp(run_dir=run_dir), False)
+    assert [c[1] for c in f.calls] == ["on", "off"]
+    assert f.max_tokens_seen == [THINKING_MAX_TOKENS, MAX_REPLY_TOKENS]
+
+
+def test_thinking_escalated_does_not_think_on_a_review_turn(tmp_path):
+    from pimlo.slow_brain import THINKING_MAX_TOKENS
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    run_settings.save(run_dir, "thinking_escalated", True)
+    f = Fake()
+    b = SlowBrain(f, Settings(data_dir=tmp_path))
+    b.take_turn(inp(run_dir=run_dir, reflect=True), True)
+    b.take_turn(inp(run_dir=run_dir), True)
+    assert [c[1] for c in f.calls] == ["off", "on"]
+    assert f.max_tokens_seen == [MAX_REPLY_TOKENS, THINKING_MAX_TOKENS]
+
+
+def test_thinking_on_makes_every_turn_think(tmp_path):
+    from pimlo.slow_brain import THINKING_MAX_TOKENS
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    run_settings.save(run_dir, "thinking", True)
+    f = Fake()
+    SlowBrain(f, Settings(data_dir=tmp_path)).take_turn(inp(run_dir=run_dir), False)
+    assert f.calls[0][1] == "on" and f.max_tokens_seen == [THINKING_MAX_TOKENS]
+
+
+def _pressed_turn(**kw):
+    from pimlo.slow_brain import Turn
+    return Turn("t", ["RIGHT", "A", "B"], "e", True, [], **kw)
+
+
+PRESS_LOCATIONS_TURN = ((True, ((5, 3, 5, 3),), False), (True, (), True), (False, (), False))
+
+
+def _sections_text(turn, **kw):
+    return "\n\n".join(build_sections(turn, **kw))
+
+
+def test_press_locations_names_cells_per_press_when_on():
+    t = _pressed_turn(press_regions=PRESS_LOCATIONS_TURN)
+    text = _sections_text(inp(recent_turns=[t]), press_locations=True)
+    assert "- pressed: RIGHT (changed column 5, row 3), A (changed most of the screen), B (no change) |" in text
+    assert "- pressed: RIGHT, A, B |" in _sections_text(inp(recent_turns=[t]))
+
+
+def test_press_locations_length_mismatch_renders_plain_list():
+    t = _pressed_turn(press_regions=PRESS_LOCATIONS_TURN[:2])
+    assert "- pressed: RIGHT, A, B |" in _sections_text(inp(recent_turns=[t]), press_locations=True)
+
+
+def test_press_locations_takes_precedence_over_press_outcomes():
+    t = _pressed_turn(press_regions=PRESS_LOCATIONS_TURN, press_outcomes=(False, False, False))
+    text = _sections_text(inp(recent_turns=[t]), press_locations=True, press_outcomes=True)
+    assert "- pressed: RIGHT (changed column 5, row 3), A (changed most of the screen), B (no change) |" in text
+
+
+def test_press_locations_sentence_only_when_on(tmp_path):
+    from pimlo.brief import _PRESS_LOCATIONS_SENTENCE
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    f = SystemFake()
+    b = SlowBrain(f, Settings(data_dir=tmp_path))
+    b.take_turn(inp(run_dir=run_dir), False)
+    assert _PRESS_LOCATIONS_SENTENCE not in f.systems[-1]
+    run_settings.save(run_dir, "press_locations", True)
+    b.take_turn(inp(run_dir=run_dir), False)
+    assert _PRESS_LOCATIONS_SENTENCE in f.systems[-1]
+
+
+FIXED_LINE = ("After your last 4 turns in which the picture scrolled, the grid cells at column 4, row 3 stayed in place "
+              "while the rest of the picture moved.")
+
+
+def test_fixed_region_line_follows_movement_line_only_when_on():
+    turn = inp(motion=_motion(), fixed_region=(4, ((4, 3, 4, 3),)))
+    text = "\n\n".join(build_sections(turn, movement_summary=True, fixed_region=True))
+    parts = text.split("\n\n")
+    i = next(i for i, p in enumerate(parts) if p.startswith("Your view moved"))
+    assert parts[i + 1] == FIXED_LINE
+    assert FIXED_LINE not in "\n\n".join(build_sections(turn, movement_summary=True))
+    assert FIXED_LINE not in "\n\n".join(build_sections(inp(motion=_motion(), fixed_region=None), fixed_region=True))
+
+
+def test_fixed_region_sentence_only_when_on(tmp_path):
+    from pimlo.brief import _FIXED_REGION_SENTENCE
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    f = SystemFake()
+    b = SlowBrain(f, Settings(data_dir=tmp_path))
+    turn = inp(run_dir=run_dir, fixed_region=(4, ((4, 3, 4, 3),)))
+    b.take_turn(turn, False)
+    assert _FIXED_REGION_SENTENCE not in f.systems[-1] and FIXED_LINE not in f.users[-1]
+    run_settings.save(run_dir, "fixed_region", True)
+    b.take_turn(turn, False)
+    assert _FIXED_REGION_SENTENCE in f.systems[-1] and FIXED_LINE in f.users[-1]

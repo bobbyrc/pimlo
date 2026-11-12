@@ -3,7 +3,7 @@ import re
 import pytest
 
 from pimlo import prompts
-from pimlo.brief import fast_brief, fast_user, player_brief, without_button_labels_note, without_game_facts, without_movement_summary, without_show_removed
+from pimlo.brief import fast_brief, fast_user, player_brief, with_press_cap, without_button_labels_note, without_fixed_region, without_game_facts, without_movement_summary, without_press_locations, without_show_removed
 from pimlo.buttons import Press
 from pimlo.notebook import MAX_PRESSES, readable
 from pimlo.platform import Platform
@@ -287,7 +287,7 @@ def test_brief_without_repeat_presses():
 def test_without_press_outcomes_removes_only_its_sentence():
     from pimlo.brief import PLAYER, _PRESS_OUTCOMES_SENTENCE, without_affordances, without_press_outcomes
     off = without_press_outcomes(PLAYER)
-    assert "(no change)" not in off
+    assert '"(changed)" or "(no change)"' not in off  # the press-locations sentence also says "(no change)"
     assert off == PLAYER.replace("\n" + _PRESS_OUTCOMES_SENTENCE, "")
     assert "Judge a turn by your" in off
     both = without_affordances(off)
@@ -398,3 +398,52 @@ def test_without_before_after_removes_only_its_sentence():
     assert "two images" not in off
     assert off == PLAYER.replace("\n" + _BEFORE_AFTER_SENTENCE, "")
     assert "Judge a turn by your" in off
+
+
+def test_press_locations_sentence_is_inserted_and_removed_alone():
+    from pimlo.brief import PLAYER, PRESS_LOCATIONS_TEXT, _PRESS_LOCATIONS_SENTENCE, without_press_locations
+    full = player_brief(GB)
+    assert _PRESS_LOCATIONS_SENTENCE in full and _PRESS_LOCATIONS_SENTENCE in PLAYER
+    assert "(changed column 5, row 3)" in full
+    off = without_press_locations(full)
+    assert _PRESS_LOCATIONS_SENTENCE not in off
+    assert off == full.replace("\n" + _PRESS_LOCATIONS_SENTENCE, "")
+    for on, _ in PRESS_LOCATIONS_TEXT:
+        assert on in full and on not in off
+
+
+def test_fixed_region_sentence_is_inserted_and_removed_alone():
+    from pimlo.brief import FIXED_REGION_TEXT, PLAYER, _FIXED_REGION_SENTENCE, _MOTION_SENTENCE, without_fixed_region
+    full = player_brief(GB)
+    assert _FIXED_REGION_SENTENCE in full and _FIXED_REGION_SENTENCE in PLAYER
+    assert full.index(_FIXED_REGION_SENTENCE) == full.index(_MOTION_SENTENCE) + len(_MOTION_SENTENCE) + 1
+    off = without_fixed_region(full)
+    assert _FIXED_REGION_SENTENCE not in off
+    assert off == full.replace("\n" + _FIXED_REGION_SENTENCE, "")
+    for on, _ in FIXED_REGION_TEXT:
+        assert on in full and on not in off
+
+
+def test_new_switches_off_leave_the_brief_as_it_was_before_them():
+    # Stripping both new sentences leaves exactly the pre-change template: only those two sentences were added.
+    from pimlo.brief import PLAYER, _FIXED_REGION_SENTENCE, _PRESS_LOCATIONS_SENTENCE, without_fixed_region, without_press_locations
+    assert without_fixed_region(without_press_locations(player_brief(GB))) == player_brief(GB).replace(
+        "\n" + _PRESS_LOCATIONS_SENTENCE, "").replace("\n" + _FIXED_REGION_SENTENCE, "")
+    assert without_fixed_region(without_press_locations(PLAYER)) == PLAYER.replace(
+        "\n" + _PRESS_LOCATIONS_SENTENCE, "").replace("\n" + _FIXED_REGION_SENTENCE, "")
+
+
+def test_with_press_cap_replaces_the_number_only():
+    from pimlo.brief import PLAYER
+    capped = with_press_cap(player_brief(GB), 3)
+    assert 'Send up to 3 presses per turn (this run\'s limit) in "presses"' in capped
+    assert "Send up to 12 presses" not in capped
+    assert with_press_cap(player_brief(GB), 12).replace("(this run's limit) ", "") == player_brief(GB)
+    assert capped.replace('Send up to 3 presses per turn (this run\'s limit) in "presses"', 'Send up to 12 presses per turn in "presses"') == player_brief(GB)
+    assert PLAYER.count('Send up to 12 presses per turn in "presses"') == 1
+
+
+def test_with_press_cap_returns_the_brief_unchanged_when_the_text_is_missing():
+    assert with_press_cap("no limit sentence here", 3) == "no limit sentence here"
+    twice = 'Send up to 12 presses per turn in "presses"; Send up to 12 presses per turn in "presses"'
+    assert with_press_cap(twice, 3) == twice

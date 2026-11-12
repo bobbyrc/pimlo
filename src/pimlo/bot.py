@@ -35,7 +35,7 @@ from pimlo.buttons import Press, describe, label, repeat_note, shown
 from pimlo.game_facts import Dwell
 from pimlo.model_profiles import is_remote
 from pimlo.spend import Spend
-from pimlo.motion import MotionTracker, Odometer
+from pimlo.motion import FixedRegion, MotionTracker, Odometer, fixed_cells
 from pimlo.notebook import REFLECT_EVERY, Notebook, describe_op
 from pimlo.progress import ProgressCollector, load_probe
 from pimlo.slow_brain import PRESS_HISTORY_TURNS, TurnInput, Turn, serve_reads
@@ -92,6 +92,7 @@ class Bot:
         self.history = HistoryArchive(self.run_dir, Path(root) if isinstance(root, (str, os.PathLike)) else None)
         self._turn_frame = None  # the frame a running turn's prompt was built from, for the archive
         self._seen_frame = None  # the frame of the last turn that finished; the next turn shows it first (run setting before_after)
+        self._fixed_ref = None  # the screen at the last turn start, for fixed_region (run setting fixed_region)
         self.progress = ProgressCollector(
             self.run_dir, progress_probe,
             on_error=lambda msg: self._event_quiet("progress_failed", error=msg), fps=self.platform.fps)
@@ -145,6 +146,7 @@ class Bot:
         self._prev_named: dict[str, int | None] | None = None
         self._last_press_frame = -1
         self._last_outcome_frame = -1  # frame of the last press whose outcome reached the stuck flag
+        self.fixed_region = FixedRegion()  # cells that stayed put while recent presses scrolled the picture (run setting fixed_region); in memory, so a restart starts it again
         self._last_frame_no = -1
         self._last_sig: str | None = None
         self._actions: deque[str] = deque(maxlen=10)
@@ -569,6 +571,11 @@ class Bot:
         escalate = stuck_escalate or bool(new)  # operator turns get the stronger model too
         reflect = (not new and self._since_reflect >= REFLECT_EVERY and run_settings.load(self.run_dir)["reflect"])
         self._turn_reflect = reflect
+        self.loop.measure_regions = bool(run_settings.load(self.run_dir)["press_locations"])
+        if self._fixed_ref is not None:  # the picture between the last two turn starts: settled frames, not the presses' mid-step windows
+            changed = not np.array_equal(self._fixed_ref, obs.frame)
+            self.fixed_region.add(changed, fixed_cells(self._fixed_ref, obs.frame, self.platform.grid_px) if changed else None)
+        self._fixed_ref = obs.frame.copy()  # every turn start, so a failed or discarded turn does not count its scroll twice
         strong = escalate or reflect  # a review turn uses the stronger model without being an escalation
         self._turn_escalated = strong
         q = queue.SimpleQueue()
@@ -590,10 +597,13 @@ class Bot:
         self._aff_prev, self._aff_labels = fp, []
         press_outcomes = None  # the previous turn's presses: did the screen change over each one (run setting press_outcomes)
         if self._outcomes_for is not None:
-            got = tuple(o.changed for o in self.loop.outcome_log() if o.batch == self._outcomes_for)
+            outs = [o for o in self.loop.outcome_log() if o.batch == self._outcomes_for]
+            got = tuple(o.changed for o in outs)
+            # grid boxes per press; unknown (None) when any press was not measured, e.g. press_locations was switched on mid-turn
+            regions = tuple((o.changed, o.regions, o.most) for o in outs) if all(o.measured for o in outs) else None
             if self._turns and len(got) == len(self._turns[-1].buttons):
                 press_outcomes = got
-                self._turns[-1] = dataclasses.replace(self._turns[-1], press_outcomes=got)
+                self._turns[-1] = dataclasses.replace(self._turns[-1], press_outcomes=got, press_regions=regions)
             self._outcomes_for = None
         self._event("turn_start", model=model, escalated=strong, screen_changed=screen_changed,
                     screen_new=visit.new, screen_seen=visit.seen_before,
@@ -647,6 +657,7 @@ class Bot:
             stuck_reason=self.stuck.reason if stuck else None,
             stuck_count=self.stuck.count() if stuck else 0,
             motion=self.odometer.summary(),
+            fixed_region=self.fixed_region.region(),
             game_facts=list(self.progress.facts),
             dwell=self.dwell.summary() if spot is not None else None,
             previous_frame=self._seen_frame,

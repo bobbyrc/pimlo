@@ -6,7 +6,7 @@ import pytest
 
 from pimlo.buttons import Press
 from pimlo.platform import Platform
-from pimlo.runtime import GameLoop, GameLoopError
+from pimlo.runtime import GameLoop, GameLoopError, PressOutcome
 
 
 class FakeEmu:
@@ -454,4 +454,82 @@ def test_empty_submit_still_counts_a_batch():
     g = GameLoop(ButtonEmu(), realtime=False)
     assert g.submit([], "slow") == 1
     assert g.submit([Press(frozenset({"A"}), 1, 0)], "slow") == 2
+
+
+class PatchEmu(FakeEmu):
+    """A full-size screen; a press of A changes one 16x16 patch at grid cell (col 2, row 1)."""
+
+    platform = Platform(("A", "B", "UP"), 60.0, 160, 144, ((0xC000, 0x2000), (0xFF80, 0x7F)))
+
+    def __init__(self):
+        super().__init__()
+        self.count = 0
+
+    def step(self, pressed=frozenset()):
+        super().step(pressed)
+        if "A" in pressed:
+            self.count += 1
+
+    def frame(self):
+        self._touch()
+        f = np.zeros((144, 160, 3), dtype=np.uint8)
+        f[16:32, 32:48, 0] = self.count % 256
+        return f
+
+
+def test_changed_press_records_its_region_grid_cells():
+    g = GameLoop(PatchEmu(), realtime=False)
+    g.measure_regions = True
+    g.submit([Press(frozenset({"A"}), 1, 0)], "slow")
+    g.start()
+    wait_until(lambda: g.outcome_log())
+    g.stop()
+    (o,) = g.outcome_log()
+    assert o.changed is True
+    assert o.regions == ((2, 1, 2, 1),)
+    assert o.most is False
+
+
+def test_unchanged_press_has_default_region_fields():
+    g = GameLoop(PatchEmu(), realtime=False)
+    g.submit([Press(frozenset({"B"}), 1, 0)], "slow")
+    g.start()
+    wait_until(lambda: g.outcome_log())
+    g.stop()
+    (o,) = g.outcome_log()
+    assert (o.changed, o.regions, o.most) == (False, (), False)
+
+
+def test_regions_stay_empty_while_measure_regions_is_off():
+    g = GameLoop(PatchEmu(), realtime=False)
+    g.submit([Press(frozenset({"A"}), 1, 0)], "slow")
+    g.start()
+    wait_until(lambda: g.outcome_log())
+    g.stop()
+    (o,) = g.outcome_log()
+    assert (o.changed, o.regions, o.most) == (True, (), False)
+
+
+def test_press_outcome_defaults_keep_four_argument_construction():
+    o = PressOutcome(1, True, 0, Press(frozenset({"A"}), 1, 0))
+    assert (o.regions, o.most, o.measured) == ((), False, False)
+
+
+def test_measured_is_true_for_changed_and_unchanged_presses_while_measure_regions_is_on():
+    g = GameLoop(PatchEmu(), realtime=False)
+    g.measure_regions = True
+    g.submit([Press(frozenset({"A"}), 1, 0), Press(frozenset({"B"}), 1, 0)], "slow")
+    g.start()
+    wait_until(lambda: len(g.outcome_log()) >= 2)
+    g.stop()
+    assert [(o.changed, o.measured) for o in g.outcome_log()] == [(True, True), (False, True)]
+
+
+def test_measured_is_false_while_measure_regions_is_off():
+    g = GameLoop(PatchEmu(), realtime=False)
+    g.submit([Press(frozenset({"A"}), 1, 0), Press(frozenset({"B"}), 1, 0)], "slow")
+    g.start()
+    wait_until(lambda: len(g.outcome_log()) >= 2)
+    g.stop()
+    assert [(o.changed, o.measured) for o in g.outcome_log()] == [(True, False), (False, False)]
 

@@ -254,6 +254,138 @@ def print_world_table(rows):
               f"{r['presses_str'][:60]} | {th}")
 
 
+SCORE2_RECS = [84, 88, 92, 96, 100, 104, 110, 116]
+SCORE2_VARIANTS = ["live", "p1_base", "base", "cap", "loc"]
+OUT_KEYS = ["advanced", "repaired", "repaired_overdeleted", "neutral", "regressed", "unsimulable"]
+WORLD_IDS = ["296-wbase", "296-fixed"]
+OUT_SHORT = {"advanced": "adv", "repaired": "rep", "repaired_overdeleted": "repOD",
+             "neutral": "neu", "regressed": "reg", "unsimulable": "unsim"}
+
+
+def first_error(true_name, trace):
+    """Index in the repeat-expanded trace of the first press that puts a wrong letter on a clean name."""
+    prev = true_name
+    for i, name in enumerate(trace):
+        if name.startswith("unsimulable"):
+            break
+        if ie.wrong(name) > ie.wrong(prev) and ie.wrong(prev) == 0:
+            return i
+        prev = name
+    return None
+
+
+def name_rows(replies, records, keys, want):
+    """Scored name-rec rows for the logged variants in want (no archive live rows)."""
+    sel = [r for r in replies if as_int(r.get("rec")) in SCORE2_RECS and str(r.get("variant")) in want]
+    return [r for r in build_rows(sel, records, keys) if r["variant"] != "live"]
+
+
+def live_rows(records, keys):
+    """The archived answer per name rec, with no latency (the log has none for it)."""
+    rows = [r for r in build_rows([], records, keys)
+            if r["variant"] == "live" and r["rec"] in SCORE2_RECS]
+    for r in rows:
+        r["latency_s"] = None
+    return rows
+
+
+def add_error_fields(r):
+    fe = first_error(r["true_name"], r["trace"]) if "trace" in r else None
+    r["first_error_press"] = fe
+    r["blind_after_error"] = None if fe is None else r["n_presses"] - fe - 1
+    return r
+
+
+def print_score2_table(rows):
+    head = (f"{'variant':9}{'n':>4}{'unscr':>6}{'nameOK':>7}{'curOK':>6}"
+            + "".join(f"{OUT_SHORT[o]:>7}" for o in OUT_KEYS)
+            + f"{'items':>6}{'presses':>8}{'1stErr':>7}{'blindM':>7}{'blindX':>7}{'lat_s':>7}")
+    print("score2 (n = replies, unscr = no name score; outcomes: " + ", ".join(
+        f"{OUT_SHORT[o]}={o}" for o in OUT_KEYS) + ")")
+    print(head)
+    for v in SCORE2_VARIANTS:
+        vr = [r for r in rows if r["variant"] == v]
+        ok = [r for r in vr if "outcome" in r]
+        cnt = [sum(1 for r in ok if r["outcome"] == o) for o in OUT_KEYS]
+        blind = [r["blind_after_error"] for r in ok if r["blind_after_error"] is not None]
+        lat = [r["latency_s"] for r in vr if r["latency_s"] is not None]
+        print(f"{v:9}{len(vr):>4}{len(vr) - len(ok):>6}"
+              f"{sum(r['name_read_ok'] for r in ok):>7}{sum(r['cursor_read_ok'] for r in ok):>6}"
+              + "".join(f"{c:>7}" for c in cnt)
+              + f"{fmt(statistics.mean([r['n_press_items'] for r in ok]) if ok else None):>6}"
+              + f"{fmt(statistics.mean([r['n_presses'] for r in ok]) if ok else None):>8}"
+              + f"{sum(1 for r in ok if r['first_error_press'] is not None):>7}"
+              + f"{fmt(statistics.mean(blind) if blind else None):>7}"
+              + f"{fmt(max(blind) if blind else None, 0):>7}"
+              + f"{fmt(statistics.mean(lat) if lat else None, 2):>7}")
+
+
+def print_score2_lines(rows):
+    print("per rec: result_name (outcome, presses n)")
+    for rec in SCORE2_RECS:
+        rr = [r for r in rows if r["rec"] == rec]
+        t = next((r for r in rr if "true_name" in r), None)
+        if t is None:
+            print(f"rec {rec}: not a name screen or no reply")
+            continue
+        parts = []
+        for v in SCORE2_VARIANTS:
+            r = next((x for x in rr if x["variant"] == v), None)
+            if r is None:
+                cell = "-"
+            elif "outcome" not in r:
+                cell = "unscored"
+            else:
+                res = "UNSIM" if r["result_name"] is None else repr(r["result_name"])
+                cell = f"{res} ({r['outcome']}, presses {r['n_presses']})"
+            parts.append(f"{v}: {cell}")
+        print(f"rec {rec} true {t['true_name']!r} cursor {t['true_cursor_char']!r} | " + " | ".join(parts))
+
+
+def print_world2(path):
+    if path is None or not path.exists():
+        print("world: skipped (no --replies2 file)")
+        return
+    replies, _ = load_replies(path)
+    for want in WORLD_IDS:
+        row = next((r for r in replies if r.get("id") == want), None)
+        if row is None:
+            print(f"== {want}: missing ==")
+            continue
+        obj, _ = parse_content(row.get("content"))
+        if obj is None:
+            print(f"== {want}: unparseable reply ==")
+            continue
+        try:
+            pres = ie.presses_str(obj["presses"])
+        except Exception:
+            pres = json.dumps(obj["presses"])
+        print(f"== {want} ==")
+        print("thought: " + (obj.get("thought") or ""))
+        print("presses: " + pres)
+
+
+def score2(args):
+    records = ie.load_records(args.hist)
+    keys = json.load(open(ie.KEYS))
+    r2, bad = load_replies(args.replies)
+    p1, bad1 = load_replies(args.phase1)
+    rows = name_rows(r2, records, keys, {"base", "cap", "loc"})
+    for r in name_rows(p1, records, keys, {"base"}):
+        r["variant"] = "p1_base"  # the phase-1 log's base, kept apart from the r2 base
+        rows.append(r)
+    rows += live_rows(records, keys)
+    rows = [add_error_fields(r) for r in rows]
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as fh:
+        for r in rows:
+            fh.write(json.dumps(r, ensure_ascii=False, default=str) + "\n")
+    print_score2_table(rows)
+    print_score2_lines(rows)
+    print_world2(args.replies2)
+    print(f"(replies lines unreadable: r2={bad} phase1={bad1})")
+
+
 def print_errors(rows, bad):
     print(f"errors (replies lines unreadable: {bad}):")
     for v in sorted({r["variant"] for r in rows}, key=lambda x: (x != "live", x)):
@@ -279,18 +411,30 @@ def selftest():
     assert how == "parse_error" and obj is None
     assert ie.claim_name("The name field shows 'pimlo' now.") == "pimlo"
     assert sf.parse_claim("I am at the top right of the map.")[:2] == ("right", "top")
+    # first_error: index of the first press that adds a wrong letter to a clean name
+    assert first_error("pimlo", ["p", "pi", "pimlo", "pimlox"]) == 3
+    assert first_error("pimlo", ["pimlo", "pimlx"]) == 1
+    assert first_error("pimlo", ["xpimlo"]) == 0
+    assert first_error("pimlo", ["pimlx", "pimlxa"]) == 0
+    assert first_error("pimlo", ["pimlo", "unsimulable: x"]) is None
+    assert first_error("pimlo", []) is None
     print("selftest ok")
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    p.add_argument("cmd", nargs="?", default="score", choices=["score", "selftest"])
+    p.add_argument("cmd", nargs="?", default="score", choices=["score", "score2", "selftest"])
     p.add_argument("--hist", type=Path)
     p.add_argument("--replies", type=Path)
     p.add_argument("--out", type=Path)
+    p.add_argument("--phase1", type=Path, help="score2: phase-1 reply log (its base rows)")
+    p.add_argument("--replies2", type=Path, help="score2: world replies (optional)")
     args = p.parse_args(argv)
     if args.cmd == "selftest":
         selftest()
+        return
+    if args.cmd == "score2":
+        score2(args)
         return
     records = ie.load_records(args.hist)
     keys = json.load(open(ie.KEYS))

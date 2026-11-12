@@ -8,6 +8,11 @@ Commands (run from the repo root):
   python3 docs/measurements/input_effects_call.py --cases $S/cases.jsonl --log $S/replies.jsonl \
       --gap 20 --max-calls 60 --only 84-base,90-po --live-events $S/run/events.jsonl
   python3 docs/measurements/input_effects_call.py --cases $S/cases.jsonl --log $S/dry.jsonl --dry-run
+  python3 docs/measurements/input_effects_call.py --selftest
+
+The live guard (--live-events) checks the bot's events file before each call and pauses the run when the live
+model's throughput (completion tokens per second, over its last 8 turns of at least 200 tokens) falls below 0.6 of
+its starting baseline, or when two turn_failed events land in 10 minutes.
 
 Credential: the environment variable LLAMA_SWAP_BT0_BASIC_AUTH, else the line LLAMA_SWAP_BT0_BASIC_AUTH=...
 in ~/.config/pimlo/secrets.env (user:password). It is sent as HTTP basic auth and is never printed or logged.
@@ -33,9 +38,10 @@ TIMEOUT_S = 300
 MAX_CALLS_CAP = 60
 LIVE_WINDOW_LINES = 400
 LIVE_TURNS = 8
+LIVE_MIN_TOKENS = 200  # shorter turns are too noisy to judge throughput
 LIVE_FAIL_WINDOW_S = 600
 LIVE_FAIL_LIMIT = 2
-LIVE_SLOW_FACTOR = 2.0
+LIVE_SLOW_FRACTION = 0.6
 LIVE_WAIT_S = 300
 MAX_CONSECUTIVE_ERRORS = 2
 
@@ -95,18 +101,29 @@ def live_events(path: Path) -> list[dict]:
     return out
 
 
-def median_latency(events: list[dict]) -> float | None:
-    lat = [e["latency_s"] for e in events if e.get("kind") == "turn" and isinstance(e.get("latency_s"), (int, float))]
-    return statistics.median(lat[-LIVE_TURNS:]) if lat else None
+def throughput(e: dict) -> float | None:
+    """Completion tokens per second of one live turn event, or None when it cannot be judged."""
+    lat, tok = e.get("latency_s"), e.get("completion_tokens")
+    if e.get("kind") != "turn" or not isinstance(lat, (int, float)) or not isinstance(tok, (int, float)):
+        return None
+    if lat <= 0 or tok < LIVE_MIN_TOKENS:
+        return None
+    return tok / lat
 
 
-def live_problem(path: Path, baseline: float | None) -> str | None:
-    """Why the live bot looks unwell, or None. Reads the bot's events file; never writes to it."""
-    events = live_events(path)
+def recent_throughput(events: list[dict]) -> float | None:
+    """Median throughput of the last LIVE_TURNS qualifying turns, or None when there are none."""
+    tps = [t for t in (throughput(e) for e in events) if t is not None][-LIVE_TURNS:]
+    return statistics.median(tps) if tps else None
+
+
+def live_problem(events: list[dict], baseline: float | None) -> str | None:
+    """Why the live bot looks unwell, or None. Works on events already read; never writes to the bot's file."""
     if baseline is not None:
-        now_med = median_latency(events)
-        if now_med is not None and now_med > LIVE_SLOW_FACTOR * baseline:
-            return f"median turn latency {now_med:.1f} s over the last {LIVE_TURNS} turns is over 2x the baseline {baseline:.1f} s"
+        now_tps = recent_throughput(events)
+        if now_tps is not None and now_tps < LIVE_SLOW_FRACTION * baseline:
+            return (f"median throughput {now_tps:.1f} tok/s over the last {LIVE_TURNS} turns is under "
+                    f"0.6x the baseline {baseline:.1f} tok/s")
     now = time.time()
     fails = sum(1 for e in events if e.get("kind") == "turn_failed" and now - float(e.get("t", 0)) <= LIVE_FAIL_WINDOW_S)
     if fails >= LIVE_FAIL_LIMIT:
@@ -116,12 +133,12 @@ def live_problem(path: Path, baseline: float | None) -> str | None:
 
 def guard(path: Path, baseline: float | None) -> bool:
     """True to go on. A problem gets one wait of LIVE_WAIT_S and one recheck; a second problem stops the run."""
-    why = live_problem(path, baseline)
+    why = live_problem(live_events(path), baseline)
     if why is None:
         return True
     print(f"live guard: {why}; waiting {LIVE_WAIT_S} s", file=sys.stderr)
     time.sleep(LIVE_WAIT_S)
-    why = live_problem(path, baseline)
+    why = live_problem(live_events(path), baseline)
     if why is None:
         return True
     print(f"live guard: still {why}; stopping", file=sys.stderr)
@@ -163,10 +180,35 @@ def send(case: dict, auth: str | None, redact) -> dict:
     return rec
 
 
+def selftest() -> None:
+    """Check the live guard on fake in-memory events; asserts, so any failure stops with a traceback."""
+    now = time.time()
+
+    def turn(tok: int, lat: float) -> dict:
+        return {"kind": "turn", "t": now, "completion_tokens": tok, "latency_s": lat}
+
+    # 50 tok/s baseline from eight normal turns; the 100-token turn is too short and must be ignored
+    baseline = recent_throughput([turn(1000, 20.0)] * 8 + [turn(100, 1000.0)])
+    assert baseline == 50.0, baseline
+    # a slow but long turn (3,200 tokens in 52 s, 61.5 tok/s) must not trip the guard
+    assert live_problem([turn(1000, 20.0)] * 7 + [turn(3200, 52.0)], baseline) is None
+    # halved throughput (1,000 tokens in 40 s, 25 tok/s) must trip it, printing both numbers
+    why = live_problem([turn(1000, 40.0)] * 8, baseline)
+    assert why and "25.0 tok/s" in why and "50.0 tok/s" in why, why
+    # no qualifying events: no throughput check
+    assert recent_throughput([turn(100, 5.0)]) is None
+    assert live_problem([turn(100, 5.0)], baseline) is None
+    # two turn_failed events in the last 10 minutes trip the guard
+    fails = [{"kind": "turn_failed", "t": now}] * 2
+    assert "turn_failed" in (live_problem(fails, baseline) or ""), fails
+    print("selftest ok")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--cases", required=True, type=Path)
-    ap.add_argument("--log", required=True, type=Path)
+    ap.add_argument("--cases", type=Path)
+    ap.add_argument("--log", type=Path)
+    ap.add_argument("--selftest", action="store_true", help="check the live guard on fake events and exit")
     ap.add_argument("--gap", type=float, default=20.0, help="seconds between calls (default 20)")
     ap.add_argument("--max-calls", type=int, default=MAX_CALLS_CAP, help=f"calls per run, at most {MAX_CALLS_CAP}")
     ap.add_argument("--only", default="", help="comma-separated case ids to send")
@@ -174,6 +216,11 @@ def main() -> None:
     ap.add_argument("--url-prefix", default=DEFAULT_URL_PREFIX, help="every case URL must start with this")
     ap.add_argument("--dry-run", action="store_true", help="print what would be sent; no credential, no request")
     a = ap.parse_args()
+    if a.selftest:
+        selftest()
+        return
+    if a.cases is None or a.log is None:
+        ap.error("--cases and --log are required")
 
     max_calls = min(a.max_calls, MAX_CALLS_CAP)
     if max_calls != a.max_calls:
@@ -198,8 +245,9 @@ def main() -> None:
     auth = "Basic " + base64.b64encode(secret.encode()).decode()
     baseline = None
     if a.live_events is not None:
-        baseline = median_latency(live_events(a.live_events))
-        print(f"live guard baseline: {baseline} s", file=sys.stderr)
+        baseline = recent_throughput(live_events(a.live_events))
+        print(f"live guard baseline: {baseline:.1f} tok/s" if baseline is not None
+              else "live guard baseline: none (no qualifying turns)", file=sys.stderr)
 
     errors = 0
     sent = 0
