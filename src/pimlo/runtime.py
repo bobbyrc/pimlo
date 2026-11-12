@@ -15,6 +15,7 @@ import numpy as np
 
 from pimlo.buttons import Press
 from pimlo.memory import snapshot_memory
+from pimlo.motion import change_regions, fixed_cells
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,9 @@ class PressOutcome:
     changed: bool   # the screen just before the next press (or, after the last press, once the queue has been idle repeat_settle frames) differs from the screen just before this press
     frame: int      # frame_no of the press's first frame: equals that press's pressed_log() entry's frame_no
     press: Press
+    regions: tuple[tuple[int, int, int, int], ...] = ()  # grid-cell boxes that changed over the press (motion.change_regions); () when unchanged or when most is True
+    most: bool = False  # the change covered most of the screen or too many places (motion.change_regions)
+    fixed: frozenset[tuple[int, int]] | None = None  # cells that stayed put while the picture scrolled (motion.fixed_cells); None when it did not scroll or nothing changed
 
 
 class _Repeat:
@@ -210,8 +214,15 @@ class GameLoop:
             return
         batch, ref, frame, press = self._outcome
         self._outcome = None
+        changed = not np.array_equal(cur, ref)
+        if not changed:
+            outcome = PressOutcome(batch, False, frame, press)
+        else:  # the region work only runs for presses that changed the screen
+            regions, most = change_regions(ref, cur, self.platform.grid_px)
+            fixed = fixed_cells(ref, cur, self.platform.grid_px)
+            outcome = PressOutcome(batch, True, frame, press, regions, most, fixed)
         with self._lock:
-            self._outcome_log.append(PressOutcome(batch, not np.array_equal(cur, ref), frame, press))
+            self._outcome_log.append(outcome)
 
     def _loop(self) -> None:
         self.thread_ident = threading.get_ident()
