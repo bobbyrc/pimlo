@@ -15,17 +15,18 @@ from pathlib import Path
 
 from pimlo import game_facts, prompts, run_settings
 from pimlo.screens import Visit, prompt_line
-from pimlo.motion import MotionSummary, prompt_line as motion_line
+from pimlo.motion import MotionSummary, cells_text, prompt_line as motion_line
 from pimlo.affordances import ActionStats, prompt_line as affordance_line
-from pimlo.brief import (player_brief, without_affordances, without_before_after, without_button_labels_note,
-                         without_game_facts, without_memory_diffs, without_movement_summary, without_press_outcomes,
-                         without_reflect, without_repeat, without_show_removed)
+from pimlo.brief import (player_brief, with_press_cap, without_affordances, without_before_after, without_button_labels_note,
+                         without_fixed_region, without_game_facts, without_memory_diffs, without_movement_summary,
+                         without_press_locations, without_press_outcomes, without_reflect, without_repeat, without_show_removed)
 from pimlo.buttons import Press
 from pimlo.game_facts import DwellSummary
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
 from pimlo.model_profiles import compact_schema, strict_schema
 from pimlo.notebook import MAX_PRESSES, Notebook, _press, parse_address
 from pimlo.planner_client import PlannerClient, PlannerError, ReplyCutOff
+from pimlo.run_settings import PRESS_CAP
 from pimlo.screen import grid_png
 
 MAX_READ_BYTES = 2048
@@ -132,9 +133,10 @@ def reflect_schema(buttons: tuple[str, ...], strict: bool = False, compact: bool
     return _strict(s) if strict else s
 
 
-def schema(buttons: tuple[str, ...], strict: bool = False, reply: bool = False, compact: bool = False) -> dict:
+def schema(buttons: tuple[str, ...], strict: bool = False, reply: bool = False, compact: bool = False,
+           max_presses: int = MAX_PRESSES) -> dict:
     """The reply schema; the button enum is the running console's buttons. reply makes "reply" required (an
-    operator turn). strict is the form remote endpoints need (_strict). compact sends one notebook-op object instead of an anyOf (_notebook_op)."""
+    operator turn). strict is the form remote endpoints need (_strict). compact sends one notebook-op object instead of an anyOf (_notebook_op). max_presses is the presses array's limit (run setting press_cap)."""
     s = {
         "type": "object",
         "properties": {
@@ -142,7 +144,7 @@ def schema(buttons: tuple[str, ...], strict: bool = False, reply: bool = False, 
             "expect": {"type": "string"},
             "presses": {
                 "type": "array",
-                "maxItems": 12,
+                "maxItems": max_presses,
                 # each press needs buttons, a wait or a routine, so {} can't be sent; empty buttons stay allowed
                 # (minItems 1 made the model invent a button when it meant to wait)
                 "items": _press_item(buttons),
@@ -178,6 +180,7 @@ class Turn:
     goal: str = ""  # the notebook goal after this turn's ops
     repeats: tuple[str, ...] = ()  # repeat outcomes of this turn's presses (buttons.repeat_note), filled in at the next turn
     press_outcomes: tuple[bool, ...] | None = None  # per press, in buttons order: did the screen change over it (GameLoop.outcome_log)? None = not known; filled in at the next turn
+    press_regions: tuple[tuple[bool, tuple[tuple[int, int, int, int], ...], bool], ...] | None = None  # per press, in buttons order: (changed, grid boxes that changed, changed most of the screen) (GameLoop.outcome_log); None = not known
 
 
 @dataclass
@@ -206,6 +209,7 @@ class TurnInput:
     stuck_reason: str | None = None  # why the stuck flag tripped (StuckFlag.reason: "repeat", "unchanged" or "goal"); None = not known, a generic line
     stuck_count: int = 0  # the count that tripped it (StuckFlag.count)
     motion: MotionSummary | None = None  # the view's movement over recent turns (motion.Odometer.summary); None = no line
+    fixed_region: tuple[int, tuple[tuple[int, int, int, int], ...]] | None = None  # (scrolling presses remembered, boxes) from motion.FixedRegion.region(); None = no line
     game_facts: list[dict] = field(default_factory=list)  # the game plug-in's typed fact records (probe "facts"; see game_facts); each shown while run setting facts_<key> is on
     previous_frame: object = None  # the frame the model saw on its previous finished turn; None when there is none, e.g. the first turn of a process; shown first when run setting before_after is on
     reflect: bool = False  # this is a review turn (run setting reflect): the reply may hold only a thought and notebook operations, and the prompt lists all recent turns
@@ -231,13 +235,25 @@ class SlowDecision:
     finish_reason: str | None = None  # the server's finish_reason; "length" on a cut-off reply, None on other failures
 
 
-def _turn_line(t: Turn, texts: dict[str, str], press_outcomes: bool = False) -> str:
+def _region_mark(button: str, region: tuple[bool, tuple[tuple[int, int, int, int], ...], bool]) -> str:
+    changed, boxes, most = region
+    if not changed:
+        return f"{button} (no change)"
+    if most:
+        return f"{button} (changed most of the screen)"
+    return f"{button} (changed {cells_text(boxes)})" if boxes else f"{button} (changed)"
+
+
+def _turn_line(t: Turn, texts: dict[str, str], press_outcomes: bool = False, press_locations: bool = False) -> str:
     def clip(s: str, n: int) -> str:
         return " ".join(s.split())[:n]  # one line per turn, whatever the model wrote
 
     changed = {True: "yes", False: "no", None: "not yet"}[t.screen_changed]
+    regions = t.press_regions if press_locations and t.press_regions is not None and len(t.press_regions) == len(t.buttons) else None
     marks = t.press_outcomes if press_outcomes and t.press_outcomes is not None and len(t.press_outcomes) == len(t.buttons) else None
-    if marks is None:
+    if regions is not None:  # run setting press_locations (takes precedence over press_outcomes): each press with the grid cells it changed
+        pressed = ", ".join(_region_mark(b, r) for b, r in zip(t.buttons, regions)) or "-"
+    elif marks is None:
         pressed = ", ".join(t.buttons) or "-"
     else:  # run setting press_outcomes: each press with what it did to the screen
         pressed = ", ".join(f"{b} ({'changed' if c else 'no change'})" for b, c in zip(t.buttons, marks)) or "-"
@@ -277,7 +293,8 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
                    affordances: bool = True, goal_staleness: bool = True,
                    movement_summary: bool = False, facts_on: frozenset[str] = frozenset(),
                    show_removed: bool = False, facts_names: bool = False, press_outcomes: bool = False,
-                   before_after: bool = False, reflect: bool = False) -> list[str]:
+                   before_after: bool = False, reflect: bool = False, press_locations: bool = False,
+                   fixed_region: bool = False, max_presses: int | None = None) -> list[str]:
     """The turn prompt as up to three groups (operator, notebook, the rest), each joined by a blank line.
     memory_diffs=False leaves out the memory bytes that changed (an admin-page switch).
     affordances=False leaves out the "on this screen before" line (an admin-page switch).
@@ -287,6 +304,9 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     press_outcomes=True marks each press in the recent turns with whether the screen changed over it (an admin-page switch).
     before_after=True closes with the two-image request (turn_closing_pair) because this turn carries two images.
     reflect=True lists all recent turns and closes with the review-turn request (turn_reflect).
+    press_locations=True marks each press in the recent turns with the grid cells it changed (an admin-page switch; wins over press_outcomes).
+    fixed_region=True adds the line naming the grid cells that stayed in place while the picture scrolled (an admin-page switch).
+    max_presses=N makes the closing request say "Choose up to N button presses" (run setting press_cap).
     facts_on: the fact keys whose run setting facts_<key> is on; their game facts (and the time-here line for "dwell") are shown as one block.
     facts_names: show the names the game supplies instead of neutral ids."""
     texts = prompts.defaults() if texts is None else texts
@@ -318,7 +338,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     nb_end = len(parts)
     if inp.recent_turns:
         recent = inp.recent_turns if reflect else inp.recent_turns[-MAX_RECENT_TURNS:]
-        parts.append(prompts.fill(texts["turn_recent"], {"turns": "\n".join(_turn_line(t, texts, press_outcomes) for t in recent)}))
+        parts.append(prompts.fill(texts["turn_recent"], {"turns": "\n".join(_turn_line(t, texts, press_outcomes, press_locations) for t in recent)}))
         goal, goal_turns = inp.notebook.goal or "", 0
         for t in reversed(inp.recent_turns):
             if t.goal != goal:
@@ -336,6 +356,9 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
         parts.append(facts)
     if movement_summary and inp.motion is not None:
         parts.append(motion_line(inp.motion, texts, inp.platform.grid_px))
+    if fixed_region and inp.fixed_region is not None:
+        n, boxes = inp.fixed_region
+        parts.append(prompts.fill(texts["turn_fixed_region"], {"n": str(n), "where": cells_text(boxes)}))
     if affordances and inp.affordances:
         line = affordance_line(inp.affordances, inp.platform.buttons, texts["turn_affordances"])
         if line is not None:
@@ -363,7 +386,10 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
         parts.append(prompts.fill(texts["turn_reflect"], {"turns": str(len(inp.recent_turns))}))
     else:
         closing = "turn_closing_pair" if before_after else "turn_closing"
-        parts.append(prompts.fill(texts[closing], {"grid_px": str(inp.platform.grid_px)}))
+        text = prompts.fill(texts[closing], {"grid_px": str(inp.platform.grid_px)})
+        if max_presses is not None:
+            text = text.replace("Choose up to 12 button presses", f"Choose up to {max_presses} button presses")
+        parts.append(text)
     groups = [parts[:op_end], parts[op_end:nb_end], parts[nb_end:]]
     return ["\n\n".join(g) for g in groups if g]
 
@@ -391,7 +417,7 @@ def _items(data: dict, key: str, problems: list[str]) -> list:
     return []
 
 
-def parse_presses(items: list, notebook: Notebook, platform, problems: list[str]) -> list[Press]:
+def parse_presses(items: list, notebook: Notebook, platform, problems: list[str], max_presses: int = MAX_PRESSES) -> list[Press]:
     presses: list[Press] = []
     for item in items:
         try:
@@ -406,9 +432,9 @@ def parse_presses(items: list, notebook: Notebook, platform, problems: list[str]
                 presses.append(_press(item, platform))  # _press validates against the platform
         except (ValueError, TypeError) as e:
             problems.append(str(e))
-    if len(presses) > MAX_PRESSES:
-        problems.append(f"too many presses; only the first {MAX_PRESSES} were used")
-        presses = presses[:MAX_PRESSES]
+    if len(presses) > max_presses:
+        problems.append(f"too many presses; only the first {max_presses} were used")
+        presses = presses[:max_presses]
     return presses
 
 
@@ -459,8 +485,8 @@ def _top_level_fields(text: str) -> dict:
 class _PressWatcher:
     """Watches a streamed reply and hands its presses over once, as soon as the "presses" array is complete."""
 
-    def __init__(self, notebook: Notebook, platform, on_presses) -> None:
-        self.notebook, self.platform, self.on_presses = notebook, platform, on_presses
+    def __init__(self, notebook: Notebook, platform, on_presses, max_presses: int = MAX_PRESSES) -> None:
+        self.notebook, self.platform, self.on_presses, self.max_presses = notebook, platform, on_presses, max_presses
         self.items: list | None = None  # the complete "presses" array, once seen
         self.presses: list[Press] = []
         self.thought = ""
@@ -477,7 +503,7 @@ class _PressWatcher:
         self.thought = thought if isinstance(thought, str) else ""
         items = fields["presses"]
         self.items = items if isinstance(items, list) else []
-        self.presses = parse_presses(self.items, self.notebook, self.platform, [])
+        self.presses = parse_presses(self.items, self.notebook, self.platform, [], self.max_presses)
         if self.presses and self.on_presses is not None:
             self.on_presses(list(self.presses), self.thought)
 
@@ -530,14 +556,14 @@ def normalise_keys(data: dict, problems: list[str]) -> dict:
     return out
 
 
-def parse(data: dict, notebook: Notebook, platform) -> SlowDecision:
+def parse(data: dict, notebook: Notebook, platform, max_presses: int = MAX_PRESSES) -> SlowDecision:
     problems: list[str] = []
     if not isinstance(data, dict):
         problems.append("reply was not a JSON object")
         data = {}
     data = _drop_nulls(data)
     data = normalise_keys(data, problems)
-    presses = parse_presses(_items(data, "presses", problems), notebook, platform, problems)
+    presses = parse_presses(_items(data, "presses", problems), notebook, platform, problems, max_presses)
     reads: list[tuple[int, int]] = []
     total = 0
     for item in _items(data, "read", problems):
@@ -589,7 +615,10 @@ class SlowBrain:
         press_outcomes = settings["press_outcomes"]
         before_after = settings["before_after"]
         reflect = inp.reflect
-        thinking = settings["thinking"]
+        thinking = settings["thinking"] or (settings["thinking_escalated"] and escalate)
+        press_locations, fixed_region = settings["press_locations"], settings["fixed_region"]
+        press_cap = settings["press_cap"]
+        cap = PRESS_CAP if press_cap else MAX_PRESSES
         facts_on = game_facts.enabled(settings)
         facts_names = game_facts.names_on(settings)
         if not memory_diffs:
@@ -610,6 +639,12 @@ class SlowBrain:
             system = without_press_outcomes(system)
         if not before_after:
             system = without_before_after(system)
+        if not press_locations:
+            system = without_press_locations(system)
+        if not fixed_region:
+            system = without_fixed_region(system)
+        if press_cap:
+            system = with_press_cap(system, PRESS_CAP)
         if not settings["reflect"]:
             system = without_reflect(system)
         if self.system is None:
@@ -618,7 +653,8 @@ class SlowBrain:
         sections = build_sections(inp, texts, memory_diffs, affordances, goal_staleness,
                                   movement_summary=movement_summary, facts_on=facts_on, show_removed=show_removed,
                                   facts_names=facts_names, press_outcomes=press_outcomes,
-                                  before_after=pair, reflect=reflect)
+                                  before_after=pair, reflect=reflect, press_locations=press_locations,
+                                  fixed_region=fixed_region, max_presses=PRESS_CAP if press_cap else None)
         text = "\n\n".join(sections)
         prompt = {"t": time.time(), "system": system, "user": text}
         png = grid_png(inp.obs.frame, every=inp.platform.grid_px)
@@ -633,8 +669,9 @@ class SlowBrain:
         # an operator message must get a "reply"; a profile with strict_schema gets the strict form (every key listed, optional ones nullable); compact_schema gets one notebook-op object instead of an anyOf
         strict, compact = strict_schema(model), compact_schema(model)
         call_schema = (reflect_schema(inp.platform.buttons, strict=strict, compact=compact) if reflect
-                       else schema(inp.platform.buttons, strict=strict, reply=bool(inp.operator_new), compact=compact))
-        watcher = _PressWatcher(inp.notebook, inp.platform, None if inp.reflect else inp.on_presses)  # a review turn never presses, even if a reply ignores its schema
+                       else schema(inp.platform.buttons, strict=strict, reply=bool(inp.operator_new), compact=compact,
+                                   max_presses=cap))
+        watcher = _PressWatcher(inp.notebook, inp.platform, None if inp.reflect else inp.on_presses, cap)  # a review turn never presses, even if a reply ignores its schema
         try:
             res = client.complete_json(system, sections, png, call_schema, reasoning="on" if thinking else "off",
                                        on_partial=watcher.feed,
@@ -646,7 +683,7 @@ class SlowBrain:
             ttft, finish = (e.ttft_s, "length") if isinstance(e, ReplyCutOff) else (None, None)
             if watcher.presses:  # already handed to the bot: report the cut-off as feedback, keep the presses
                 partial = {"thought": watcher.thought, "presses": watcher.items}
-                d = parse(partial, inp.notebook, inp.platform)
+                d = parse(partial, inp.notebook, inp.platform, cap)
                 d.model = model
                 d.latency_s, d.prompt_tokens, d.completion_tokens = lat, pt, ct
                 d.ttft_s, d.finish_reason = ttft, finish
@@ -658,7 +695,7 @@ class SlowBrain:
                                 prompt=prompt,
                                 answer={"cut_off_tail": watcher.text[-CUT_OFF_TAIL_CHARS:]} if watcher.text else None,
                                 ttft_s=ttft, finish_reason=finish)
-        d = parse(res.data, inp.notebook, inp.platform)
+        d = parse(res.data, inp.notebook, inp.platform, cap)
         d.prompt, d.answer = prompt, res.data
         # a reply only answers a new operator message; junk replies crowded out the operator's directions
         if not inp.operator_new or _is_no_reply(d.reply):
