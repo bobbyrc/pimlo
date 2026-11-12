@@ -9,19 +9,59 @@ B = Press(frozenset({"B"}), 4, 0)
 
 def test_repeat_trip():
     flag = StuckFlag(repeat_limit=3, unchanged_limit=100)
-    flag.on_press(A, True, True)
-    flag.on_press(A, True, True)
+    flag.on_press_outcome(A, False)
+    flag.on_press_outcome(A, False)
     assert not flag.tripped()
-    flag.on_press(A, True, True)
+    flag.on_press_outcome(A, False)
     assert flag.tripped()
 
 
 def test_different_press_breaks_repeat_run():
     flag = StuckFlag(repeat_limit=3, unchanged_limit=100)
-    flag.on_press(A, True, True)
-    flag.on_press(A, True, True)
-    flag.on_press(B, True, True)
-    flag.on_press(A, True, True)
+    flag.on_press_outcome(A, False)
+    flag.on_press_outcome(A, False)
+    flag.on_press_outcome(B, False)
+    flag.on_press_outcome(A, False)
+    assert not flag.tripped()
+
+
+def test_six_changed_identical_presses_never_trip_repeat():
+    flag = StuckFlag(repeat_limit=6, unchanged_limit=100)
+    for _ in range(20):
+        flag.on_press(A, True, False)
+        flag.on_press_outcome(A, True)
+    assert not flag.tripped()
+
+
+def test_unknown_outcome_counts_as_repeat():
+    flag = StuckFlag(repeat_limit=6, unchanged_limit=100)
+    for _ in range(5):
+        flag.on_press(A, False, False)
+        flag.on_press_outcome(A, None)
+    assert not flag.tripped()
+    flag.on_press(A, False, False)
+    flag.on_press_outcome(A, None)
+    assert flag.tripped()
+    assert flag.reason == "repeat"
+
+
+def test_changed_press_breaks_repeat_run():
+    flag = StuckFlag(repeat_limit=6, unchanged_limit=100)
+    for _ in range(5):
+        flag.on_press_outcome(A, False)
+    flag.on_press_outcome(A, True)
+    for _ in range(5):
+        flag.on_press_outcome(A, False)
+    assert not flag.tripped()
+    flag.on_press_outcome(A, False)
+    assert flag.tripped()
+    assert flag.reason == "repeat"
+
+
+def test_on_press_alone_never_trips_repeat():
+    flag = StuckFlag(repeat_limit=2, unchanged_limit=100)
+    for _ in range(20):
+        flag.on_press(A, True, True)
     assert not flag.tripped()
 
 
@@ -46,53 +86,53 @@ def test_change_resets_unchanged_run():
 
 def test_on_progress_resets_counters():
     flag = StuckFlag(repeat_limit=3, unchanged_limit=100)
-    flag.on_press(A, True, True)
-    flag.on_press(A, True, True)
+    flag.on_press_outcome(A, False)
+    flag.on_press_outcome(A, False)
     flag.on_progress()
-    flag.on_press(A, True, True)
+    flag.on_press_outcome(A, False)
     assert not flag.tripped()
-    flag.on_press(A, True, True)
-    flag.on_press(A, True, True)
+    flag.on_press_outcome(A, False)
+    flag.on_press_outcome(A, False)
     assert flag.tripped()
 
 
 def test_on_progress_clears_trip_count():
     flag = StuckFlag(repeat_limit=2, unchanged_limit=100)
-    flag.on_press(A, True, True)
-    flag.on_press(A, True, True)  # trip 1
+    flag.on_press_outcome(A, False)
+    flag.on_press_outcome(A, False)  # trip 1
     flag.on_progress()
-    flag.on_press(A, True, True)
-    flag.on_press(A, True, True)  # trip 2, but progress happened in between
+    flag.on_press_outcome(A, False)
+    flag.on_press_outcome(A, False)  # trip 2, but progress happened in between
     assert not flag.escalate()
 
 
 def test_escalate_only_after_two_trips_without_progress():
     flag = StuckFlag(repeat_limit=2, unchanged_limit=100)
-    flag.on_press(A, True, True)
-    flag.on_press(A, True, True)
+    flag.on_press_outcome(A, False)
+    flag.on_press_outcome(A, False)
     flag.tripped()  # the bot consumed trip 1
     assert not flag.escalate()
-    flag.on_press(A, True, True)
-    flag.on_press(A, True, True)  # trip 2
+    flag.on_press_outcome(A, False)
+    flag.on_press_outcome(A, False)  # trip 2
     assert flag.escalate()
 
 
 def test_escalate_resets_after_returning_true():
     flag = StuckFlag(repeat_limit=2, unchanged_limit=100)
     for _ in range(2):
-        flag.on_press(A, True, True)
-        flag.on_press(A, True, True)
+        flag.on_press_outcome(A, False)
+        flag.on_press_outcome(A, False)
     assert flag.escalate()
     assert not flag.escalate()
-    flag.on_press(A, True, True)
-    flag.on_press(A, True, True)  # one trip only
+    flag.on_press_outcome(A, False)
+    flag.on_press_outcome(A, False)  # one trip only
     assert not flag.escalate()
 
 
 def test_tripped_is_one_shot():
     flag = StuckFlag(repeat_limit=2, unchanged_limit=100)
-    flag.on_press(A, True, True)
-    flag.on_press(A, True, True)
+    flag.on_press_outcome(A, False)
+    flag.on_press_outcome(A, False)
     assert flag.tripped()
     assert not flag.tripped()
 
@@ -155,8 +195,8 @@ def test_two_goal_trips_without_progress_escalate():
 
 def test_press_trip_reasons():
     flag = StuckFlag(repeat_limit=2, unchanged_limit=100)
-    flag.on_press(A, True, True)
-    flag.on_press(A, True, True)
+    flag.on_press_outcome(A, False)
+    flag.on_press_outcome(A, False)
     assert flag.reason == "repeat"
     flag = StuckFlag(repeat_limit=100, unchanged_limit=2)
     flag.on_press(A, False, False)
@@ -164,8 +204,10 @@ def test_press_trip_reasons():
     assert flag.reason == "unchanged"
     flag = StuckFlag(repeat_limit=2, unchanged_limit=2)
     flag.on_press(A, False, False)
-    flag.on_press(A, False, False)  # both limits hit by the same press
-    assert flag.reason == "repeat"
+    flag.on_press_outcome(A, False)
+    flag.on_press(A, False, False)  # both limits hit by this press: the unchanged trip comes first
+    flag.on_press_outcome(A, False)  # its trip reset the repeat count, so no repeat trip yet
+    assert flag.reason == "unchanged"
 
 
 def test_empty_goal_counts():
@@ -196,13 +238,13 @@ def test_different_topic_restarts_count():
 def test_goal_trips_count_all_reasons_and_survive_progress():
     flag = StuckFlag(repeat_limit=2, unchanged_limit=100, goal_limit=1000)
     flag.on_turn("explore the cave")
-    flag.on_press(A, True, True)
-    flag.on_press(A, True, True)
+    flag.on_press_outcome(A, False)
+    flag.on_press_outcome(A, False)
     assert flag.goal_trips == 1
     flag.on_progress()
     assert flag.goal_trips == 1
-    flag.on_press(A, True, True)
-    flag.on_press(A, True, True)
+    flag.on_press_outcome(A, False)
+    flag.on_press_outcome(A, False)
     assert flag.goal_trips == 2
     flag.on_turn("open the menu and look")
     assert flag.goal_trips == 0

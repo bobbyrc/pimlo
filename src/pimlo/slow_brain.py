@@ -160,11 +160,11 @@ def schema(buttons: tuple[str, ...], strict: bool = False, reply: bool = False, 
             },
             "reply": {"type": "string"},
         },
-        "required": ["thought", "presses"],
+        "required": ["thought", "expect", "presses"],
         "additionalProperties": False,
     }
     if reply:
-        s["required"] = ["thought", "presses", "reply"]
+        s["required"] = ["thought", "expect", "presses", "reply"]
     return _strict(s) if strict else s
 
 

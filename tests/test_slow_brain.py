@@ -174,9 +174,16 @@ def test_serve_reads_unmapped():
     assert serve_reads({0xC000: 0xAB, 0xC001: 1}, [(0xC000, 3)], 4) == "C000: AB 01 unmapped"
 
 
-def test_schema_has_optional_expect():
-    assert schema(GB.buttons)["properties"]["expect"] == {"type": "string"}
-    assert "expect" not in schema(GB.buttons)["required"]
+def test_schema_requires_expect():
+    from pimlo.slow_brain import reflect_schema
+    for strict in (False, True):
+        for compact in (False, True):
+            for reply in (False, True):
+                s = schema(GB.buttons, strict=strict, reply=reply, compact=compact)
+                assert "expect" in s["required"]
+                if not strict:
+                    assert list(s["required"]) == ["thought", "expect", "presses"] + (["reply"] if reply else [])
+    assert "expect" not in reflect_schema(GB.buttons)["properties"]
 
 
 def test_parse_reads_expect():
@@ -268,9 +275,9 @@ def test_operator_turn_requires_reply_and_schema_unchanged(tmp_path):
     b = SlowBrain(f, Settings(data_dir=tmp_path))
     b.take_turn(inp(operator_new=["hi"]), False)
     b.take_turn(inp(), False)
-    assert f.schemas[0]["required"] == ["thought", "presses", "reply"]
+    assert f.schemas[0]["required"] == ["thought", "expect", "presses", "reply"]
     assert f.schemas[1] == schema(GB.buttons)
-    assert schema(GB.buttons)["required"] == ["thought", "presses"]
+    assert schema(GB.buttons)["required"] == ["thought", "expect", "presses"]
 
 
 LATEST_HEAD = "Your operator's latest instruction (keep following it until they say otherwise):\n"
@@ -1167,9 +1174,9 @@ def test_strict_schema_lists_every_property_as_required():
     assert len(objects) > 5
     for d in objects:
         assert list(d["required"]) == list(d["properties"]) and d["additionalProperties"] is False
-    assert list(s["required"])[:2] == ["thought", "presses"]
+    assert list(s["required"])[:3] == ["thought", "expect", "presses"]
     assert s["properties"]["thought"]["type"] == "string"
-    assert s["properties"]["expect"]["type"] == ["string", "null"]
+    assert s["properties"]["expect"]["type"] == "string"
     assert s["properties"]["notebook"]["type"] == ["array", "null"]
     first = s["properties"]["presses"]["items"]["anyOf"][0]
     assert list(first["required"]) == ["buttons", "hold", "wait", "repeat"]
@@ -1259,8 +1266,8 @@ def test_default_schemas_are_byte_identical():
     # captured before compact_schema existed; a default-schema change must be deliberate
     got = [hashlib.sha256(json.dumps(s).encode()).hexdigest()
            for s in (schema(GB.buttons), schema(GB.buttons, strict=True, reply=True), reflect_schema(GB.buttons))]
-    assert got == ["ac21179a0ca62d0575efccd1d01d960b00b4d1b77f2438e3a28212cd14ec07fb",
-                   "5b6293ac04bea77447512650dceaf3d9363e871deaced0f911ef22e7044e3966",
+    assert got == ["a8453a985a98e8c8ce5383fd954e808ac8f3fb3538f6758621d2d97d3e85e574",
+                   "d657edc7eaa768297c534c659e434463610a0eaf4ff7ae1eaee0f53765ebf1be",
                    "932729c9393e406e165b47aae31b4e3dceea884d2067f41dab40d3fbbed4a3d1"]
 
 
@@ -1336,20 +1343,20 @@ def _errors(value, s, path="$"):
 
 def test_variants_validate_the_same_replies():
     replies = [
-        {"thought": "t", "presses": []},
-        {"thought": "t", "presses": [{"buttons": ["A", "B"], "hold": 8, "wait": 0, "repeat": 2}]},
-        {"thought": "t", "presses": [{"wait": 30}]},
-        {"thought": "t", "presses": [{"routine": "walk"}]},
-        {"thought": "t", "presses": [], "notebook": _ALL_OPS},
+        {"thought": "t", "expect": "", "presses": []},
+        {"thought": "t", "expect": "", "presses": [{"buttons": ["A", "B"], "hold": 8, "wait": 0, "repeat": 2}]},
+        {"thought": "t", "expect": "", "presses": [{"wait": 30}]},
+        {"thought": "t", "expect": "", "presses": [{"routine": "walk"}]},
+        {"thought": "t", "expect": "", "presses": [], "notebook": _ALL_OPS},
         {"thought": "t", "presses": [], "expect": "a door", "read": [{"start": "C000", "length": 4}]},
-        {"thought": "t", "presses": [], "reply": "hello"},
+        {"thought": "t", "expect": "", "presses": [], "reply": "hello"},
     ]
     for reply in replies:
         for s in (schema(GB.buttons), schema(GB.buttons, compact=True)):
             assert _errors(reply, s) == [], reply
     sd = parse(json.loads(json.dumps(replies[4])), Notebook(platform=GB), GB)
     assert sd.ops == _ALL_OPS and sd.problems == []  # the shared parser reads every op of a valid reply
-    bad = {"thought": "t", "presses": [], "notebook": [{"op": "goal", "text": "x", "colour": "red"}]}
+    bad = {"thought": "t", "expect": "", "presses": [], "notebook": [{"op": "goal", "text": "x", "colour": "red"}]}
     assert _errors(bad, schema(GB.buttons)) and _errors(bad, schema(GB.buttons, compact=True))
 
 

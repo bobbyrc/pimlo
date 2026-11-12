@@ -405,7 +405,20 @@ def test_each_press_records_whether_the_screen_changed():
     g.start()
     wait_until(lambda: len(g.outcome_log()) >= 3)
     g.stop()
-    assert g.outcome_log() == [(1, True), (1, False), (1, True)]
+    assert [(o.batch, o.changed) for o in g.outcome_log()] == [(1, True), (1, False), (1, True)]
+
+
+def test_outcome_carries_its_press_frame_and_press():
+    g = GameLoop(ButtonEmu(), realtime=False)
+    presses = [Press(frozenset({"A"}), 1, 0), Press(frozenset({"B"}), 1, 0, repeat=3), Press(frozenset({"A"}), 2, 0)]
+    g.submit(presses, "slow")
+    g.start()
+    wait_until(lambda: len(g.outcome_log()) >= 3)
+    g.stop()
+    outcomes = g.outcome_log()
+    assert [o.frame for o in outcomes] == [frame for frame, _, _ in g.pressed_log()]
+    assert [o.press for o in outcomes] == presses
+    assert len(g.pressed_log()) == 3  # the repeat press is logged once
 
 
 def test_submit_returns_increasing_batch_ids():
@@ -415,7 +428,7 @@ def test_submit_returns_increasing_batch_ids():
     g.start()
     wait_until(lambda: len(g.outcome_log()) >= 2)
     g.stop()
-    assert g.outcome_log() == [(1, True), (2, False)]
+    assert [(o.batch, o.changed) for o in g.outcome_log()] == [(1, True), (2, False)]
 
 
 def test_repeated_press_counts_as_one_outcome():
@@ -424,7 +437,7 @@ def test_repeated_press_counts_as_one_outcome():
     g.start()
     wait_until(lambda: g.latest().frame_no >= 200)
     g.stop()
-    assert g.outcome_log() == [(1, True), (1, False)]
+    assert [(o.batch, o.changed) for o in g.outcome_log()] == [(1, True), (1, False)]
 
 
 def test_last_press_outcome_waits_for_idle_frames():
@@ -434,7 +447,7 @@ def test_last_press_outcome_waits_for_idle_frames():
     wait_until(lambda: g.outcome_log())
     wait_until(lambda: g.latest().frame_no >= 1 + g.platform.repeat_settle)  # the log is written before the frame is published
     g.stop()
-    assert g.outcome_log() == [(1, False)]
+    assert [(o.batch, o.changed) for o in g.outcome_log()] == [(1, False)]
 
 
 def test_empty_submit_still_counts_a_batch():

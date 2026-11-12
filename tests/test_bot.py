@@ -23,7 +23,7 @@ from pimlo.fast_loop import FastOutcome
 from pimlo.motion import MotionSummary, MotionTracker, Odometer
 from pimlo.platform import Platform
 from pimlo.spend import Spend
-from pimlo.runtime import GameLoopError
+from pimlo.runtime import GameLoopError, PressOutcome
 from pimlo.screens import fingerprint
 from pimlo.slow_brain import PRESS_HISTORY_TURNS, SlowDecision
 from pimlo.stuck import StuckFlag
@@ -2178,3 +2178,50 @@ def test_main_keeps_spend_in_the_data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(bot_mod.signal, "signal", lambda *a: None)
     bot_mod.main(["--run-dir", str(tmp_path / "runs" / "r1")])
     assert seen["spend"].path == tmp_path / "data" / "spend.json"
+
+
+def _outcome_bot(tmp_path, outcomes):
+    """A bot whose loop reports these PressOutcomes (no real frames), with only the repeat trip live."""
+    bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False,
+              stuck=StuckFlag(repeat_limit=6, unchanged_limit=1000))
+    bot.loop = SimpleNamespace(pressed_log=lambda: [(o.frame, "slow", o.press) for o in outcomes],
+                               outcome_log=lambda: outcomes, repeat_log=lambda: [], pending=lambda: 0)
+    return bot
+
+
+def _track(bot):
+    bot._track_progress(SimpleNamespace(frame_no=0, frame=np.zeros((2, 2, 3), dtype=np.uint8), memory={}))
+
+
+def test_six_identical_presses_that_changed_the_screen_do_not_trip_repeat(tmp_path):
+    outcomes = [PressOutcome(batch=1, changed=True, frame=i + 1, press=A) for i in range(6)]
+    bot = _outcome_bot(tmp_path, outcomes)
+    _track(bot)
+    assert not bot.stuck.tripped()
+
+
+def test_six_identical_presses_that_left_the_screen_unchanged_trip_repeat(tmp_path):
+    outcomes = [PressOutcome(batch=1, changed=False, frame=i + 1, press=A) for i in range(6)]
+    bot = _outcome_bot(tmp_path, outcomes)
+    _track(bot)
+    assert bot.stuck.tripped() and bot.stuck.reason == "repeat"
+
+
+def test_press_outcomes_reach_the_stuck_flag_once(tmp_path):
+    outcomes = [PressOutcome(batch=1, changed=False, frame=i + 1, press=A) for i in range(5)]
+    bot = _outcome_bot(tmp_path, outcomes)
+    _track(bot)
+    _track(bot)  # the same five outcomes again must not count twice
+    assert not bot.stuck.tripped()
+
+
+def test_turn_early_lists_frames_per_press_including_a_repeat(tmp_path):
+    brain = EarlyEventBrain([A, Press(frozenset({"A"}), 8, 4, 3)], tmp_path)
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: _has_kind(tmp_path, "turn"))
+    bot.stop()
+    t.join(5)
+    early = next(e for e in events(tmp_path) if e["kind"] == "turn_early")
+    assert len(early["buttons"]) == 2
+    assert early["frames"] == [1, 36]

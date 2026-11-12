@@ -144,6 +144,7 @@ class Bot:
         self._fresh = False
         self._prev_named: dict[str, int | None] | None = None
         self._last_press_frame = -1
+        self._last_outcome_frame = -1  # frame of the last press whose outcome reached the stuck flag
         self._last_frame_no = -1
         self._last_sig: str | None = None
         self._actions: deque[str] = deque(maxlen=10)
@@ -468,6 +469,10 @@ class Bot:
             self._fresh = False
         if self._fresh and not new:
             self.stuck.on_progress()
+        for o in self.loop.outcome_log():  # a press's outcome is known once its window closes; the repeat trip needs it
+            if o.frame > self._last_outcome_frame:
+                self._last_outcome_frame = o.frame
+                self.stuck.on_press_outcome(o.press, o.changed)
         self._poll_repeats()
 
     def _poll_repeats(self) -> None:
@@ -529,7 +534,8 @@ class Bot:
             self._idle_from = None
             self._early_started = True
             # the overlay learns of the turn now, not when the reply ends (the turn event comes later)
-            self._event("turn_early", thought=thought if isinstance(thought, str) else "", buttons=[shown(p) for p in submitted])
+            self._event("turn_early", thought=thought if isinstance(thought, str) else "", buttons=[shown(p) for p in submitted],
+                        frames=[(p.hold + p.wait) * p.repeat for p in submitted])
 
     def _want_turn(self, obs, t: float) -> bool:
         if time.monotonic() < self._retry_at:  # backoff after a failed turn holds even for turn_now
@@ -584,7 +590,7 @@ class Bot:
         self._aff_prev, self._aff_labels = fp, []
         press_outcomes = None  # the previous turn's presses: did the screen change over each one (run setting press_outcomes)
         if self._outcomes_for is not None:
-            got = tuple(changed for batch, changed in self.loop.outcome_log() if batch == self._outcomes_for)
+            got = tuple(o.changed for o in self.loop.outcome_log() if o.batch == self._outcomes_for)
             if self._turns and len(got) == len(self._turns[-1].buttons):
                 press_outcomes = got
                 self._turns[-1] = dataclasses.replace(self._turns[-1], press_outcomes=got)
