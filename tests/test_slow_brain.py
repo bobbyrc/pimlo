@@ -480,7 +480,7 @@ def test_presses_are_handed_over_before_the_reply_finishes(tmp_path):
     handed = []
     fake = StreamFake(PRESS_REPLY)
     fed_at = []
-    def on_presses(presses):
+    def on_presses(presses, thought):
         handed.append(presses)
         fed_at.append(fake.fed)
     d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(
@@ -489,6 +489,12 @@ def test_presses_are_handed_over_before_the_reply_finishes(tmp_path):
     assert handed[0] == parse(json.loads(PRESS_REPLY), Notebook(platform=GB), GB).presses
     assert d.presses == handed[0]
 
+
+def test_presses_callback_gets_the_thought_as_its_second_argument(tmp_path):
+    thoughts = []
+    SlowBrain(StreamFake(PRESS_REPLY), Settings(data_dir=tmp_path)).take_turn(
+        inp(on_presses=lambda p, t: thoughts.append(t)), False)
+    assert thoughts == ["go"]
 
 def test_schema_accepts_wait_only_presses_and_rejects_empty_ones():
     items = schema(GB.buttons)["properties"]["presses"]["items"]
@@ -513,7 +519,7 @@ def test_wait_only_presses_are_handed_over_early(tmp_path):
     handed = []
     fake = StreamFake(reply)
     fed_at = []
-    def on_presses(presses):
+    def on_presses(presses, thought):
         handed.append(presses)
         fed_at.append(fake.fed)
     d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(on_presses=on_presses), False)
@@ -525,7 +531,7 @@ def test_unknown_routine_is_left_out_of_handed_over_presses(tmp_path):
     reply = ('{"thought": "t", "presses": [{"routine": "nope"}, {"buttons": ["A"], "hold": 2}], "expect": ""}')
     handed = []
     d = SlowBrain(StreamFake(reply), Settings(data_dir=tmp_path)).take_turn(
-        inp(on_presses=lambda p: handed.append(p)), False)
+        inp(on_presses=lambda p, t: handed.append(p)), False)
     assert handed == [[Press(frozenset({"A"}), 2, 0)]] and d.presses == handed[0]
 
 
@@ -534,7 +540,7 @@ def test_cut_off_after_presses_keeps_them_and_reports_it(tmp_path):
     fake = StreamFake(PRESS_REPLY, exc=PlannerError("boom"), cut=cut + len('"expect": "mo'))
     handed = []
     d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(
-        inp(on_presses=lambda p: handed.append(p)), False)
+        inp(on_presses=lambda p, t: handed.append(p)), False)
     assert len(handed) == 1 and d.presses == handed[0] and d.thought == "go"
     assert any("cut off after its presses" in p and "boom" in p for p in d.problems)
     assert not any(p.startswith("planner call failed") for p in d.problems)
@@ -543,7 +549,7 @@ def test_cut_off_after_presses_keeps_them_and_reports_it(tmp_path):
 def test_cut_off_reply_keeps_streamed_tail_in_answer(tmp_path):
     cut = PRESS_REPLY.index('"expect"') + len('"expect": "mo')
     fake = StreamFake(PRESS_REPLY, exc=PlannerError("boom"), cut=cut)
-    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(on_presses=lambda p: None), False)
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(on_presses=lambda p, t: None), False)
     assert d.answer["cut_off_tail"] == PRESS_REPLY[:cut]
     assert d.answer["thought"] == "go" and "presses" in d.answer
     assert not any(p.startswith("unknown field") for p in d.problems)  # parse() must get the plain partial, not cut_off_tail
@@ -552,7 +558,7 @@ def test_cut_off_reply_keeps_streamed_tail_in_answer(tmp_path):
 def test_runaway_tail_is_capped(tmp_path):
     reply = '{"thought": "go", "presses": [{"buttons": ["UP"], "hold": 4}], "expect": "' + "x" * 5000
     fake = StreamFake(reply, exc=PlannerError("reply hit the 1024-token limit"))
-    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(on_presses=lambda p: None), False)
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(on_presses=lambda p, t: None), False)
     assert len(d.answer["cut_off_tail"]) == CUT_OFF_TAIL_CHARS
     assert d.answer["cut_off_tail"] == reply[-CUT_OFF_TAIL_CHARS:]
     assert any("reply hit the 1024-token limit" in p for p in d.problems)
@@ -573,7 +579,7 @@ def test_cut_off_before_presses_is_a_failed_call(tmp_path):
     fake = StreamFake('{"thought": "go", "presses": [{"butt', exc=PlannerError("boom"))
     handed = []
     d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(
-        inp(on_presses=lambda p: handed.append(p)), False)
+        inp(on_presses=lambda p, t: handed.append(p)), False)
     assert handed == [] and d.presses == []
     assert any(p.startswith("planner call failed") and "boom" in p for p in d.problems)
 
@@ -584,7 +590,7 @@ def test_cut_off_after_presses_reports_real_latency_and_tokens(tmp_path):
     fake = StreamFake(PRESS_REPLY, exc=exc, cut=cut + len('"expect": "mo'))
     handed = []
     d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(
-        inp(on_presses=lambda p: handed.append(p)), False)
+        inp(on_presses=lambda p, t: handed.append(p)), False)
     assert d.latency_s == 16.2 and d.prompt_tokens == 3000 and d.completion_tokens == 1024
     assert len(handed) == 1 and d.presses == handed[0]
 
@@ -618,7 +624,7 @@ def test_cut_off_after_presses_carries_ttft_and_finish_length(tmp_path):
     cut = PRESS_REPLY.index('"expect"')
     exc = ReplyCutOff("reply hit the 1024-token limit", 16.2, 3000, 1024, ttft_s=0.4)
     fake = StreamFake(PRESS_REPLY, exc=exc, cut=cut + len('"expect": "mo'))
-    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(on_presses=lambda p: None), False)
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(on_presses=lambda p, t: None), False)
     assert d.ttft_s == 0.4 and d.finish_reason == "length"
 
 
@@ -644,7 +650,7 @@ def test_missing_comma_in_streamed_reply_hands_over_no_presses(tmp_path):
     handed = []
     fake = StreamFake(reply, exc=PlannerError("planner content is not JSON: x"))
     d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(
-        inp(on_presses=lambda p: handed.append(p)), False)
+        inp(on_presses=lambda p, t: handed.append(p)), False)
     assert handed == [] and d.presses == []
     assert any(p.startswith("planner call failed") for p in d.problems)
 
@@ -681,7 +687,7 @@ def test_planner_failure_decision_has_prompt_and_no_answer(tmp_path):
 def test_cut_off_after_presses_answer_holds_thought_and_presses(tmp_path):
     cut = PRESS_REPLY.index('"expect"')
     fake = StreamFake(PRESS_REPLY, exc=PlannerError("boom"), cut=cut + len('"expect": "mo'))
-    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(on_presses=lambda p: None), False)
+    d = SlowBrain(fake, Settings(data_dir=tmp_path)).take_turn(inp(on_presses=lambda p, t: None), False)
     assert d.answer["thought"] == "go"
     assert d.answer["presses"] == [{"buttons": ["UP"], "hold": 4}]
     assert d.prompt is not None
@@ -1002,7 +1008,7 @@ def test_every_notebook_op_survives_its_schema_order():
 
 def test_watcher_starts_on_misspelled_presses_key():
     got = []
-    w = _PressWatcher(Notebook(platform=GB), GB, got.append)
+    w = _PressWatcher(Notebook(platform=GB), GB, lambda p, t: got.append(p))
     w.feed('{"thought": "x", "Presses": [{"buttons": ["A"]}], ')
     assert len(got) == 1 and len(got[0]) == 1
 
@@ -1126,9 +1132,9 @@ def test_reflect_turn_never_hands_over_presses_even_if_the_reply_has_them(tmp_pa
     reply = '{"thought": "t", "presses": [{"buttons": ["A"]}]}'  # a server ignoring the review schema
     review, plain = [], []
     SlowBrain(StreamFake(reply), Settings(data_dir=tmp_path)).take_turn(
-        inp(reflect=True, on_presses=lambda p: review.append(p)), False)
+        inp(reflect=True, on_presses=lambda p, t: review.append(p)), False)
     SlowBrain(StreamFake(reply), Settings(data_dir=tmp_path)).take_turn(
-        inp(reflect=False, on_presses=lambda p: plain.append(p)), False)
+        inp(reflect=False, on_presses=lambda p, t: plain.append(p)), False)
     assert review == [] and len(plain) == 1
 
 
@@ -1217,7 +1223,7 @@ def test_nulls_parse_as_absent():
 
 def test_press_watcher_reads_null_fields():
     got = []
-    w = _PressWatcher(Notebook(platform=GB), GB, got.append)
+    w = _PressWatcher(Notebook(platform=GB), GB, lambda p, t: got.append(p))
     w.feed('{"thought": "t", "presses": [{"buttons": ["A"], "hold": null, "wait": null, "repeat": null}]')
     assert len(got) == 1 and len(got[0]) == 1
 

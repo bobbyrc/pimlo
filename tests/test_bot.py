@@ -527,6 +527,10 @@ def kinds(run_dir):
     return [e["kind"] for e in events(run_dir)]
 
 
+def _has_kind(run_dir, kind):
+    return (run_dir / "events.jsonl").exists() and kind in kinds(run_dir)
+
+
 class SettingsBrain(FakeBrain):
     def __init__(self, *a, **k):
         super().__init__(*a, **k)
@@ -1619,7 +1623,7 @@ class EarlyBrain(FakeBrain):
     def take_turn(self, inp, escalate):
         self.calls.append(escalate)
         if inp.on_presses is not None:
-            inp.on_presses(list(self.presses))
+            inp.on_presses(list(self.presses), "t")
         want, before = self.presses[0].buttons, len(self.emu.steps)
         end = time.monotonic() + 2
         while time.monotonic() < end and want not in self.emu.steps[before:]:  # presses from older turns don't count
@@ -1645,18 +1649,20 @@ def test_early_presses_dropped_when_turn_is_discarded(tmp_path):
     bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
     bot._early = queue.SimpleQueue()
     bot._discard_turn = True
-    bot._early.put([A])
+    bot._early.put(([A], "t"))
     bot._start_early_presses(_obs(0))
     assert bot.loop.pending() == 0 and bot._early_started is False
+    assert not _has_kind(tmp_path, "turn_early")
 
 
 def test_early_presses_dropped_when_paused(tmp_path):
     bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
     bot._early = queue.SimpleQueue()
     bot._paused = True
-    bot._early.put([A])
+    bot._early.put(([A], "t"))
     bot._start_early_presses(_obs(0))
     assert bot.loop.pending() == 0 and bot._early_started is False
+    assert not _has_kind(tmp_path, "turn_early")
 
 
 def test_early_presses_submitted_only_once(tmp_path):
@@ -1664,10 +1670,53 @@ def test_early_presses_submitted_only_once(tmp_path):
     ref.loop.submit([A], "slow")
     bot = Bot(FakeEmu(), FakeBrain(), None, tmp_path, realtime=False)
     bot._early = queue.SimpleQueue()
-    bot._early.put([A])
-    bot._early.put([A])
+    bot._early.put(([A], "t"))
+    bot._early.put(([A], "t"))
     bot._start_early_presses(_obs(0))
     assert bot.loop.pending() == ref.loop.pending() == 1
+
+
+class EarlyEventBrain(FakeBrain):
+    """Hands its presses over once, then waits until the bot has written turn_early before replying."""
+
+    def __init__(self, presses, run_dir):
+        super().__init__(presses)
+        self.run_dir = run_dir
+
+    def take_turn(self, inp, escalate):
+        self.calls.append(escalate)
+        if inp.on_presses is not None:
+            inp.on_presses(list(self.presses), "t")
+        end = time.monotonic() + 2
+        while time.monotonic() < end and not _has_kind(self.run_dir, "turn_early"):
+            time.sleep(0.005)
+        return SlowDecision("t", list(self.presses), [], [], [], "m", 0.0, None, None)
+
+
+def test_early_presses_write_one_turn_early_event_before_the_turn(tmp_path):
+    brain = EarlyEventBrain([A], tmp_path)
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: _has_kind(tmp_path, "turn"))
+    bot.stop()
+    t.join(5)
+    evs = events(tmp_path)
+    first_turn = next(i for i, e in enumerate(evs) if e["kind"] == "turn")
+    early = [i for i, e in enumerate(evs) if e["kind"] == "turn_early" and i < first_turn]
+    assert len(early) == 1
+    turn_early, turn = evs[early[0]], evs[first_turn]
+    assert turn_early["thought"] == "t"
+    assert turn_early["buttons"] == turn["buttons"] and turn_early["buttons"]
+
+
+def test_turn_without_early_presses_writes_no_turn_early(tmp_path):
+    brain = RecordingBrain([A])  # hands nothing over; its presses come with the reply
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: _has_kind(tmp_path, "turn"))
+    bot.stop()
+    t.join(5)
+    assert "turn_early" not in kinds(tmp_path)
 
 
 def test_finish_turn_does_not_resubmit_early_presses(tmp_path):
@@ -1696,7 +1745,7 @@ class EarlyNoWaitBrain(RecordingBrain):
         self.inputs = getattr(self, "inputs", []) + [inp]
         self.calls.append(escalate)
         if inp.on_presses is not None:
-            inp.on_presses(list(self.presses))
+            inp.on_presses(list(self.presses), "t")
         time.sleep(0.05)
         return SlowDecision("t", list(self.presses), [], [], [], "m", 0.0, None, None)
 

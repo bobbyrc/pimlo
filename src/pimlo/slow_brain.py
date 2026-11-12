@@ -197,7 +197,7 @@ class TurnInput:
     operator_history: list[tuple[str, str]] = field(default_factory=list)  # (who, text), oldest first
     operator_latest: str = ""  # the newest operator message, shown on turns with no new message
     run_dir: Path | None = None  # where last_prompt.json is written; None = don't write it
-    on_presses: Callable[[list[Press]], None] | None = None  # called once, as soon as the reply's presses are complete
+    on_presses: Callable[[list[Press], str], None] | None = None  # called once, as soon as the reply's presses are complete, with the presses and the thought parsed so far
     screen_visit: Visit | None = None  # this turn's screen in the run's screen memory; None = no line
     idle_memory: list[tuple[dict[int, int], dict[int, int]]] = field(default_factory=list)  # (before, after) memory of recent turns' idle windows (turn start to just before its first press, nothing pressed), only the bytes that changed (memory.NoiseFilter.observe_idle)
     affordances: list[ActionStats] | None = None  # press sets recorded on this turn's screen (affordances.Affordances.lookup); None or [] = no line
@@ -479,7 +479,7 @@ class _PressWatcher:
         self.items = items if isinstance(items, list) else []
         self.presses = parse_presses(self.items, self.notebook, self.platform, [])
         if self.presses and self.on_presses is not None:
-            self.on_presses(list(self.presses))
+            self.on_presses(list(self.presses), self.thought)
 
 
 def _prefix_len(a: str, b: str) -> int:
