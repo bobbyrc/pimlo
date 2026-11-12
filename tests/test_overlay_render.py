@@ -468,9 +468,10 @@ def test_bubble_seconds_show_only_while_in_flight(monkeypatch):
     calls = _spy_text(monkeypatch)
     ov.render_layer(OverlayState(thought="x", thinking_since=NOW - 3), NOW)
     assert "3 s" in [t for t, _ in calls]
-    calls.clear()
-    ov.render_layer(OverlayState(thought="x", last_latency_s=7.1), NOW)
-    assert "7.1 s" in [t for t, _ in calls] and "3 s" not in [t for t, _ in calls]
+    calls.clear()  # decided: the age of the screen the thought is about, no THINKING seconds
+    ov.render_layer(OverlayState(thought="x", last_latency_s=7.1, decision_start=NOW - 10, turn_t=NOW - 5), NOW)
+    texts = [t for t, _ in calls]
+    assert "about this screen, 10 s ago" in texts and "3 s" not in texts
 
 
 def test_bubble_header_says_bigger_model_when_escalated(monkeypatch):
@@ -486,9 +487,19 @@ def test_turn_failure_is_red_in_the_bubble(monkeypatch):
     assert ("Turn failed: boom", ov.RED) in calls
 
 
+def _teal_in_key_row(img):
+    return int(np.all(img[488:520, 1200:1500] == np.array(ov._rgb(ov.TEAL), np.uint8), axis=-1).sum())
+
+
+def test_action_row_lights_the_running_press_only_when_its_timing_is_known():
+    running = OverlayState(buttons=["DOWN", "UP"], decision_start=NOW - 5, press_t0=NOW - 0.1,
+                           press_frames=(60, 60), fps=60.0)
+    assert _teal_in_key_row(ov.render_layer(running, NOW).img) > 1000  # the lit DOWN keycap
+    unknown = replace(running, press_frames=())
+    assert _teal_in_key_row(ov.render_layer(unknown, NOW).img) < 400  # outlined keys, none lit
+
+
 def test_action_row_shows_keys_and_expectation(monkeypatch):
-    img = ov.render_layer(OverlayState(buttons=["DOWN"], expect="Moving down into the door"), NOW).img
-    assert _px(img, 490, 1240) == ov._rgb(ov.TEAL)  # the lit DOWN keycap
     calls = _spy_text(monkeypatch)
     ov.render_layer(OverlayState(buttons=["DOWN"], expect="Moving down into the door"), NOW)
     texts = [t for t, _ in calls]
@@ -508,18 +519,12 @@ def test_action_row_marks_overflowing_keys_as_a_count(monkeypatch):
     assert any(t.startswith("+") and t[1:].isdigit() for t, _ in calls)
 
 
-def test_model_meta_is_fitted_into_the_bubble(monkeypatch):
-    fitted = []
-    real_fit = ov._fit_cached
-
-    def spy(text, fnt, width):
-        out = real_fit(text, fnt, width)
-        fitted.append(out)
-        return out
-
-    monkeypatch.setattr(ov, "_fit_cached", spy)
-    ov.render_layer(OverlayState(slow_model="ternary-bonsai-2-9b", last_latency_s=7.1), NOW)
-    assert "ternary-bonsai-2-9b" in fitted
+def test_thinking_bubble_shows_the_usual_reply_time_and_the_last_move(monkeypatch):
+    calls = _spy_text(monkeypatch)
+    ov.render_layer(OverlayState(thought="Went left.", turn_t=NOW - 16, decision_start=NOW - 30,
+                                 thinking_since=NOW - 13, usual_s=(6, 14)), NOW)
+    texts = [t for t, _ in calls]
+    assert "usually 6–14 s" in texts and "Last move · decided 16 s ago" in texts and "Went left." in texts
 
 
 def test_status_pill_colour_follows_state():

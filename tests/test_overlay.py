@@ -723,3 +723,181 @@ def test_turns_from_progress_doc_unchanged_without_turn_events(tmp_path):
            "milestones": [], "display": []}
     (tmp_path / "progress.json").write_text(json.dumps(doc))
     assert EventFollower(tmp_path).poll(now=1001.0).progress.turns == 120
+
+
+# -- the honest bubble: thinking vs decided, running press, screenshot, game tag (2026-11-thought-sync) ----------
+
+from pimlo.overlay import (OverlayState, VIOLET, AMBER, _goal_lines, _TAG_DRAW, animate, compose, font,  # noqa: E402
+                           render_layer, running_press, thinking_now)
+
+
+def _turn_events(start=100.0, early=None, end=105.0, thought="T", buttons=("A", "B"), frames=None):
+    evs = [{"t": start, "kind": "turn_start"}]
+    if early is not None:
+        e = {"t": early, "kind": "turn_early", "thought": thought, "buttons": list(buttons)}
+        if frames is not None:
+            e["frames"] = frames
+        evs.append(e)
+    evs.append({"t": end, "kind": "turn", "thought": thought, "buttons": list(buttons), "latency_s": end - start})
+    return evs
+
+
+def _fps_doc(path, fps=60.0):
+    doc = {"version": 2, "updated": 0.0, "totals": {"wall_s": 1.0, "turns": 0, "presses": 0, "frames": 6000,
+                                                    "emulated_s": 6000 / fps}, "milestones": [], "display": []}
+    (path / "progress.json").write_text(json.dumps(doc))
+
+
+def test_thinking_until_the_turn_decides_then_decided(tmp_path):
+    _ev(tmp_path / "events.jsonl", *_turn_events(), {"t": 110.0, "kind": "turn_start"})
+    f = EventFollower(tmp_path)
+    s = f.poll(now=111.0)
+    assert thinking_now(s) and s.decision_start == 100.0 and s.thought == "T"
+    _ev(tmp_path / "events.jsonl", {"t": 112.0, "kind": "turn_early", "thought": "U", "buttons": ["UP"]})
+    s = f.poll(now=112.5)
+    assert not thinking_now(s) and s.decision_start == 110.0 and s.thought == "U"
+
+
+def test_old_log_without_turn_early_decides_at_the_turn_event(tmp_path):
+    _ev(tmp_path / "events.jsonl", *_turn_events())
+    s = EventFollower(tmp_path).poll(now=106.0)
+    assert not thinking_now(s) and s.decision_start == 100.0 and s.press_t0 is None and s.press_frames == ()
+    assert running_press(s, 106.0) is None
+
+
+def test_running_press_follows_turn_early_frames(tmp_path):
+    _fps_doc(tmp_path, 60.0)
+    _ev(tmp_path / "events.jsonl", *_turn_events(early=102.0, frames=[30, 60]))
+    s = EventFollower(tmp_path).poll(now=106.0)
+    assert s.press_frames == (30, 60) and s.fps == 60.0 and s.press_t0 == 102.0
+    assert running_press(s, 102.2) == 0      # 12 frames in: the first press (30 frames)
+    assert running_press(s, 102.9) == 1      # 54 frames in: the second
+    assert running_press(s, 103.6) == 2      # 96 frames in: both done
+
+
+def test_turn_early_without_or_with_bad_frames_has_no_running_press(tmp_path):
+    _fps_doc(tmp_path)
+    for i, frames in enumerate([None, [30], [30, "x"], [30, True], [30, -1], "30,60"]):
+        d = tmp_path / str(i)
+        d.mkdir()
+        shutil.copy(tmp_path / "progress.json", d / "progress.json")
+        _ev(d / "events.jsonl", *_turn_events(early=102.0, frames=frames))
+        s = EventFollower(d).poll(now=103.0)
+        assert s.press_frames == () and running_press(s, 102.5) is None, frames
+
+
+def test_no_fps_means_no_running_press(tmp_path):
+    _ev(tmp_path / "events.jsonl", *_turn_events(early=102.0, frames=[30, 60]))
+    s = EventFollower(tmp_path).poll(now=106.0)
+    assert s.fps is None and running_press(s, 102.2) is None
+
+
+def test_screenshot_kept_at_turn_start_for_its_decision(tmp_path):
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "turn_start"})
+    f = EventFollower(tmp_path)
+    frame = np.full((144, 160, 3), 77, np.uint8)
+    f.poll(now=100.2, frame=frame)
+    _ev(tmp_path / "events.jsonl", {"t": 104.0, "kind": "turn", "thought": "T", "buttons": ["A"]})
+    s = f.poll(now=104.5, frame=np.zeros((144, 160, 3), np.uint8))
+    w, h, raw = s.decision_shot
+    assert (w, h) == (160, 144) and raw[:3] == bytes([77, 77, 77])
+
+
+def test_old_turn_start_replayed_at_startup_keeps_no_screenshot(tmp_path):
+    _ev(tmp_path / "events.jsonl", *_turn_events())
+    s = EventFollower(tmp_path).poll(now=500.0, frame=np.zeros((144, 160, 3), np.uint8))
+    assert s.decision_shot is None
+
+
+def test_usual_latency_needs_five_turns(tmp_path):
+    evs = []
+    for k, lat in enumerate([4.0, 6.0, 6.0, 8.0]):
+        evs += _turn_events(start=100.0 + 20 * k, end=100.0 + 20 * k + lat)
+    _ev(tmp_path / "events.jsonl", *evs)
+    f = EventFollower(tmp_path)
+    assert f.poll(now=200.0).usual_s is None
+    _ev(tmp_path / "events.jsonl", *_turn_events(start=200.0, end=230.0))
+    assert f.poll(now=231.0).usual_s == (6, 30)
+
+
+def test_goal_first_line_leaves_room_for_its_turn_count():
+    goal = "Find a way out of the Viridian City field area - try UP to find north path, or find gap in fence"
+    tag = "now · 26 turns"
+    first = _goal_lines(goal, tag)[0]
+    tag_w = _TAG_DRAW.textlength(tag, font=font("mono", 22))
+    assert 1086 + _TAG_DRAW.textlength(first, font=font("semibold", 28)) <= X1 - tag_w - 16
+
+
+def _bezel_pixel(img):
+    return tuple(img[28 + 1, 500])
+
+
+def test_render_thinking_draws_tag_and_violet_edge_but_stuck_amber_wins():
+    s = OverlayState(thought="T", turn_t=100.0, buttons=["A"], decision_start=95.0, thinking_since=110.0)
+    layer = render_layer(s, 113.0)
+    assert layer.tag is not None and _bezel_pixel(layer.img) == tuple(int(VIOLET[i:i + 2], 16) for i in (1, 3, 5))
+    out = compose(layer.img, np.zeros((144, 160, 3), np.uint8))
+    x, y, rgb, mask = layer.tag
+    animate(out, layer, 113.0)
+    assert (out[y:y + rgb.shape[0], x:x + rgb.shape[1]][mask] == rgb[mask]).all()
+    stuck = render_layer(replace(s, stuck_since=112.0), 113.0)
+    assert _bezel_pixel(stuck.img) == tuple(int(AMBER[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def test_render_decided_has_no_tag_and_survives_every_state():
+    base = OverlayState(thought="T " * 80, turn_t=100.0, buttons=["A", "DOWN", "DOWN", "LEFT"] * 4,
+                        decision_start=95.0, press_t0=100.0, press_frames=(16,) * 16, fps=60.0,
+                        decision_shot=(160, 144, bytes(160 * 144 * 3)), usual_s=(6, 14), expect="something")
+    for s in (base, replace(base, press_frames=()), replace(base, decision_shot=None), replace(base, turn_error="x"),
+              replace(base, thought="", buttons=[]), replace(base, thinking_since=120.0, escalate_reason="stuck"),
+              OverlayState()):
+        for now in (100.1, 101.0, 130.0):
+            layer = render_layer(s, now)
+            assert (layer.tag is not None) == thinking_now(s)
+
+
+def test_zero_size_frame_and_bad_shot_never_raise(tmp_path):
+    from pimlo.overlay import _paste_shot, _shot
+    assert _shot(np.zeros((0, 160, 3), np.uint8)) is None and _shot(np.zeros((144, 0, 3), np.uint8)) is None
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "turn_start"})
+    f = EventFollower(tmp_path)
+    f.poll(now=100.1, frame=np.zeros((0, 0, 3), np.uint8))
+    _ev(tmp_path / "events.jsonl", {"t": 101.0, "kind": "turn", "thought": "T", "buttons": ["A"]})
+    assert f.poll(now=101.5).decision_shot is None
+    img = Image.new("RGB", (100, 100))
+    assert _paste_shot(img, (0, 0, b""), 0, 0, 50) == 0 and _paste_shot(img, (4, 4, b"x"), 0, 0, 50) == 0
+    for shot in ((0, 0, b""), (160, 0, b""), (4, 4, b"short")):
+        render_layer(OverlayState(thought="T", turn_t=100.0, decision_start=99.0, decision_shot=shot), 101.0)
+        render_layer(OverlayState(thought="T", turn_t=100.0, decision_start=99.0, decision_shot=shot,
+                                  thinking_since=100.5), 101.0)
+
+
+def test_turn_with_other_buttons_drops_early_frames(tmp_path):
+    _fps_doc(tmp_path)
+    _ev(tmp_path / "events.jsonl", {"t": 100.0, "kind": "turn_start"},
+        {"t": 102.0, "kind": "turn_early", "thought": "T", "buttons": ["A", "B"], "frames": [30, 30]},
+        {"t": 105.0, "kind": "turn", "thought": "T", "buttons": ["B", "A"]})
+    s = EventFollower(tmp_path).poll(now=106.0)
+    assert s.press_frames == () and running_press(s, 102.2) is None
+
+
+def test_pause_mid_presses_shows_no_press_state_then_none_after_resume(tmp_path):
+    _fps_doc(tmp_path, 60.0)
+    _ev(tmp_path / "events.jsonl", *_turn_events(early=102.0, end=105.0, frames=[60, 60]),
+        {"t": 102.1, "kind": "paused"})
+    f = EventFollower(tmp_path)
+    s = f.poll(now=104.0)
+    assert s.status == "paused" and running_press(s, 104.0) is None
+    _ev(tmp_path / "events.jsonl", {"t": 110.0, "kind": "resumed_play"})
+    s = f.poll(now=110.5)  # the bot cleared the queue at the pause: those presses never ran
+    assert s.status == "" and s.press_frames == () and running_press(s, 110.5) is None
+
+
+def test_pause_after_presses_finished_keeps_them_done(tmp_path):
+    _fps_doc(tmp_path, 60.0)
+    _ev(tmp_path / "events.jsonl", *_turn_events(early=102.0, end=105.0, frames=[30, 30]),
+        {"t": 106.0, "kind": "paused"})
+    f = EventFollower(tmp_path)
+    assert running_press(f.poll(now=107.0), 107.0) is None  # paused: no press state at all
+    _ev(tmp_path / "events.jsonl", {"t": 110.0, "kind": "resumed_play"})
+    assert running_press(f.poll(now=110.5), 110.5) == 2  # done before the pause: still done
