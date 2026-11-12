@@ -4,8 +4,10 @@ import re
 
 import pytest
 
-from pimlo.model_profiles import (PROFILE_DIR, is_remote, load_config, load_profiles, price, provider,
-                                 remote_models, request_settings, strict_schema, system_cache_control)
+from pimlo import model_profiles
+from pimlo.model_profiles import (PROFILE_DIR, _split, is_remote, load_config, load_profiles, load_providers,
+                                 not_working, price, provider, remote_models, request_settings, strict_schema,
+                                 system_cache_control)
 
 
 def test_shipped_profiles_load_and_follow_the_file_name_rule():
@@ -95,11 +97,32 @@ def test_load_only_profiles_send_no_sampling(model):
     assert request_settings(model, "off") == {}
 
 
+PROVIDER = {"label": "Test", "base_url": "https://example.test/api/v1", "secret_env": "TEST_KEY"}
 REMOTE = {
     "model": "vendor/m",
-    "provider": {"base_url": "https://example.test/api/v1", "api_key_env": "TEST_KEY"},
+    "provider": "test",
     "price": {"input_per_m": 1.0, "output_per_m": 2.0},
 }
+
+
+def _provider_file(directory, name="test", text=None, **changes):
+    folder = directory / "providers"
+    folder.mkdir(exist_ok=True)
+    if text is None:
+        data = dict(PROVIDER)
+        for key, value in changes.items():
+            if value is None:
+                data.pop(key, None)
+            else:
+                data[key] = value
+        text = json.dumps(data)
+    (folder / f"{name}.json").write_text(text)
+
+
+@pytest.fixture
+def remote_dir(tmp_path):
+    _provider_file(tmp_path)
+    return tmp_path
 
 
 def _remote(**changes):
@@ -113,15 +136,19 @@ def _remote(**changes):
 
 
 def test_remote_profile_answers_provider_price_and_remote(tmp_path):
+    _provider_file(tmp_path)
     (tmp_path / "a.json").write_text(_remote(price={"input_per_m": 1.0, "output_per_m": 2.0,
                                                     "cached_input_per_m": 0.5}))
-    assert provider("vendor/m", tmp_path) == {"base_url": "https://example.test/api/v1", "api_key_env": "TEST_KEY"}
+    assert provider("vendor/m", tmp_path) == {"id": "test", "label": "Test",
+                                              "base_url": "https://example.test/api/v1", "secret_env": "TEST_KEY",
+                                              "auth": "bearer", "model": "vendor/m"}
     assert price("vendor/m", tmp_path) == {"input_per_m": 1.0, "output_per_m": 2.0, "cached_input_per_m": 0.5}
     assert is_remote("vendor/m", tmp_path) is True
     assert remote_models(tmp_path) == ["vendor/m"]
 
 
 def test_remote_answers_are_copies(tmp_path):
+    _provider_file(tmp_path)
     (tmp_path / "a.json").write_text(_remote())
     provider("vendor/m", tmp_path)["base_url"] = "changed"
     price("vendor/m", tmp_path)["input_per_m"] = 99
@@ -138,18 +165,15 @@ def test_local_profile_is_not_remote(tmp_path):
     assert remote_models(tmp_path) == []
 
 
-def test_remote_models_is_sorted(tmp_path):
-    (tmp_path / "b.json").write_text(_remote(model="z/m"))
-    (tmp_path / "a.json").write_text(_remote(model="a/m"))
-    assert remote_models(tmp_path) == ["a/m", "z/m"]
+def test_remote_models_is_sorted(remote_dir):
+    (remote_dir / "b.json").write_text(_remote(model="z/m"))
+    (remote_dir / "a.json").write_text(_remote(model="a/m"))
+    assert remote_models(remote_dir) == ["a/m", "z/m"]
 
 
 @pytest.mark.parametrize("text, message", [
-    (_remote(provider={"base_url": "https://x"}), "provider must be an object with exactly"),
-    (_remote(provider={"base_url": "https://x", "api_key_env": "K", "timeout": 5}),
-     "provider must be an object with exactly"),
-    (_remote(provider={"base_url": "ftp://x", "api_key_env": "K"}), 'base_url must start with "http://"'),
-    (_remote(provider={"base_url": "https://x", "api_key_env": "test_key"}), "api_key_env must match"),
+    (_remote(provider="missing"), "unknown provider 'missing'"),
+    (_remote(provider={"base_url": "https://x", "secret_env": "K"}), "unknown provider"),
     (_remote(price=None), "a provider needs a price"),
     (_remote(price={"input_per_m": True, "output_per_m": 1}), "price input_per_m must be a number"),
     (_remote(price={"input_per_m": 1, "output_per_m": -1}), "price output_per_m must be a number"),
@@ -157,15 +181,168 @@ def test_remote_models_is_sorted(tmp_path):
     (_remote(price={"input_per_m": 1, "output_per_m": 1, "output": 2}), "price may not set"),
     (_remote(price={"input_per_m": 1}), "price needs"),
     (_remote(price="cheap"), "price must be an object"),
-    ('{"model": "vendor/m", "provider": {"base_url": "https://x", "api_key_env": "K"}, '
+    ('{"model": "vendor/m", "provider": "test", '
      '"price": {"input_per_m": NaN, "output_per_m": 1}}', "price input_per_m must be a number"),
     (_remote(load={"context_length": 9}), "a remote model is never loaded"),
     (_remote(strict_schema="yes"), "strict_schema must be true or false"),
+    (_remote(not_working="yes"), "not_working must be true or false"),
 ])
-def test_bad_remote_profiles_raise_naming_the_file(tmp_path, text, message):
-    (tmp_path / "a.json").write_text(text)
+def test_bad_remote_profiles_raise_naming_the_file(remote_dir, text, message):
+    (remote_dir / "a.json").write_text(text)
     with pytest.raises(ValueError, match=f"a.json: .*{re.escape(message)}"):
+        load_profiles(remote_dir)
+
+
+def test_profile_inherits_the_provider_price(tmp_path):
+    _provider_file(tmp_path, price={"input_per_m": 0, "output_per_m": 0})
+    (tmp_path / "a.json").write_text(_remote(price=None))
+    assert price("vendor/m", tmp_path) == {"input_per_m": 0, "output_per_m": 0}
+    assert is_remote("vendor/m", tmp_path)
+
+
+def test_load_profiles_reads_providers_once(tmp_path, monkeypatch):
+    calls = []
+    real = model_profiles.load_providers
+    monkeypatch.setattr(model_profiles, "load_providers", lambda d=None: calls.append(d) or real(d))
+    load_profiles(tmp_path)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("text, message", [
+    ("{oops", "not JSON"),
+    ("[]", "must be a JSON object"),
+    ('{"base_url": "https://x", "secret_env": "K"}', "needs ['label']"),
+    ('{"label": "T", "secret_env": "K"}', "needs ['base_url']"),
+    ('{"label": "T", "base_url": "https://x"}', "needs ['secret_env']"),
+    ('{"label": "", "base_url": "https://x", "secret_env": "K"}', "label must be a non-empty string"),
+    ('{"label": "T", "base_url": "ftp://x", "secret_env": "K"}', 'base_url must start with "http://"'),
+    ('{"label": "T", "base_url": "https://x", "secret_env": "test_key"}', "secret_env must match"),
+    ('{"label": "T", "base_url": "https://x", "secret_env": "K", "auth": "digest"}',
+     'auth must be "bearer" or "basic"'),
+    ('{"label": "T", "base_url": "https://x", "secret_env": "K", "timeout": 5}', "unknown keys ['timeout']"),
+    ('{"label": "T", "base_url": "https://x", "secret_env": "K", "price": {"input_per_m": -1, "output_per_m": 1}}',
+     "price input_per_m must be a number"),
+    ('{"label": "T", "base_url": "https://x", "secret_env": "K", "list_models": true}',
+     "a provider that lists its models needs a price"),
+    ('{"label": "T", "base_url": "https://x", "secret_env": "K", "list_models": "yes"}',
+     "list_models must be true or false"),
+    ('{"label": "T", "base_url": "https://x", "secret_env": "K", "notes": 3}', "notes must be a string"),
+    ('{"label": "T", "base_url": "https://x", "secret_env": "K", "exclude": {"field": "id"}}',
+     "exclude must be a list"),
+    ('{"label": "T", "base_url": "https://x", "secret_env": "K", "exclude": [{"equals": "x"}]}',
+     "exclude rule 0 needs a non-empty field"),
+    ('{"label": "T", "base_url": "https://x", "secret_env": "K", "exclude": [{"field": "id", "equals": "x", '
+     '"contains": "y"}]}', "exclude rule 0 sets both equals and contains"),
+    ('{"label": "T", "base_url": "https://x", "secret_env": "K", "exclude": [{"field": "id"}]}',
+     "exclude rule 0 needs equals or contains"),
+    ('{"label": "T", "base_url": "https://x", "secret_env": "K", "exclude": [{"field": "id", "contains": 4}]}',
+     "exclude rule 0 contains must be a string"),
+    ('{"label": "T", "base_url": "https://x", "secret_env": "K", "exclude": [{"field": "id", "equals": {}}]}',
+     "exclude rule 0 equals must be a string, number, boolean or null"),
+    ('{"label": "T", "base_url": "https://x", "secret_env": "K", "exclude": [{"field": "id", "contains": "x", '
+     '"other": 1}]}', "exclude rule 0 may only set field and one of equals or contains"),
+])
+def test_bad_provider_files_raise_naming_the_file(tmp_path, text, message):
+    _provider_file(tmp_path, text=text)
+    with pytest.raises(ValueError, match=f"test.json: .*{re.escape(message)}"):
+        load_providers(tmp_path)
+
+
+def test_provider_id_must_be_a_lowercase_slug(tmp_path):
+    _provider_file(tmp_path, name="Bad_Name")
+    with pytest.raises(ValueError, match="Bad_Name.json: provider id"):
+        load_providers(tmp_path)
+
+
+def test_provider_id_comes_from_the_file_name_and_auth_defaults_to_bearer(tmp_path):
+    _provider_file(tmp_path, name="openish")
+    assert load_providers(tmp_path) == {"openish": {**PROVIDER, "id": "openish", "auth": "bearer"}}
+
+
+def test_basic_auth_is_accepted(tmp_path):
+    _provider_file(tmp_path, auth="basic")
+    assert load_providers(tmp_path)["test"]["auth"] == "basic"
+
+
+def test_missing_providers_folder_is_empty(tmp_path):
+    assert load_providers(tmp_path) == {}
+
+
+def test_provider_files_are_not_read_as_profiles(tmp_path):
+    _provider_file(tmp_path)  # a valid provider has no "model": reading it as a profile would fail
+    assert load_profiles(tmp_path) == {}
+
+
+def test_unknown_provider_reference_names_the_profile(tmp_path):
+    (tmp_path / "a.json").write_text(_remote(provider="nope"))
+    with pytest.raises(ValueError, match="a.json: unknown provider 'nope'"):
         load_profiles(tmp_path)
+
+
+def test_listed_id_needs_no_profile(tmp_path):
+    _provider_file(tmp_path, name="bt0x", auth="basic", list_models=True,
+                   price={"input_per_m": 0, "output_per_m": 0})
+    prov = provider("bt0x/some-model", tmp_path)
+    assert prov["model"] == "some-model"
+    assert prov["id"] == "bt0x"
+    assert prov["auth"] == "basic"
+    assert is_remote("bt0x/some-model", tmp_path) is True
+    assert price("bt0x/some-model", tmp_path) == {"input_per_m": 0, "output_per_m": 0}
+    assert remote_models(tmp_path) == []  # remote_models lists profile ids only
+
+
+def test_ids_that_do_not_name_a_listed_provider_are_not_remote(tmp_path):
+    _provider_file(tmp_path, name="plain")  # a provider without list_models
+    _provider_file(tmp_path, name="bt0x", list_models=True, price={"input_per_m": 0, "output_per_m": 0})
+    assert provider("plain/x", tmp_path) is None
+    assert provider("bt0x/", tmp_path) is None
+    assert provider("bt0x", tmp_path) is None
+    assert provider("nowhere/x", tmp_path) is None
+    assert is_remote("plain/x", tmp_path) is False
+
+
+def test_split_needs_a_listed_provider_and_a_non_empty_tail():
+    assert _split("bt0x/m", {"bt0x": {"list_models": True}}) == ("bt0x", "m")
+    assert _split("bt0x/a/b", {"bt0x": {"list_models": True}}) == ("bt0x", "a/b")
+    assert _split("bt0x/m", {"bt0x": {}}) is None
+    assert _split("bt0x/", {"bt0x": {"list_models": True}}) is None
+    assert _split("m", {"bt0x": {"list_models": True}}) is None
+
+
+def test_listed_id_profile_cannot_set_provider(tmp_path):
+    _provider_file(tmp_path)
+    _provider_file(tmp_path, name="bt0x", list_models=True, price={"input_per_m": 0, "output_per_m": 0})
+    (tmp_path / "a.json").write_text('{"model": "bt0x/m", "provider": "test"}')
+    with pytest.raises(ValueError, match="a.json: the provider comes from the id prefix"):
+        load_profiles(tmp_path)
+
+
+def test_listed_id_profile_cannot_set_load(tmp_path):
+    _provider_file(tmp_path, name="bt0x", list_models=True, price={"input_per_m": 0, "output_per_m": 0})
+    (tmp_path / "a.json").write_text('{"model": "bt0x/m", "load": {"context_length": 9}}')
+    with pytest.raises(ValueError, match="a.json: a remote model is never loaded"):
+        load_profiles(tmp_path)
+
+
+def test_not_working_is_true_only_when_the_profile_says_so(tmp_path):
+    (tmp_path / "a.json").write_text('{"model": "a", "not_working": true}')
+    (tmp_path / "b.json").write_text('{"model": "b", "not_working": false}')
+    (tmp_path / "c.json").write_text('{"model": "c"}')
+    assert not_working("a", tmp_path) is True
+    assert not_working("b", tmp_path) is False
+    assert not_working("c", tmp_path) is False
+    assert not_working("no-such-model", tmp_path) is False
+
+
+def test_not_working_must_be_a_bool(tmp_path):
+    (tmp_path / "a.json").write_text('{"model": "a", "not_working": 1}')
+    with pytest.raises(ValueError, match="a.json: not_working must be true or false"):
+        load_profiles(tmp_path)
+
+
+def test_not_working_is_false_for_a_broken_profile_dir(tmp_path):
+    (tmp_path / "a.json").write_text("{oops")
+    assert not_working("a", tmp_path) is False
 
 
 def test_strict_schema_is_true_only_for_a_profile_that_sets_true(tmp_path):
@@ -206,12 +383,15 @@ def test_shipped_remote_profiles():
         "anthropic/claude-haiku-5.5": (0.10, 0.50, 0.01),
         "openai/gpt-6.1-terra": (1.00, 5.00, 0.05),
     }
-    assert remote_models() == sorted(expected)
+    assert remote_models() == sorted([*expected, "bt0/qwen3.8-flash-next"])
     for model, (input_per_m, output_per_m, cached_per_m) in expected.items():
         assert is_remote(model)
         assert price(model) == {"input_per_m": input_per_m, "output_per_m": output_per_m,
                                 "cached_input_per_m": cached_per_m}
-        assert provider(model) == {"base_url": "https://openrouter.ai/api/v1", "api_key_env": "OPENROUTER_API_KEY"}
+        assert provider(model)["base_url"] == "https://openrouter.ai/api/v1"
+        assert provider(model)["secret_env"] == "OPENROUTER_API_KEY"
+        assert provider(model)["id"] == "openrouter"
+        assert provider(model)["model"] == model
         if model == "openai/gpt-6-luna":
             assert request_settings(model, "off") == {
                 "reasoning": {"effort": "none"},
@@ -223,12 +403,29 @@ def test_shipped_remote_profiles():
         assert provider(model)["base_url"].startswith("https://")
 
 
+def test_shipped_bt0_model_uses_the_listed_provider():
+    prov = provider("bt0/qwen3.8-flash-next")
+    assert prov["model"] == "qwen3.8-flash-next"
+    assert prov["id"] == "bt0"
+    assert prov["auth"] == "basic"
+    assert prov["base_url"] == "https://ai.bt0.dev/v1"
+    assert is_remote("bt0/qwen3.8-flash-next")
+    assert price("bt0/qwen3.8-flash-next") == {"input_per_m": 0, "output_per_m": 0}
+    assert request_settings("bt0/qwen3.8-flash-next", "off") == {"chat_template_kwargs": {"enable_thinking": False}}
+    assert request_settings("bt0/qwen3.8-flash-next", "on") == {"chat_template_kwargs": {"enable_thinking": True}}
+
+
 def test_luna_is_routed_to_openai_only():
     assert request_settings("openai/gpt-6-luna", "off")["provider"] == {
         "order": ["openai"], "allow_fallbacks": False, "require_parameters": True}
     assert request_settings("openai/gpt-6-luna", "on")["provider"] == {
         "order": ["openai"], "allow_fallbacks": False, "require_parameters": True}
     assert price("openai/gpt-6-luna")["input_per_m"] == 0.125
+
+
+def test_shipped_not_working_profile():
+    assert not_working("openai/gpt-6-luna") is True
+    assert not_working("anthropic/claude-haiku-5.5") is False
 
 
 def test_system_cache_control_returns_the_object(tmp_path):

@@ -25,7 +25,7 @@ from urllib.parse import parse_qs, urlsplit
 import numpy as np
 from PIL import Image
 
-from pimlo import run_settings
+from pimlo import config, model_profiles, planner_client, run_settings
 from pimlo.audiobus import AudioBus
 from pimlo.framebus import FrameBus
 from pimlo.progress import F_TURNS, event_kind, upgrade_progress, upgrade_sample
@@ -385,7 +385,16 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 self._json(200, _chat_lines(run_dir, n))
         elif url.path == "/models":
-            self._json(200, ctl.list_models())
+            ids = ctl.list_models()
+            loaded = {i.get("model") for i in (ctl.model_state().get("loaded") or []) if isinstance(i, dict)}
+            listed: dict[str, list[str]] = {}
+            for pid, prov in _providers().items():
+                if prov.get("list_models"):
+                    try:
+                        listed[pid] = planner_client.list_provider_models(prov)
+                    except planner_client.PlannerError:
+                        pass  # that provider's profiled models still come through list_models()
+            self._json(200, model_catalog(ids, loaded, listed, _local_label()))
         elif url.path == "/models/loaded":
             self._json(200, ctl.model_state())
         elif url.path == "/runs":
@@ -467,7 +476,8 @@ class _Handler(BaseHTTPRequestHandler):
         if name == "set_models":
             ids = ctl.list_models()  # empty when the planner is unreachable: accept unchecked
             for v in args.values():
-                if ids and v not in ids:
+                # a listed provider's id is valid even when its listing is down
+                if ids and v not in ids and not model_profiles.is_remote(v):
                     self._json(400, {"error": f"unknown model {v}"})
                     return
         try:
@@ -575,6 +585,59 @@ class _AdminServer(ThreadingHTTPServer):
     controller: Controller
     feed_slots: threading.BoundedSemaphore
     allowed_hosts: frozenset[str]
+
+
+def _providers() -> dict[str, dict]:
+    try:
+        return model_profiles.load_providers()
+    except (OSError, ValueError):
+        return {}
+
+
+def _local_label() -> str:
+    """"aspen · LM Studio" for the planner at http://aspen.local...; an IP address is shown as it is."""
+    try:
+        host = urlsplit(config.load_settings().planner_url).hostname or ""
+    except ValueError:  # bad settings must not break the model list
+        host = ""
+    try:
+        ipaddress.ip_address(host)
+        name = host  # an IP address has no short name
+    except ValueError:
+        name = host.split(".")[0]
+    return f"{name} · LM Studio" if name else "LM Studio"
+
+
+def model_catalog(local_ids: list[str], loaded: set[str], listed: dict[str, list[str]],
+                  local_label: str) -> list[dict]:
+    """The model picker's entries: local models first, then each provider's, sorted by group and name.
+    listed maps a provider id to the upstream ids its GET /models returned."""
+    candidates: list[str] = []
+    for mid in [*local_ids, *(f"{pid}/{name}" for pid, names in listed.items()
+                              for name in names if isinstance(name, str) and name)]:
+        if isinstance(mid, str) and mid and mid not in candidates:
+            candidates.append(mid)
+    try:
+        entries = []
+        for mid in candidates:
+            prov = model_profiles.provider(mid)
+            if prov is None:
+                entries.append({"id": mid, "name": mid, "group": local_label,
+                                "note": "loaded" if mid in loaded else ""})
+                continue
+            p = model_profiles.price(mid)
+            parts = []
+            if p and all(v == 0 for v in p.values()):
+                parts.append("free")
+            elif p:
+                parts.append(f"${p['input_per_m']:.2f} in, ${p['output_per_m']:.2f} out per M")
+            if model_profiles.not_working(mid):
+                parts.append("not working yet")
+            entries.append({"id": mid, "name": prov["model"], "group": prov["label"], "note": " · ".join(parts)})
+    except (OSError, ValueError):  # profiles cannot be read: every model is a plain local one
+        return [{"id": mid, "name": mid, "group": local_label, "note": ""} for mid in candidates]
+    return sorted(entries, key=lambda e: (e["group"] != local_label, e["group"].casefold(),
+                                          e["name"].casefold()))
 
 
 def _norm_host_name(name: str) -> str:

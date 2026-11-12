@@ -908,11 +908,21 @@
   }
 
   // ---------- models ----------
-  const modelState = { current: { slow: "", esc: "" }, unreachable: false, loaded: false, count: 0 };
+  const modelState = { current: { slow: "", esc: "" }, unreachable: false, loaded: false, count: 0, groups: 0 };
 
-  function fillModelSelect(role, ids, current, keep) {
+  function fillModelSelect(role, entries, current, keep) {
     const sel = clear($("model-" + role));
-    for (const id of ids) sel.appendChild(option(id, id));
+    const groups = new Map(); // group name -> its optgroup, in first-appearance order
+    for (const e of entries) {
+      if (!groups.has(e.group)) {
+        const og = document.createElement("optgroup");
+        og.label = e.group;
+        groups.set(e.group, og);
+        sel.appendChild(og);
+      }
+      groups.get(e.group).appendChild(option(e.id, e.name + (e.note ? " · " + e.note : "")));
+    }
+    const ids = entries.map(e => e.id);
     if (current && !ids.includes(current)) {
       sel.appendChild(option(current, current + " (not listed)"));
     }
@@ -929,7 +939,9 @@
     }
     try {
       const [mr, sr] = await Promise.allSettled([api("/models"), api("/status")]);
-      const ids = mr.status === "fulfilled" && Array.isArray(mr.value) ? mr.value.map(String) : [];
+      const entries = mr.status === "fulfilled" && Array.isArray(mr.value)
+        ? mr.value.filter(e => e && typeof e.id === "string") : [];
+      const ids = entries.map(e => e.id);
       const old = modelState.current;
       if (sr.status === "fulfilled") {
         modelState.current = {
@@ -941,11 +953,12 @@
         // Keep the user's unsaved pick if it is still listed; otherwise show the model in use.
         const pick = $("model-" + role).value;
         const keep = pick && pick !== old[role] && ids.includes(pick) ? pick : null;
-        fillModelSelect(role, ids, modelState.current[role], keep);
+        fillModelSelect(role, entries, modelState.current[role], keep);
       }
       modelState.unreachable = ids.length === 0;
       modelState.loaded = true;
       modelState.count = ids.length;
+      modelState.groups = new Set(entries.map(e => e.group)).size;
       if (mode === "refresh") {
         if (modelState.unreachable) {
           toast("Couldn't list models. The current ones keep running.", "err");
@@ -986,7 +999,7 @@
     if (unreachable) $("models-error-text").textContent = "Couldn't list models. The current ones keep running.";
     const meta = $("models-meta");
     meta.textContent = unreachable ? "Unreachable" :
-      "LM Studio · " + plural(modelState.count, "model", "models");
+      plural(modelState.groups, "provider", "providers") + " · " + plural(modelState.count, "model", "models");
     meta.style.color = unreachable ? "var(--red)" : "";
   }
 

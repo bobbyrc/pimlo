@@ -1,0 +1,7 @@
+{
+  "model": "bt0/qwen3.8-flash-next",
+  "notes": "qwen3.8-flash-next on the bt0 llama-swap server (providers/bt0.json); price 0 comes from the provider. The thinking switch is llama-server's chat_template_kwargs.enable_thinking. Measured 2026-11-12: 0 of 5 replies, the server's engine refused pimlo's reply schema (anyOf of 12 press alternatives, limit 8), so images and latency are unmeasured; see docs/measurements/2026-11-llama-swap.md.",
+  "not_working": true,
+  "reasoning_off": {"chat_template_kwargs": {"enable_thinking": false}},
+  "reasoning_on": {"chat_template_kwargs": {"enable_thinking": true}}
+}
