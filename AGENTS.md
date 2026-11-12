@@ -82,9 +82,9 @@ disagree, the spec wins and this file should be fixed.
 
 - Never print, log or commit secrets. The Twitch key is inside the RTMP URL: log
   `rtmp://live.twitch.tv/app/<redacted>`. Secrets live in `~/.config/pimlo/secrets.env` (mode 600).
-- Ask the owner before: opening PRs, posting issues/comments, deleting models or files you didn't
-  create, rebooting machines, installing system-level (sudo) things.
-- Allowed without asking: merging any PR (owner, 2026-11-11), committing and pushing the working branch, restarting pimlo on apple to
+- Ask the owner before: posting issues/comments, deleting models or files you didn't create,
+  rebooting machines, installing system-level (sudo) things.
+- Allowed without asking: merging any PR (owner, 2026-11-11), opening PRs (owner, 2026-11-12), committing and pushing the working branch, restarting pimlo on apple to
   deploy, streaming to Twitch (it is pimlo's channel), installing user-level LaunchAgents.
 - Stop processes by PID, never `pkill`/`killall` by pattern. On apple the service shows as
   `.../Python.app/Contents/MacOS/Python -m pimlo.service` (capital P) — a grep for `python -m`
@@ -362,8 +362,8 @@ its default.
 - **Stuck line scope:** it once said "The goal and notebook entries you followed in your recent turns
   got you here: vote them down or forget them", and the escalation model, called in on exactly those
   turns, applied it to the whole notebook (16 -1 votes in one turn; with 64% of entries at 1 vote a -1
-  is a delete). The text now scopes the audit to the one or two entries the bot relied on and says one
-  -1 deletes an entry at [1] (`prompts.py` `turn_stuck`; `docs/measurements/2026-11-notebook-wipe.md`).
+  is a delete). The stuck line now states the facts (`prompts.py` `turn_stuck`); keep anything that
+  reads as "clean up the notebook" out of it (`docs/measurements/2026-11-notebook-wipe.md`).
 - **Action memory** (`affordances.py`, `runs/<id>/affordances.json`): at each turn start the bot
   credits the presses since the previous turn start (all sources) to the previous turn's screen.
   "Nothing changed" uses the exact pixel hash, not the fingerprint: 38% of same-fingerprint turns still

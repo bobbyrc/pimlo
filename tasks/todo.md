@@ -2,7 +2,7 @@
 
 ## Docs refresh (2026-11-12)
 - [x] README.md and AGENTS.md audited against main and the owner decisions of 2026-11-10 to 11-12: obsolete entries removed; events contract, run settings and gotchas regrouped; README keeps what pimlo is and how to run it.
-- [ ] **Owner:** approve the owner-rule edits (rules 1, 3, 6, 7 and the merge line) in the docs-refresh PR.
+- [x] **Owner:** approve the owner-rule edits (rules 1, 3, 6, 7 and the merge line) in the docs-refresh PR (approved 2026-11-12; opening PRs needs no approval either).
 
 ## Sight-first harness (2026-11-11, owner approved all five)
 Why: the models cannot see what their presses did (one still picture per turn, thinking off, notebook

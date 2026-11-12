@@ -113,7 +113,8 @@ cp secrets.env.example ~/.config/pimlo/secrets.env && chmod 600 ~/.config/pimlo/
   console has a core here; it is matched to an integration by SHA-1, or gets a generated one. The
   default game is Pokémon Red USA (`pokemon_red.gb`, SHA-1 `ea9bcae617fdf159b045185467ae58b2e4a48b9a`).
 - Secrets (`secrets.env`): `BONSAI_SERVER_API_KEY` (LM Studio's API token on aspen),
-  `TWITCH_STREAM_KEY`, and for remote models `OPENROUTER_API_KEY` / `OPENAI_API_KEY`.
+  `TWITCH_STREAM_KEY`, for remote models `OPENROUTER_API_KEY` / `OPENAI_API_KEY`, and on aspen
+  `NTFY_ACCESS_TOKEN` (memory alerts).
 - Settings come from environment variables first, then `~/.config/pimlo/secrets.env`
   (`src/pimlo/config.py`): `PIMLO_DATA_DIR`, `PIMLO_GAME`, `PIMLO_ROM_PATH`, `PIMLO_PLANNER_URL`,
   `PIMLO_SLOW_MODEL`, `PIMLO_ESCALATION_MODEL`, `PIMLO_PLANNER_TIMEOUT_S`, `PIMLO_LAYA_BUNDLE`,
