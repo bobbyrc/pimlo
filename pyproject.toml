@@ -4,6 +4,9 @@ version = "0.1.0"
 requires-python = "==3.12.*"
 dependencies = ["stable-retro", "laya-coreml", "numpy", "pillow"]
 
+[project.optional-dependencies]
+mcp = ["mcp>=1.30,<2"]  # only for python -m pimlo.mcp_emulator; pimlo itself never imports it
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
