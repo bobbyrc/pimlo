@@ -19,6 +19,16 @@ their pass bars as section 4 wrote them, and the results. No product code change
 
 **D1 fails as written** (its second step), **D2 passes as written but on almost no signal**, **D3 fails clearly.**
 
+Decision (coordinator, 2026-11-12, under the owner's ruling): build D2 only, as the run setting `screen_now`, off by
+default. D1 and D3 are not built. Three things to read before relying on these numbers:
+
+- **D1's bar (a) is not evidence.** It passes by construction: the same count (10 uses without a new screen)
+  defines "barren" and triggers deletion, so the simulated notebook can never hold a barren entry.
+- **D1 has costs the bars do not measure:** the notebook grows about 3 times (6.7 to 19.7 entries a turn), and 27%
+  of the recorded new-screen events (128 of 470) relied on an entry the policy had already deleted.
+- **D2's pass rests on 8 prompts with one sample each**, and replies that typed a wrong letter rose (Haiku 1 to 2,
+  Gemma 2 to 5). It must be benched before anyone turns it on.
+
 - **D1.** The simulated policy meets both bars, but (a) is met by construction: an entry starting at 2 votes that
   never precedes a new screen is deleted at its 10th use, the same count that defines "barren". Two costs the bars
   do not see: under P1 the notebook holds about three times as many entries (pooled 6.7 → 19.7 per turn, 1,419 →
