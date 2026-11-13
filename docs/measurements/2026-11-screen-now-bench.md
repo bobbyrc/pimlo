@@ -50,8 +50,10 @@ larger than the spread.
 ### Reported outside the bar
 
 - **Snapshot rewrites** (the learning-loop doc's measure, made generic): from each turn's `notebook_ops` in
-  `events.jsonl`, an `edit` of an entry id that was added or edited in one of the 3 previous turns counts
-  as a snapshot rewrite. Reported per arm as count, share of all edits, and the most edits on one entry.
+  `events.jsonl`, an `edit` of an entry id that was edited in one of the 3 previous turns counts as a
+  snapshot rewrite. Reported per arm as count, share of all edits, and the most edits on one entry.
+  (Amended while trial `now-off-0` was running, before any result was read: the first version also counted
+  edits after an add, but the event log's add lines carry no entry id.)
   (`2026-11-learning-loop.md` found one entry rewritten 123 times, nearly every turn, as a screen
   snapshot.)
 - **Filled `now` lines** (`now-on` only): share of archived turn answers whose `now` is a non-empty string
