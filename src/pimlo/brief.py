@@ -48,6 +48,13 @@ _REMOVED_SENTENCE = (
 _REFLECT_SENTENCE = (f"Every {REFLECT_EVERY} turns you get a review turn: you send no presses, only notebook operations, "
                      "and you see a longer list of your recent turns to check your notebook against.")
 
+# The sentence the screen-now switch (run setting screen_now) adds under NOTEBOOK and removes again.
+_NOW_SENTENCE = ('In "now" write one line: what you read on the screen this turn that your presses may change. Your next '
+                 'turn shows it once, as your read of the previous screen, before your presses, and then it is gone. '
+                 'Keep the notebook for facts that stay true.')
+# The reply-line fragment the screen-now switch adds to the reply paragraph and removes again.
+_NOW_REPLY = '"now" (one line: what you read on the screen now), '
+
 # The sentence the press-outcomes switch (run setting press_outcomes) adds to the EVIDENCE section and removes again.
 _PRESS_OUTCOMES_SENTENCE = (
     'In your recent turns each press is marked "(changed)" or "(no change)": whether the screen just before your '
@@ -104,6 +111,7 @@ To test an idea, change one thing at a time and repeat it. Then do the opposite,
 
 NOTEBOOK
 Your notebook is your only memory between turns. Keep it short and truthful. Change it with a list of operations in "notebook":
+""" + _NOW_SENTENCE + """
 {"op": "add", "kind": "belief" | "lesson" | "place", "text": "...", "evidence": "..." (optional)} adds an entry. Beliefs are how you think the game works, lessons are what worked or failed, places are where or when something is found in the game. Write a belief only after you have tested it, and say in evidence what you saw and how many times. New entries start with 2 votes. Adding something you already know adds nothing; vote for it instead. An add about the same thing as an entry of the same kind is refused: edit that entry to hold what you learned, so there is one entry per topic. Votes stop at 20, so a belief that keeps failing can always be voted out. Add at most 2 new entries per turn; the 5 newest are kept while you test them, and after that the lowest-voted, least recently confirmed entries are dropped when the notebook is full. Write entries as plain statements of what you saw: an add, edit or merge whose text or evidence asks a question or thinks aloud (a "?", a sentence starting with "Wait", "let me", "maybe I should") is refused, and so is a text that is only a name or an id. The notebook shows each entry's id and votes itself; do not write them into the text.
 {"op": "vote", "id": "b3", "delta": 1} when you relied on an entry and what you expected happened, or "delta": -1 when it did not. Doing the same thing again is not a reason to vote. An entry at 0 votes is deleted.
 {"op": "forget", "id": "b3"} deletes an entry.
@@ -123,7 +131,7 @@ The list of changed bytes covers everything since your last turn, so it mixes th
 RULES
 If the game ever asks for a name, use pimlo. If the game lets you save your progress, save regularly. Your mistakes stand; there are no do-overs.
 
-Reply in JSON on one line, without indentation, with "thought" (one short sentence), "presses", "expect" (one short sentence: what you expect the screen to show after your presses), and optionally "notebook", "read" and "reply" (your answer when your operator has messaged you). Your recent turns show what you expected and whether the screen changed. A notebook entry that misled you can be fixed with edit or voted down."""
+Reply in JSON on one line, without indentation, with "thought" (one short sentence), "presses", "expect" (one short sentence: what you expect the screen to show after your presses), """ + _NOW_REPLY + """and optionally "notebook", "read" and "reply" (your answer when your operator has messaged you). Your recent turns show what you expected and whether the screen changed. A notebook entry that misled you can be fixed with edit or voted down."""
 
 # The brief's sentences about the automatic list of changed memory bytes, each with its replacement for
 # when the owner turns that list off on the admin page (run setting memory_diffs). The read tool stays documented.
@@ -168,6 +176,9 @@ LABELS_TEXT: tuple[tuple[str, str], ...] = (("\n" + _LABELS_SENTENCE, ""),)
 REMOVED_TEXT: tuple[tuple[str, str], ...] = (("\n" + _REMOVED_SENTENCE, ""),)
 # The brief's sentence about review turns, with its replacement for when the switch is off (run setting reflect).
 REFLECT_TEXT: tuple[tuple[str, str], ...] = (("\n" + _REFLECT_SENTENCE, ""),)
+# The brief's sentence and reply fragment about the screen-now field, with their replacements for when the switch is off
+# (run setting screen_now).
+NOW_TEXT: tuple[tuple[str, str], ...] = (("\n" + _NOW_SENTENCE, ""), (_NOW_REPLY, ""))
 # The brief's sentence about press outcomes, with its replacement for when the switch is off (run setting press_outcomes).
 PRESS_OUTCOMES_TEXT: tuple[tuple[str, str], ...] = (("\n" + _PRESS_OUTCOMES_SENTENCE, ""),)
 # The brief's sentence about press locations, with its replacement for when the switch is off (run setting press_locations).
@@ -261,6 +272,13 @@ def without_show_removed(brief: str) -> str:
 def without_reflect(brief: str) -> str:
     """The brief without the review-turn sentence (REFLECT_TEXT), for when the switch is off."""
     for on, off in REFLECT_TEXT:
+        brief = brief.replace(on, off)
+    return brief
+
+
+def without_screen_now(brief: str) -> str:
+    """The brief without the screen-now sentence and reply fragment (NOW_TEXT), for when the switch is off."""
+    for on, off in NOW_TEXT:
         brief = brief.replace(on, off)
     return brief
 

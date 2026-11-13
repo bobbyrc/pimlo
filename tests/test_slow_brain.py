@@ -1571,3 +1571,132 @@ def test_fixed_region_sentence_only_when_on(tmp_path):
     run_settings.save(run_dir, "fixed_region", True)
     b.take_turn(turn, False)
     assert _FIXED_REGION_SENTENCE in f.systems[-1] and FIXED_LINE in f.users[-1]
+
+
+# run setting screen_now
+
+def _now_text(**kw):
+    nb = Notebook(platform=GB)
+    nb.apply([{"op": "goal", "text": "g"}], 1.0)
+    return "\n\n".join(build_sections(inp(notebook=nb, **kw.pop("inp", {})), **kw))
+
+
+def test_screen_now_schema_off_is_byte_identical_in_every_form():
+    for strict in (False, True):
+        for compact in (False, True):
+            for reply in (False, True):
+                base = schema(GB.buttons, strict=strict, reply=reply, compact=compact)
+                assert schema(GB.buttons, strict=strict, reply=reply, compact=compact, now=False) == base
+                assert "now" not in base["properties"] and "now" not in base["required"]
+
+
+def test_screen_now_schema_on_adds_one_required_field_after_expect_in_every_form():
+    for strict in (False, True):
+        for compact in (False, True):
+            for reply in (False, True):
+                on = schema(GB.buttons, strict=strict, reply=reply, compact=compact, now=True)
+                assert on["properties"]["now"] == {"type": "string"}
+                assert on["required"].count("now") == 1
+                if not strict:  # _strict sets its own property order; the plain form keeps insertion order
+                    names = list(on["properties"])
+                    assert names.index("now") == names.index("expect") + 1
+                # nothing else changes: removing the field gives the switched-off schema
+                del on["properties"]["now"]
+                on["required"].remove("now")
+                assert on == schema(GB.buttons, strict=strict, reply=reply, compact=compact)
+
+
+def test_screen_now_build_sections_line_sits_before_notebook_paragraph():
+    from pimlo.brief import _NOW_SENTENCE
+    line = "Your read of the previous screen, before your last presses: name shows ab"
+    text = _now_text(inp={"previous_now": "name shows ab"}, screen_now=True)
+    assert line + "\n\nYour notebook:" in text
+    assert text.index(line) < text.index("Your notebook:")
+    assert _NOW_SENTENCE not in text  # the sentence is in the system prompt, not the turn prompt
+
+
+def test_screen_now_line_only_when_on_and_set():
+    line = "Your read of the previous screen, before your last presses:"
+    assert line in _now_text(inp={"previous_now": "name shows ab"}, screen_now=True)
+    assert line not in _now_text(inp={"previous_now": ""}, screen_now=True)
+    assert line not in _now_text(inp={"previous_now": "name shows ab"}, screen_now=False)
+    assert line not in _now_text(inp={"previous_now": "name shows ab"})  # default off
+
+
+def test_screen_now_parse_keeps_field_when_on_and_reports_it_when_off():
+    data = {"thought": "t", "presses": [], "expect": "e", "now": "  a  box\n at top "}
+    d = parse(data, Notebook(platform=GB), GB, now=True)
+    assert d.now == "a box at top" and d.problems == []
+    assert parse({"thought": "t", "presses": [], "now": 5}, Notebook(platform=GB), GB, now=True).now == ""
+    off = parse(data, Notebook(platform=GB), GB)
+    assert off.now == ""
+    assert off.problems == ["unknown field 'now' ignored; use: thought, presses, expect, notebook, read, reply"]
+
+
+def test_screen_now_take_turn_sends_switch_text_and_schema_only_when_on(tmp_path):
+    from pimlo.brief import _NOW_REPLY, _NOW_SENTENCE
+
+    class Recorder(Fake):
+        def __init__(self):
+            super().__init__()
+            self.systems, self.user_texts = [], []
+
+        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None, max_tokens=None):
+            self.systems.append(system)
+            self.user_texts.append("\n\n".join(user) if isinstance(user, list) else user)
+            return super().complete_json(system, user, img, schema, reasoning, on_partial, max_tokens)
+
+    rec = Recorder()
+    turn = inp(run_dir=tmp_path, previous_now="name shows ab")
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
+    assert _NOW_SENTENCE not in rec.systems[-1] and _NOW_REPLY not in rec.systems[-1]
+    assert "now" not in rec.schemas[-1]["properties"]
+    assert "Your read of the previous screen" not in rec.user_texts[-1]
+    run_settings.save(tmp_path, "screen_now", True)
+    SlowBrain(rec, Settings(data_dir=tmp_path)).take_turn(turn, False)
+    assert _NOW_SENTENCE in rec.systems[-1] and _NOW_REPLY in rec.systems[-1]
+    assert "now" in rec.schemas[-1]["properties"] and "now" in rec.schemas[-1]["required"]
+    assert "Your read of the previous screen, before your last presses: name shows ab" in rec.user_texts[-1]
+
+
+def test_screen_now_key_is_exact_only_and_near_misses_still_repair_to_notebook():
+    goal = {"op": "goal", "text": "g"}
+    nb = Notebook(platform=GB)
+    off = parse({"thought": "t", "presses": [], "note": [goal]}, nb, GB)
+    on = parse({"thought": "t", "presses": [], "expect": "e", "now": "x", "note": [goal]}, nb, GB, now=True)
+    assert "field 'note' read as 'notebook'" in off.problems
+    assert "field 'note' read as 'notebook'" in on.problems  # not dropped as a near miss of "now"
+    assert on.ops == [goal] and on.now == "x"
+    not_key = parse({"thought": "t", "presses": [], "not": "x"}, nb, GB, now=True)
+    assert not_key.now == ""
+    assert not_key.problems == ["unknown field 'not' ignored; use: thought, presses, expect, notebook, read, reply, now"]
+
+
+def test_screen_now_review_turn_stores_no_now(tmp_path):
+    from pimlo.slow_brain import SlowBrain as _SB
+
+    class ReplyFake(Fake):
+        def complete_json(self, system, user, img, schema, reasoning="on", on_partial=None, max_tokens=None):
+            return PlanResult({"thought": "x", "presses": [], "now": "a box"}, None, 1.5, 7, 9, None)
+
+    run_settings.save(tmp_path, "screen_now", True)
+    d = _SB(ReplyFake(), Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path, reflect=True), False)
+    assert d.now == ""
+    d = _SB(ReplyFake(), Settings(data_dir=tmp_path)).take_turn(inp(run_dir=tmp_path), False)
+    assert d.now == "a box"
+
+
+def test_screen_now_required_puts_now_right_after_expect_in_every_form():
+    for strict in (False, True):
+        for reply in (False, True):
+            req = schema(GB.buttons, strict=strict, reply=reply, now=True)["required"]
+            assert req.index("now") == req.index("expect") + 1, (strict, reply, req)
+            assert req.count("now") == 1
+
+
+def test_screen_now_text_is_clipped_to_the_cap():
+    from pimlo.slow_brain import NOW_MAX_CHARS
+    d = parse({"thought": "t", "presses": [], "now": "word " * 200}, Notebook(platform=GB), GB, now=True)
+    assert d.now == " ".join(["word"] * 200)[:NOW_MAX_CHARS]  # collapsed first, then clipped
+    assert len(d.now) == NOW_MAX_CHARS
+

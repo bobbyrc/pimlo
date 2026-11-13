@@ -1209,6 +1209,8 @@
       helper: "A stuck halving never lowers an entry below the 2 votes it started with." },
     { name: "reflect", group: "notebook", label: "Review turns", def: false, review: true,
       helper: "Every 50 turns the escalation model reviews the notebook against the recent turns: notebook operations only, no presses." },
+    { name: "screen_now", group: "notebook", label: "Screen read slot", def: false, review: true,
+      helper: "A one-line read of the screen, shown once on the next turn instead of kept in the notebook." },
     { name: "facts_location", group: "facts", label: "Location", def: false,
       helper: "Area id and position." },
     { name: "facts_player_marker", group: "facts", label: "Which figure is pimlo", def: false,

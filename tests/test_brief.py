@@ -3,7 +3,7 @@ import re
 import pytest
 
 from pimlo import prompts
-from pimlo.brief import fast_brief, fast_user, player_brief, with_press_cap, without_button_labels_note, without_fixed_region, without_game_facts, without_movement_summary, without_press_locations, without_show_removed
+from pimlo.brief import fast_brief, fast_user, player_brief, with_press_cap, without_button_labels_note, without_screen_now, without_fixed_region, without_game_facts, without_movement_summary, without_press_locations, without_show_removed
 from pimlo.buttons import Press
 from pimlo.notebook import MAX_PRESSES, readable
 from pimlo.platform import Platform
@@ -176,7 +176,7 @@ def test_brief_says_add_at_most_two_and_evidence_is_optional():
 
 
 def test_brief_final_line_mentions_expect():
-    lines = player_brief(GB).split("\n")
+    lines = without_screen_now(player_brief(GB)).split("\n")  # the switched-off brief, as the default turn sends it
     assert lines[-1] == REPLY_LINE
 
 

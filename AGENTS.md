@@ -54,7 +54,8 @@ disagree, the spec wins and this file should be fixed.
    2026-11-11; its A/B showed no visible effect on play), the list of recently removed notebook
    entries (`show_removed`) and halving that keeps an entry's starting votes (`halve_keeps_start`),
    `thinking_escalated`, `press_cap`, `press_locations` and `fixed_region` (approved 2026-11-12 from the
-   input-effects investigation, `docs/measurements/2026-11-input-effects.md`).
+   input-effects investigation, `docs/measurements/2026-11-input-effects.md`), and `screen_now`
+   (built 2026-11-12 under the owner's ruling on `docs/measurements/2026-11-learning-aids.md`; bench before use).
    **Sight-first switches** (owner-approved 2026-11-11, default off until benched): `thinking`,
    `before_after`, `reflect`.
    **The harness never issues inputs (owner ruling 2026-11-10):** the model presses every button.
@@ -188,7 +189,7 @@ reply, stuck, paused, resumed_play, command`; every other kind is logged only.
 ### Run settings
 
 Per-run switches in `runs/<id>/settings.json`; `run_settings.DEFAULTS` is the authoritative list
-(twenty-two). The admin's Experiment page writes them (`POST /settings`) and every turn reads them, so
+(twenty-three). The admin's Experiment page writes them (`POST /settings`) and every turn reads them, so
 a flip applies from the next turn. Saved values win over defaults; unknown keys (deleted switches
 such as `forced_explore`, `rules_reminder`, `contradiction_marks`, `affordance_untried_first`,
 `facts_money`, `facts_badges`, `facts_party`, `facts_battle`) are dropped on load. A new switch needs
@@ -213,6 +214,7 @@ its default.
 | `show_removed` | off | the last 5 entries that left the notebook, newest first, under it (outside the cap); brief sentence `brief.REMOVED_TEXT` |
 | `halve_keeps_start` | off | a stuck halving never lowers an entry below its starting 2 votes |
 | `reflect` | off | every `notebook.REFLECT_EVERY` (50) turns a review turn by the escalation model: all recent turns listed, closing `turn_reflect`, reply schema `slow_brain.reflect_schema` (thought and notebook ops only), no presses; the count resets on restart; brief sentence `brief.REFLECT_TEXT` |
+| `screen_now` | off | when on, the reply has a required one-line field `now` (what the model reads on the screen this turn that its presses may change); the next turn shows it once as one paragraph "Your read of the previous screen, before your last presses: ..." above the notebook (`turn_now`), then discards it; the brief gets one sentence and the reply line names `now` (`brief.NOW_TEXT`); the text is clipped to 300 characters; review turns keep their own schema without `now` |
 | `facts_location`, `facts_player_marker`, `facts_entities`, `facts_counters`, `facts_dwell`, `facts_names` | off | the Game facts block, one switch per fact (see Game facts) |
 
 ## Gotchas (each one cost time)
@@ -516,3 +518,4 @@ its default.
 | aspen: loaded models, GPU offload, memory alerts | `deploy/aspen/README.md`, `docs/measurements/2026-11-aspen-memory.md`, `src/pimlo/lmstudio.py`, admin Models card, `models_loaded` events |
 | Stream overlay (layout, lanes, counter strip, toast) | `src/pimlo/overlay.py`, `docs/measurements/2026-11-team-panel.md`, `docs/measurements/2026-11-stream-redesign.md` |
 | Remote models, cost, daily cap | `src/pimlo/planner_client.py`, `src/pimlo/spend.py`, `<data_dir>/spend.json`, `docs/measurements/2026-11-frontier-fixes.md` |
+| Learning-loop directions tested offline (credit, now slot, scored predictions) | `docs/measurements/2026-11-learning-loop.md`, `docs/measurements/2026-11-learning-aids.md` |

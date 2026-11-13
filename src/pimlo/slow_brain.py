@@ -19,7 +19,8 @@ from pimlo.motion import MotionSummary, cells_text, prompt_line as motion_line
 from pimlo.affordances import ActionStats, prompt_line as affordance_line
 from pimlo.brief import (player_brief, with_press_cap, without_affordances, without_before_after, without_button_labels_note,
                          without_fixed_region, without_game_facts, without_memory_diffs, without_movement_summary,
-                         without_press_locations, without_press_outcomes, without_reflect, without_repeat, without_show_removed)
+                         without_press_locations, without_press_outcomes, without_reflect, without_repeat, without_screen_now,
+                         without_show_removed)
 from pimlo.buttons import Press
 from pimlo.game_facts import DwellSummary
 from pimlo.memory import NoiseFilter, diff_memory, format_changes
@@ -139,14 +140,15 @@ def reflect_schema(buttons: tuple[str, ...], strict: bool = False, compact: bool
 
 
 def schema(buttons: tuple[str, ...], strict: bool = False, reply: bool = False, compact: bool = False,
-           max_presses: int = MAX_PRESSES) -> dict:
+           max_presses: int = MAX_PRESSES, now: bool = False) -> dict:
     """The reply schema; the button enum is the running console's buttons. reply makes "reply" required (an
-    operator turn). strict is the form remote endpoints need (_strict). compact sends one notebook-op object instead of an anyOf (_notebook_op). max_presses is the presses array's limit (run setting press_cap)."""
+    operator turn). strict is the form remote endpoints need (_strict). compact sends one notebook-op object instead of an anyOf (_notebook_op). max_presses is the presses array's limit (run setting press_cap). now adds the required "now" field (run setting screen_now)."""
     s = {
         "type": "object",
         "properties": {
             "thought": {"type": "string"},
             "expect": {"type": "string"},
+            **({"now": {"type": "string"}} if now else {}),
             "presses": {
                 "type": "array",
                 "maxItems": max_presses,
@@ -172,6 +174,8 @@ def schema(buttons: tuple[str, ...], strict: bool = False, reply: bool = False, 
     }
     if reply:
         s["required"] = ["thought", "expect", "presses", "reply"]
+    if now:
+        s["required"].insert(s["required"].index("expect") + 1, "now")  # strict forms keep this order
     return _strict(s) if strict else s
 
 
@@ -220,6 +224,7 @@ class TurnInput:
     previous_frame: object = None  # the frame the model saw on its previous finished turn; None when there is none, e.g. the first turn of a process; shown first when run setting before_after is on
     reflect: bool = False  # this is a review turn (run setting reflect): the reply may hold only a thought and notebook operations, and the prompt lists all recent turns
     dwell: DwellSummary | None = None  # time and positions in the current area (game_facts.Dwell.summary); shown while facts_dwell is on
+    previous_now: str = ""  # the previous reply's now field, shown once while run setting screen_now is on; "" = no line
 
 
 @dataclass
@@ -239,6 +244,7 @@ class SlowDecision:
     answer: object = None  # the model's raw JSON answer (res.data); on a cut-off reply the partial plus "cut_off_tail" (end of the streamed text); on failure {"cut_off_tail": ...} if anything streamed, else None
     ttft_s: float | None = None  # seconds to the first streamed token (PlanResult.ttft_s); None when not measured
     finish_reason: str | None = None  # the server's finish_reason; "length" on a cut-off reply, None on other failures
+    now: str = ""  # the reply's one-line now field (run setting screen_now); "" when off or absent
 
 
 def _region_mark(button: str, region: tuple[bool, tuple[tuple[int, int, int, int], ...], bool]) -> str:
@@ -300,7 +306,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
                    movement_summary: bool = False, facts_on: frozenset[str] = frozenset(),
                    show_removed: bool = False, facts_names: bool = False, press_outcomes: bool = False,
                    before_after: bool = False, reflect: bool = False, press_locations: bool = False,
-                   fixed_region: bool = False, max_presses: int | None = None) -> list[str]:
+                   fixed_region: bool = False, max_presses: int | None = None, screen_now: bool = False) -> list[str]:
     """The turn prompt as up to three groups (operator, notebook, the rest), each joined by a blank line.
     memory_diffs=False leaves out the memory bytes that changed (an admin-page switch).
     affordances=False leaves out the "on this screen before" line (an admin-page switch).
@@ -314,7 +320,8 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     fixed_region=True adds the line naming the grid cells that stayed in place while the picture scrolled (an admin-page switch).
     max_presses=N makes the closing request say "Choose up to N button presses" (run setting press_cap).
     facts_on: the fact keys whose run setting facts_<key> is on; their game facts (and the time-here line for "dwell") are shown as one block.
-    facts_names: show the names the game supplies instead of neutral ids."""
+    facts_names: show the names the game supplies instead of neutral ids.
+    screen_now=True shows previous_now once, first in the notebook group (run setting screen_now)."""
     texts = prompts.defaults() if texts is None else texts
     parts = []
     latest = bool(inp.operator_latest) and not inp.operator_new  # shown above; its history entry is dropped
@@ -337,6 +344,8 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
                          for w, t in history[-MAX_OPERATOR_HISTORY:])
         parts.append(prompts.fill(texts["turn_operator_history"], {"history": hist}))
     op_end = len(parts)
+    if screen_now and inp.previous_now:
+        parts.append(prompts.fill(texts["turn_now"], {"now": inp.previous_now}))
     if rendered := inp.notebook.render():
         parts.append(prompts.fill(texts["turn_notebook"], {"notebook": rendered}))
     if show_removed and (removed := inp.notebook.removed_lines()):
@@ -535,40 +544,44 @@ def _edit_distance(a: str, b: str) -> int:
 
 
 def _repair(n: str) -> str | None:
-    """The one reply key that n is a near miss of (sharing its first 4 letters, or within 2 edits), else None."""
+    """The one reply key that n is a near miss of (sharing its first 4 letters, or within 2 edits), else None.
+    Only the module KEYS are repaired to: "now" is accepted as an exact key only (it is one edit from "not" and two from "note")."""
     hits = {k for k in KEYS if _prefix_len(n, k) >= 4 or _edit_distance(n, k) <= 2}
     return hits.pop() if len(hits) == 1 else None
 
 
-def _key_name(k) -> str | None:
+def _key_name(k, keys: tuple[str, ...] = KEYS) -> str | None:
     if not isinstance(k, str):
         return None
     n = re.sub(r"[\s\-]+", "_", k.strip().lower())
-    return n if n in KEYS else _repair(n)
+    return n if n in keys else _repair(n)
 
 
-def normalise_keys(data: dict, problems: list[str]) -> dict:
-    """Maps near-miss top-level keys ("notebook-op", "Expect ", "expected") to KEYS and reports each repair; an exact key always wins, and unknown keys are reported."""
-    out = {k: v for k, v in data.items() if k in KEYS}
+def normalise_keys(data: dict, problems: list[str], keys: tuple[str, ...] = KEYS) -> dict:
+    """Maps near-miss top-level keys ("notebook-op", "Expect ", "expected") to keys and reports each repair; an exact key always wins, and unknown keys are reported."""
+    out = {k: v for k, v in data.items() if k in keys}
     for k, v in data.items():
-        if k in KEYS:
+        if k in keys:
             continue
-        n = _key_name(k)
+        n = _key_name(k, keys)
         if n is not None and n not in out:
             out[n] = v
             problems.append(f"field {k!r} read as {n!r}")
         else:
-            problems.append(f"unknown field {k!r} ignored; use: {', '.join(KEYS)}")
+            problems.append(f"unknown field {k!r} ignored; use: {', '.join(keys)}")
     return out
 
 
-def parse(data: dict, notebook: Notebook, platform, max_presses: int = MAX_PRESSES) -> SlowDecision:
+NOW_MAX_CHARS = 300  # one line; a runaway reply must not fill the next prompt
+
+
+def parse(data: dict, notebook: Notebook, platform, max_presses: int = MAX_PRESSES, now: bool = False) -> SlowDecision:
     problems: list[str] = []
     if not isinstance(data, dict):
         problems.append("reply was not a JSON object")
         data = {}
     data = _drop_nulls(data)
-    data = normalise_keys(data, problems)
+    data = normalise_keys(data, problems, (KEYS + ("now",)) if now else KEYS)
     presses = parse_presses(_items(data, "presses", problems), notebook, platform, problems, max_presses)
     reads: list[tuple[int, int]] = []
     total = 0
@@ -585,9 +598,11 @@ def parse(data: dict, notebook: Notebook, platform, max_presses: int = MAX_PRESS
             problems.append(f"bad read {item!r}: {e}")
     ops = [o for o in _items(data, "notebook", problems) if isinstance(o, dict)]
     expect, reply = data.get("expect"), data.get("reply")
+    shown_now = data.get("now")
     return SlowDecision(str(data.get("thought", "")), presses, ops, reads, problems, "", 0.0, None, None,
                         expect=expect if isinstance(expect, str) else "",
-                        reply=reply if isinstance(reply, str) else "")
+                        reply=reply if isinstance(reply, str) else "",
+                        now=" ".join(shown_now.split())[:NOW_MAX_CHARS] if now and isinstance(shown_now, str) else "")
 
 
 def serve_reads(memory: dict[int, int], reads: list[tuple[int, int]], digits: int) -> str:
@@ -625,6 +640,7 @@ class SlowBrain:
         press_locations, fixed_region = settings["press_locations"], settings["fixed_region"]
         press_cap = settings["press_cap"]
         cap = PRESS_CAP if press_cap else MAX_PRESSES
+        screen_now = settings["screen_now"]
         facts_on = game_facts.enabled(settings)
         facts_names = game_facts.names_on(settings)
         if not memory_diffs:
@@ -653,6 +669,8 @@ class SlowBrain:
             system = with_press_cap(system, PRESS_CAP)
         if not settings["reflect"]:
             system = without_reflect(system)
+        if not screen_now:
+            system = without_screen_now(system)
         if self.system is None:
             system = player_brief(inp.platform, system)
         pair = before_after and inp.previous_frame is not None  # this turn sends two images
@@ -660,7 +678,8 @@ class SlowBrain:
                                   movement_summary=movement_summary, facts_on=facts_on, show_removed=show_removed,
                                   facts_names=facts_names, press_outcomes=press_outcomes,
                                   before_after=pair, reflect=reflect, press_locations=press_locations,
-                                  fixed_region=fixed_region, max_presses=PRESS_CAP if press_cap else None)
+                                  fixed_region=fixed_region, max_presses=PRESS_CAP if press_cap else None,
+                                  screen_now=screen_now)
         text = "\n\n".join(sections)
         prompt = {"t": time.time(), "system": system, "user": text}
         png = grid_png(inp.obs.frame, every=inp.platform.grid_px)
@@ -676,7 +695,7 @@ class SlowBrain:
         strict, compact = strict_schema(model), compact_schema(model)
         call_schema = (reflect_schema(inp.platform.buttons, strict=strict, compact=compact) if reflect
                        else schema(inp.platform.buttons, strict=strict, reply=bool(inp.operator_new), compact=compact,
-                                   max_presses=cap))
+                                   max_presses=cap, now=screen_now))
         watcher = _PressWatcher(inp.notebook, inp.platform, None if inp.reflect else inp.on_presses, cap)  # a review turn never presses, even if a reply ignores its schema
         try:
             res = client.complete_json(system, sections, png, call_schema, reasoning="on" if thinking else "off",
@@ -689,7 +708,7 @@ class SlowBrain:
             ttft, finish = (e.ttft_s, "length") if isinstance(e, ReplyCutOff) else (None, None)
             if watcher.presses:  # already handed to the bot: report the cut-off as feedback, keep the presses
                 partial = {"thought": watcher.thought, "presses": watcher.items}
-                d = parse(partial, inp.notebook, inp.platform, cap)
+                d = parse(partial, inp.notebook, inp.platform, cap, now=screen_now and not reflect)
                 d.model = model
                 d.latency_s, d.prompt_tokens, d.completion_tokens = lat, pt, ct
                 d.ttft_s, d.finish_reason = ttft, finish
@@ -701,7 +720,7 @@ class SlowBrain:
                                 prompt=prompt,
                                 answer={"cut_off_tail": watcher.text[-CUT_OFF_TAIL_CHARS:]} if watcher.text else None,
                                 ttft_s=ttft, finish_reason=finish)
-        d = parse(res.data, inp.notebook, inp.platform, cap)
+        d = parse(res.data, inp.notebook, inp.platform, cap, now=screen_now and not reflect)
         d.prompt, d.answer = prompt, res.data
         # a reply only answers a new operator message; junk replies crowded out the operator's directions
         if not inp.operator_new or _is_no_reply(d.reply):
