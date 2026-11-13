@@ -645,6 +645,8 @@ class Bot:
                      if e["from"] == "operator" and e["t"] <= self._delivered_upto), "")  # the newest delivered message
         expired = self._since_delivery > OPERATOR_LATEST_TURNS
         latest = "" if new or expired else last
+        if not new and last and expired:  # the conversation leaves the prompt with its newest delivered message
+            history = []
         if last and expired and not self._expired_logged:
             self._expired_logged = True
             self._event("operator_expired", text=last, shown_turns=self._since_delivery - 1)

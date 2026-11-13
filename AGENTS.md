@@ -481,7 +481,9 @@ its default.
   instruction, so operator turns use the escalation model and must `reply`.
   - **The latest instruction expires** (`bot.OPERATOR_LATEST_TURNS`, 50): the newest delivered
     message is shown first on the 50 turns after the turn that delivered it, with how many more turns
-    it will be shown, then left out; a newer message starts its own count. The count is turn starts
+    it will be shown, then left out together with the whole "Earlier conversation" history; a newer
+    message starts its own count and brings the history back for its delivering turn and the 50
+    after it. The count is turn starts
     since the newest `delivered` marker, recounted from `events.jsonl` after a restart; expiry logs one
     `operator_expired`. The message stays in `operator.jsonl`, the admin chat and the stream. Why: on
     2026-11-11 one message stayed in all 1,373 prompts while the bot looped on it

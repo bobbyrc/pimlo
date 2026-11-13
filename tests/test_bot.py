@@ -1060,8 +1060,10 @@ def test_latest_operator_message_shows_for_50_turns_then_expires(tmp_path):
     for n in range(1, 51):
         assert brain.inputs[k + n].operator_latest == "take the stairs"
         assert brain.inputs[k + n].operator_latest_turns == 50 - n
+    assert ("operator", "take the stairs") in brain.inputs[k + 50].operator_history
     assert brain.inputs[k + 51].operator_latest == ""
     assert brain.inputs[k + 51].operator_latest_turns == 0
+    assert brain.inputs[k + 51].operator_history == []  # the conversation leaves the prompt with it
     expired = [e for e in events(tmp_path) if e["kind"] == "operator_expired"]
     assert [(e["text"], e["shown_turns"]) for e in expired] == [("take the stairs", 50)]
 
@@ -1072,7 +1074,8 @@ def test_newer_operator_message_restarts_the_count(tmp_path, monkeypatch):
     bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
     bot.command("say", text="a")
     t = run_bg(bot)
-    wait_until(lambda: any(i.operator_latest == "a" for i in brain.inputs))
+    wait_until(lambda: (tmp_path / "events.jsonl").exists()
+               and any(e["kind"] == "operator_expired" and e["text"] == "a" for e in events(tmp_path)))
     bot.command("say", text="b")
     wait_until(lambda: any(e["kind"] == "operator_expired" and e["text"] == "b" for e in events(tmp_path))
                and (k := _delivering_index(brain, "b")) is not None and len(brain.inputs) >= k + 5)
@@ -1082,6 +1085,12 @@ def test_newer_operator_message_restarts_the_count(tmp_path, monkeypatch):
     assert [(i.operator_latest, i.operator_latest_turns) for i in brain.inputs[k + 1:k + 4]] == [("b", 2), ("b", 1), ("b", 0)]
     assert brain.inputs[k + 4].operator_latest == ""
     assert all(i.operator_latest != "a" for i in brain.inputs[k:])
+    ka = _delivering_index(brain, "a")
+    assert k > ka + 4  # "b" was sent only after "a" expired
+    assert brain.inputs[ka + 3].operator_history and brain.inputs[ka + 4].operator_history == []  # "a" expired with its history
+    assert ("operator", "a") in brain.inputs[k].operator_history  # the delivering turn brings the history back
+    assert ("operator", "b") in brain.inputs[k + 3].operator_history
+    assert brain.inputs[k + 4].operator_history == []
     expired_b = [e for e in events(tmp_path) if e["kind"] == "operator_expired" and e["text"] == "b"]
     assert [e["shown_turns"] for e in expired_b] == [3]
 
@@ -1103,7 +1112,8 @@ def test_operator_expiry_count_survives_restart(tmp_path, monkeypatch):
     wait_until(lambda: len(brain1.inputs) >= 2)
     stop_join(bot1, t1)
     assert brain1.inputs[0].operator_latest == "go" and brain1.inputs[0].operator_latest_turns == 0
-    assert brain1.inputs[1].operator_latest == ""
+    assert brain1.inputs[0].operator_history == [("operator", "go")]
+    assert brain1.inputs[1].operator_latest == "" and brain1.inputs[1].operator_history == []
     expired = [e for e in read_events(tmp_path) if e["kind"] == "operator_expired"]
     assert [(e["text"], e["shown_turns"]) for e in expired] == [("go", 3)]
 
@@ -1112,7 +1122,7 @@ def test_operator_expiry_count_survives_restart(tmp_path, monkeypatch):
     t2 = run_bg(bot2)
     wait_until(lambda: brain2.inputs)
     stop_join(bot2, t2)
-    assert brain2.inputs[0].operator_latest == ""
+    assert brain2.inputs[0].operator_latest == "" and brain2.inputs[0].operator_history == []
     assert len([e for e in read_events(tmp_path) if e["kind"] == "operator_expired"]) == 1
 
 
