@@ -529,9 +529,11 @@ includes Python)*; allow only with a model in the loop (the script stops and han
 for example 32), which keeps "a model looks at least every N presses" but loses frame-timed play; don't allow
 (Python tools may only compute, every press goes through declarative steps).
 
-**D3. Power and reset.** Facts: our stable-retro build has no console reset that keeps cartridge RAM;
-`env.reset()` restores the initial state and wipes the in-game save (AGENTS.md); the admin's Reset therefore
-logs `command_failed`. Rule 5: "No rewinds; mistakes stand. Save states are only for crash recovery and
+**D3. Power and reset.** Facts: our stable-retro build's Python binding exposes no console
+reset, so the admin's Reset logs `command_failed`. `env.reset()` is not a console reset: with pimlo's
+`State.NONE` env it neither restarts the console nor changes the save bank; only an env started from a save
+state restores that state, with the save RAM it held when the state was made. A bound `retro_reset` keeps the
+save RAM (both measured, `docs/measurements/2026-11-emulator-service.md` rows 3-4). Rule 5: "No rewinds; mistakes stand. Save states are only for crash recovery and
 tests." A real console's reset button is a legitimate player action, but reset followed by loading the last
 in-game save undoes everything since that save. Many games also have their own soft-reset button combination;
 that is already reachable today, because it is only presses. Options:
