@@ -1,0 +1,66 @@
+{
+  "anthropic/claude-haiku-5.5": {
+    "logged": 40,
+    "ok": 40,
+    "filled": 40,
+    "filled_share": 1.0,
+    "all": {
+      "n": 40,
+      "accuracy": 0.275,
+      "baseline": 0.425,
+      "margin_points": -15.0
+    },
+    "presses_match": {
+      "n": 14,
+      "accuracy": 0.2857,
+      "baseline": 0.3571,
+      "margin_points": -7.1
+    },
+    "confusion": {
+      "changed|changed": 10,
+      "new|changed": 6,
+      "seen|changed": 17,
+      "unchanged|changed": 6,
+      "unchanged|unchanged": 1
+    },
+    "recorded_over_filled": {
+      "changed": 10,
+      "seen": 17,
+      "unchanged": 7,
+      "new": 6
+    },
+    "pass": false
+  },
+  "google/gemma-4-26b-a4b-qat": {
+    "logged": 40,
+    "ok": 40,
+    "filled": 40,
+    "filled_share": 1.0,
+    "all": {
+      "n": 40,
+      "accuracy": 0.25,
+      "baseline": 0.425,
+      "margin_points": -17.5
+    },
+    "presses_match": {
+      "n": 15,
+      "accuracy": 0.2667,
+      "baseline": 0.3333,
+      "margin_points": -6.7
+    },
+    "confusion": {
+      "changed|changed": 10,
+      "new|changed": 6,
+      "seen|changed": 16,
+      "seen|unchanged": 1,
+      "unchanged|changed": 7
+    },
+    "recorded_over_filled": {
+      "changed": 10,
+      "seen": 17,
+      "unchanged": 7,
+      "new": 6
+    },
+    "pass": false
+  }
+}

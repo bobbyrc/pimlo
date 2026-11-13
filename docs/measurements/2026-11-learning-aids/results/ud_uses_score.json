@@ -1,0 +1,24 @@
+{
+  "anthropic/claude-haiku-5.5": {
+    "logged": 40,
+    "ok": 40,
+    "uses_list": 40,
+    "named_existing": 22,
+    "all_existing": 22,
+    "empty": 17,
+    "invented": 1,
+    "mean_len": 0.65,
+    "pass": false
+  },
+  "google/gemma-4-26b-a4b-qat": {
+    "logged": 40,
+    "ok": 40,
+    "uses_list": 40,
+    "named_existing": 30,
+    "all_existing": 30,
+    "empty": 10,
+    "invented": 0,
+    "mean_len": 1.12,
+    "pass": false
+  }
+}
