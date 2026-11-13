@@ -138,3 +138,9 @@ def test_close_twice_stops_worker(tmp_path):
     e.close()
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
+
+
+def test_empty_picture_keeps_previous_frame(semu):
+    semu.step(frozenset())
+    semu._cache({"rgb": b"", "width": 0, "height": 0})
+    assert semu.frame().shape == (224, 320, 3)

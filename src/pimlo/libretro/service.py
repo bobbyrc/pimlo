@@ -4,7 +4,6 @@ A dead or hung worker is killed by PID; every call has a deadline, so a hang sho
 """
 import io
 import os
-import signal
 import socket
 import struct
 import subprocess
@@ -17,6 +16,7 @@ from pathlib import Path
 
 from pimlo.libretro import wire
 
+LOAD_TIMEOUT_S = 30.0  # a fresh worker's Python start, core init and ROM load
 BATTERY_EVERY_S = 60.0  # run() writes the battery file at most this often, only when its bytes changed
 
 
@@ -74,10 +74,7 @@ class EmulatorService:
     def _kill(self) -> None:
         if self._proc is None:
             return
-        try:
-            os.kill(self._proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        self._proc.kill()  # a no-op once the child was reaped, so a reused pid is never signalled
         self._proc.wait()
         if self._sock is not None:
             self._sock.close()
@@ -120,17 +117,19 @@ class EmulatorService:
     def stop(self) -> None:
         if self._proc is None:
             return
-        self._write_battery_quietly()
         try:
-            self._call("quit", timeout=2)
-        except EmulatorDied:
-            pass
-        if self._proc is not None:
+            self._write_battery_quietly()
             try:
-                self._proc.wait(timeout=2)
-            except subprocess.TimeoutExpired:
+                self._call("quit", timeout=2)
+            except EmulatorDied:
                 pass
-        self._kill()
+            if self._proc is not None:
+                try:
+                    self._proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass
+        finally:
+            self._kill()
 
     def restart(self, resume: bool = True) -> float:
         t0 = time.perf_counter()
@@ -139,14 +138,16 @@ class EmulatorService:
         if self._game is not None:
             self._load(*self._game)  # a fresh worker: no unload-first step
         if resume and self._snapshot is not None:
-            self._call("unserialize", blob=self._snapshot, frame_no=self.snapshot_frame)
+            self._call("unserialize", timeout=max(LOAD_TIMEOUT_S, self.timeout_s),
+                       blob=self._snapshot, frame_no=self.snapshot_frame)
         return time.perf_counter() - t0
 
     def _load(self, rom_path: str, save_ram_path: str | None) -> dict:
         save = None
         if save_ram_path and os.path.exists(save_ram_path):
             save = Path(save_ram_path).read_bytes()
-        info = self._call("load_game", rom_path=rom_path, save_ram=save)
+        info = self._call("load_game", timeout=max(LOAD_TIMEOUT_S, self.timeout_s),
+                          rom_path=rom_path, save_ram=save)
         self._game = (rom_path, save_ram_path)
         self._battery_written = save
         self._battery_t = time.monotonic()
@@ -184,7 +185,7 @@ class EmulatorService:
     def _write_battery_quietly(self) -> None:
         try:
             self._write_battery()
-        except (EmulatorDied, OSError):
+        except Exception:  # stop() and periodic writes must never fail the caller; the next write retries
             pass
 
     def describe(self) -> dict:

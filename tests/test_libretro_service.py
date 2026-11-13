@@ -261,3 +261,57 @@ print("only-this", flush=True)
                          stderr=subprocess.PIPE, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     assert out.stdout == "only-this\n"
+
+
+def test_stop_cleans_up_even_when_the_battery_write_raises(tmp_path, monkeypatch):
+    svc = _service(tmp_path)
+    svc.start()
+    svc.load_game(ROM, str(tmp_path / "b.srm"))
+    pid = svc.pid
+
+    def boom():
+        raise ValueError("describe failed")
+
+    monkeypatch.setattr(svc, "describe", boom)
+    svc.stop()  # must not raise
+    assert svc.pid is None
+    assert _wait_gone(pid, 2), "worker survived stop()"
+
+
+CHILD_BUSY = """
+import sys, threading, time
+from pimlo.libretro.service import EmulatorService
+svc = EmulatorService({core!r}, options={opts!r}, timeout_s=2.0, system_dir={sysdir!r}, screen=(320, 224),
+                      ram_base=0xFF0000)
+svc.start()
+svc.load_game({rom!r})
+# keeps the worker inside retro_run: it never reads its socket again while this runs
+threading.Thread(target=lambda: svc._call("run", timeout=600, frames=10_000_000, buttons=[], video=False,
+                                          audio=False, memory=[]), daemon=True).start()
+time.sleep(0.5)
+print(svc.pid, flush=True)
+time.sleep(60)
+"""
+
+
+def test_worker_busy_inside_the_core_exits_when_parent_is_killed(tmp_path):
+    code = CHILD_BUSY.format(core=CORE, rom=ROM, sysdir=str(tmp_path / "sys"), opts=GPGX_OPTIONS)
+    parent = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True)
+    worker_pid = None
+    try:
+        line = parent.stdout.readline()
+        assert line.strip().isdigit(), parent.stderr.read()
+        worker_pid = int(line)
+        time.sleep(0.5)
+        os.kill(parent.pid, signal.SIGKILL)
+        parent.wait(timeout=5)
+        assert _wait_gone(worker_pid, 5), "busy worker outlived its parent"
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+        if worker_pid is not None:
+            try:
+                os.kill(worker_pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass

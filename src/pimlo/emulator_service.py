@@ -115,7 +115,8 @@ class ServiceEmulator:
         atexit.register(self.close)
 
     def _cache(self, r: dict) -> None:
-        self._frame = np.frombuffer(r["rgb"], np.uint8).reshape(r["height"], r["width"], 3)
+        if r.get("width") and r.get("height"):  # no picture in the reply: keep the previous frame
+            self._frame = np.frombuffer(r["rgb"], np.uint8).reshape(r["height"], r["width"], 3)
         self._audio = (np.frombuffer(r["audio"], "<i2").reshape(-1, 2) if "audio" in r
                        else np.zeros((0, 2), np.int16))
         self._mem = {start: blob for (start, _), blob in zip(self.platform.regions, r.get("memory", []))}

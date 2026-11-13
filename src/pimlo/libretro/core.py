@@ -194,7 +194,8 @@ class Core:
                 v = cast(data, POINTER(retro_variable))[0]
                 key = v.key.decode("utf-8", errors="replace")
                 if key in self.overrides:
-                    self._optval[key] = self.overrides[key].encode()
+                    if key not in self._optval:  # encode once: the core may keep the pointer it was given
+                        self._optval[key] = self.overrides[key].encode()
                     v.value = self._optval[key]
                     return True
                 return False

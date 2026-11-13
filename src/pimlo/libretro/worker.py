@@ -8,6 +8,8 @@ import os
 import select
 import socket
 import sys
+import threading
+import time
 
 from pimlo.libretro import wire
 from pimlo.libretro.core import Core
@@ -55,9 +57,18 @@ def handle(core: Core, op: str, kw: dict):
     raise ValueError(f"unknown op {op!r}")
 
 
+def _watch_parent(parent: int) -> None:
+    """Exit when the parent is gone, even while the core is stuck inside retro_run."""
+    while True:
+        time.sleep(1.0)
+        if os.getppid() != parent:
+            os._exit(0)
+
+
 def main() -> int:
     os.dup2(2, 1)  # a core's prints go to stderr; stdout must never carry anything but replies
     parent = os.getppid()
+    threading.Thread(target=_watch_parent, args=(parent,), daemon=True).start()
     ap = argparse.ArgumentParser()
     ap.add_argument("--core", required=True)
     ap.add_argument("--fd", type=int, required=True)
