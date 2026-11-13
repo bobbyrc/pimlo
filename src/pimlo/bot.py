@@ -37,7 +37,7 @@ from pimlo.model_profiles import is_remote
 from pimlo.spend import Spend
 from pimlo.motion import FixedRegion, MotionTracker, Odometer, fixed_cells
 from pimlo.notebook import REFLECT_EVERY, Notebook, describe_op
-from pimlo.progress import ProgressCollector, load_probe
+from pimlo.progress import ProgressCollector, event_kind, load_probe, read_events
 from pimlo.slow_brain import PRESS_HISTORY_TURNS, TurnInput, Turn, serve_reads
 from pimlo.stuck import StuckFlag
 
@@ -48,6 +48,7 @@ OPERATOR_FILE, OPERATOR_LOAD = "operator.jsonl", 50  # the operator chat log, an
 PAUSED_FILE = "paused"  # present while the owner has paused this run; a restart starts paused
 CHAT_MAX_CHARS = 1000
 MAX_PENDING, MAX_PER_TURN, MAX_CARRIES = 20, 5, 3  # operator queue: total, per turn, failed turns before history
+OPERATOR_LATEST_TURNS = 50  # the latest delivered operator message is shown on this many turns after the turn that delivered it
 
 
 class BotStopped(Exception):
@@ -152,6 +153,7 @@ class Bot:
         self._actions: deque[str] = deque(maxlen=10)
         # operator chat: _chat holds dicts {"t", "from", "text"}; pending/inflight hold the same dicts
         self._chat, self._operator_pending = self._load_chat()
+        self._since_delivery, self._expired_logged = self._turns_since_delivery()  # counted from events.jsonl, so it survives a restart
         self._operator_inflight: list[dict] = []  # handed to the turn now running
 
     # -- public ---------------------------------------------------------------------------
@@ -340,8 +342,10 @@ class Bot:
         try:
             lines = (self.run_dir / OPERATOR_FILE).read_text().splitlines()
         except (OSError, ValueError):
+            self._delivered_t, self._delivered_upto = None, float("-inf")
             return chat, []
         entries, upto = [], float("-inf")
+        delivered_t = None  # the newest "delivered" marker's own time
         for line in lines:
             try:
                 e = json.loads(line)
@@ -351,12 +355,28 @@ class Bot:
                 continue
             if e.get("from") == "delivered" and isinstance(e.get("upto"), (int, float)):
                 upto = max(upto, e["upto"])
+                if isinstance(e.get("t"), (int, float)):
+                    delivered_t = e["t"]
             elif (e.get("from") in ("operator", "pimlo") and isinstance(e.get("text"), str)
                   and isinstance(e.get("t"), (int, float))):
                 entries.append(e)
         pending = [e for e in entries if e["from"] == "operator" and e["t"] > upto][-MAX_PENDING:]
         chat.extend(entries)  # the same dicts as pending, so a turn's history can skip them by identity
+        self._delivered_t, self._delivered_upto = delivered_t, upto
         return chat, pending
+
+    def _turns_since_delivery(self) -> tuple[int, bool]:
+        """(turn starts since the newest "delivered" marker, whether operator_expired was logged since), from events.jsonl."""
+        if self._delivered_t is None:
+            return 0, False
+        starts, expired = 0, False
+        for e in read_events(self.run_dir):
+            if not isinstance(e.get("t"), (int, float)) or e["t"] <= self._delivered_t:
+                continue
+            kind = event_kind(e.get("kind"))
+            starts += kind == "turn_start"
+            expired = expired or kind == "operator_expired"
+        return starts, expired
 
     def _append_chat_line(self, entry: dict) -> None:
         """Append one line to operator.jsonl. A failed write is logged, not raised."""
@@ -620,7 +640,14 @@ class Bot:
         self._idle_start = (obs.frame_no, memory) if settled else None  # a press still showing is not idle
         new_ids = {id(e) for e in new}
         history = [e for e in self._chat if id(e) not in new_ids]
-        latest = "" if new else next((e["text"] for e in reversed(self._chat) if e["from"] == "operator"), "")
+        self._since_delivery += 1  # this turn's start; reset when a message is delivered
+        last = next((e["text"] for e in reversed(self._chat)
+                     if e["from"] == "operator" and e["t"] <= self._delivered_upto), "")  # the newest delivered message
+        expired = self._since_delivery > OPERATOR_LATEST_TURNS
+        latest = "" if new or expired else last
+        if last and expired and not self._expired_logged:
+            self._expired_logged = True
+            self._event("operator_expired", text=last, shown_turns=self._since_delivery - 1)
         if self._turns and self._turns[-1].screen_changed is None:  # the screen since that turn is now known
             self._turns[-1] = dataclasses.replace(self._turns[-1], screen_changed=screen_changed)
         self._poll_repeats()  # outcomes that arrived since the last turn belong to the previous turn's presses
@@ -648,6 +675,7 @@ class Bot:
             operator_new=[e["text"] for e in new],
             operator_history=[(e["from"], e["text"]) for e in history],
             operator_latest=latest,
+            operator_latest_turns=OPERATOR_LATEST_TURNS - self._since_delivery if latest else 0,
             run_dir=self.run_dir,
             on_presses=lambda presses, thought: q.put((presses, thought)),
             screen_visit=visit,
@@ -748,7 +776,10 @@ class Bot:
         self._outcomes_for = batch  # filled in at the next turn start
         self.stuck.on_turn(self.notebook.goal or "")
         if inflight:  # delivered: after a restart, operator lines up to this time are no longer pending
-            self._append_chat_line({"t": time.time(), "from": "delivered", "upto": max(e["t"] for e in inflight)})
+            now, upto = time.time(), max(e["t"] for e in inflight)
+            self._append_chat_line({"t": now, "from": "delivered", "upto": upto})
+            self._delivered_t, self._delivered_upto = now, max(self._delivered_upto, upto)
+            self._since_delivery, self._expired_logged = 0, False
         reply = d.reply.strip()[:CHAT_MAX_CHARS]
         if reply:
             self._record("pimlo", reply)

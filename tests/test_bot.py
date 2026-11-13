@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 from pimlo.affordances import Affordances
-from pimlo.bot import Bot, BotStopped, _fmt
+from pimlo.bot import OPERATOR_LATEST_TURNS, Bot, BotStopped, _fmt
 from pimlo import run_settings
 from pimlo.buttons import Press, repeat_note
 from pimlo.fast_brain import FastQuestion
@@ -1041,6 +1041,89 @@ def test_latest_operator_message_is_passed_until_a_new_one_arrives(tmp_path):
     stop_join(bot, t)
     assert all(i.operator_latest == "" for i in brain.inputs if i.operator_new)
     assert all(i.operator_latest in ("", "stay in the gym") for i in brain.inputs)
+
+
+def _delivering_index(brain, text):
+    return next((i for i, x in enumerate(brain.inputs) if x.operator_new == [text]), None)
+
+
+def test_latest_operator_message_shows_for_50_turns_then_expires(tmp_path):
+    assert OPERATOR_LATEST_TURNS == 50
+    brain = ChatBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    bot.command("say", text="take the stairs")
+    t = run_bg(bot)
+    wait_until(lambda: _delivering_index(brain, "take the stairs") is not None, timeout=60)
+    k = _delivering_index(brain, "take the stairs")
+    wait_until(lambda: len(brain.inputs) >= k + 52, timeout=60)
+    stop_join(bot, t)
+    for n in range(1, 51):
+        assert brain.inputs[k + n].operator_latest == "take the stairs"
+        assert brain.inputs[k + n].operator_latest_turns == 50 - n
+    assert brain.inputs[k + 51].operator_latest == ""
+    assert brain.inputs[k + 51].operator_latest_turns == 0
+    expired = [e for e in events(tmp_path) if e["kind"] == "operator_expired"]
+    assert [(e["text"], e["shown_turns"]) for e in expired] == [("take the stairs", 50)]
+
+
+def test_newer_operator_message_restarts_the_count(tmp_path, monkeypatch):
+    monkeypatch.setattr("pimlo.bot.OPERATOR_LATEST_TURNS", 3)
+    brain = ChatBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    bot.command("say", text="a")
+    t = run_bg(bot)
+    wait_until(lambda: any(i.operator_latest == "a" for i in brain.inputs))
+    bot.command("say", text="b")
+    wait_until(lambda: any(e["kind"] == "operator_expired" and e["text"] == "b" for e in events(tmp_path))
+               and (k := _delivering_index(brain, "b")) is not None and len(brain.inputs) >= k + 5)
+    stop_join(bot, t)
+    k = _delivering_index(brain, "b")
+    assert k is not None
+    assert [(i.operator_latest, i.operator_latest_turns) for i in brain.inputs[k + 1:k + 4]] == [("b", 2), ("b", 1), ("b", 0)]
+    assert brain.inputs[k + 4].operator_latest == ""
+    assert all(i.operator_latest != "a" for i in brain.inputs[k:])
+    expired_b = [e for e in events(tmp_path) if e["kind"] == "operator_expired" and e["text"] == "b"]
+    assert [e["shown_turns"] for e in expired_b] == [3]
+
+
+def test_operator_expiry_count_survives_restart(tmp_path, monkeypatch):
+    from pimlo.progress import read_events
+    monkeypatch.setattr("pimlo.bot.OPERATOR_LATEST_TURNS", 3)
+    (tmp_path / "operator.jsonl").write_text(
+        json.dumps({"t": 100.0, "from": "operator", "text": "go"}) + "\n"
+        + json.dumps({"t": 200.0, "from": "delivered", "upto": 100.0}) + "\n")
+    (tmp_path / "events.jsonl").write_text(
+        json.dumps({"t": 150.0, "kind": "turn_start"}) + "\n"  # before the marker: not counted
+        + "not json\n"
+        + json.dumps({"t": 300.0, "kind": "turn_start"}) + "\n"
+        + json.dumps({"t": 400.0, "kind": "look_start"}) + "\n")  # old name for turn_start: counted
+    brain1 = ChatBrain()
+    bot1 = Bot(FakeEmu(), brain1, None, tmp_path, realtime=False)
+    t1 = run_bg(bot1)
+    wait_until(lambda: len(brain1.inputs) >= 2)
+    stop_join(bot1, t1)
+    assert brain1.inputs[0].operator_latest == "go" and brain1.inputs[0].operator_latest_turns == 0
+    assert brain1.inputs[1].operator_latest == ""
+    expired = [e for e in read_events(tmp_path) if e["kind"] == "operator_expired"]
+    assert [(e["text"], e["shown_turns"]) for e in expired] == [("go", 3)]
+
+    brain2 = ChatBrain()
+    bot2 = Bot(FakeEmu(), brain2, None, tmp_path, realtime=False)
+    t2 = run_bg(bot2)
+    wait_until(lambda: brain2.inputs)
+    stop_join(bot2, t2)
+    assert brain2.inputs[0].operator_latest == ""
+    assert len([e for e in read_events(tmp_path) if e["kind"] == "operator_expired"]) == 1
+
+
+def test_no_operator_message_means_no_latest_line(tmp_path):
+    brain = ChatBrain()
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(brain.inputs) >= 3)
+    stop_join(bot, t)
+    assert all(i.operator_latest == "" and i.operator_latest_turns == 0 for i in brain.inputs)
+    assert "operator_expired" not in kinds(tmp_path)
 
 
 def test_one_turn_carries_at_most_five_operator_messages(tmp_path):

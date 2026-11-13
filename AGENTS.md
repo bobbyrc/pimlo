@@ -157,7 +157,7 @@ reply, stuck, paused, resumed_play, command`; every other kind is logged only.
 | stuck flag, notebook | `stuck` (reason: `repeat` 6 identical presses that each left the screen unchanged (an unknown outcome counts), `unchanged` 20 presses without a new turn screen or named-byte change, `goal` 200 turns under one goal topic), `notebook_drop` (ids) |
 | repeat presses | `repeat` (buttons, of, ran, stopped: unchanged\|limit; one per repeat press, when it ends) |
 | admin | `command` (name, args), `command_failed` (name, error), `paused`, `resumed_play`, `run_switch` (from, to), `prompt_edit` (id, action: set\|reset), `setting` (name, value: one per flip of a run switch, and `daily_cap_usd` with a number when the cap changes) |
-| operator chat | `operator`, `reply`, `operator_dropped`, `operator_undeliverable` (text) |
+| operator chat | `operator`, `reply`, `operator_dropped`, `operator_undeliverable` (text), `operator_expired` (text, shown_turns: the latest instruction stopped being shown) |
 | models | `models_loaded` (models: list of {model, instance_id, context_length, by_pimlo}; loaded: model ids this step loaded; unloaded: instance ids it unloaded; at startup and whenever the set of loaded instances changes), `models_load_failed` (model or null, error) |
 | budget | `budget_paused` (day, today_usd, run_usd, cap_usd; followed by `paused`), `spend_save_failed` (error) |
 | errors kept going | `history_failed` (error; once per outage), `restore_failed` (file, error), `snapshot_failed`, `progress_failed`, `frame_sink_failed`, `turn_png_failed`, `notebook_load_failed`, `notebook_save_failed`, `operator_save_failed`, `screens_load_failed`, `screens_save_failed`, `affordances_load_failed`, `affordances_save_failed` (error) |
@@ -293,8 +293,12 @@ its default.
   (`emulator.core_system`); ROMs match by stable-retro's SHA-1 (an iNES header is skipped).
   Integration folders are found in `runs.game_roots()`: pimlo's `src/pimlo/games/`, then stable-retro's
   bundled data, then generated ones. The bundled free Genesis homebrew `Airstriker-Genesis-v0` is used
-  in tests. There is no console reset that keeps cartridge RAM (`env.reset()` wipes the save), so the
-  admin's Reset logs `command_failed`. The bundled `start.state` is gzip-compressed.
+  in tests. The Python binding exposes no console reset, so the admin's
+  Reset logs `command_failed`. `env.reset()` is not one: with pimlo's `State.NONE` env it zeroes the
+  buttons and steps one frame, neither restarting the console nor changing the save bank; only an env
+  started from a save state restores that state, with the save RAM it held
+  (`docs/measurements/2026-11-emulator-service.md`, rows 3-4). The bundled `start.state` is
+  gzip-compressed.
 - **Generated integrations** (`runs.make_integrations`, via `runs.list_games`): a ROM no integration
   matches by SHA-1 gets a data-only folder `<data_dir>/integrations/<Name>-<System>-v0/` (`rom.sha`,
   `data.json` `{"info": {}}`, `metadata.json` `{}`, `scenario.json` `{"reward": {}, "done": {}}`; no
@@ -475,6 +479,13 @@ its default.
   model, so pending messages survive restarts. Up to 5 messages per turn, 20 pending at most; a
   message is given up after 3 failed turns (counted in memory). A small model can invert an
   instruction, so operator turns use the escalation model and must `reply`.
+  - **The latest instruction expires** (`bot.OPERATOR_LATEST_TURNS`, 50): the newest delivered
+    message is shown first on the 50 turns after the turn that delivered it, with how many more turns
+    it will be shown, then left out; a newer message starts its own count. The count is turn starts
+    since the newest `delivered` marker, recounted from `events.jsonl` after a restart; expiry logs one
+    `operator_expired`. The message stays in `operator.jsonl`, the admin chat and the stream. Why: on
+    2026-11-11 one message stayed in all 1,373 prompts while the bot looped on it
+    (`docs/measurements/2026-11-learning-loop.md`).
 - **History archive** (`PIMLO_HISTORY_DIR`; apple: `/Volumes/Data/pimlo/history`; unset:
   `runs/<id>/history/`): a path under `/Volumes/<name>/` is used only while that volume is mounted (an
   unmounted drive leaves a plain folder that would fill the internal disk); otherwise archiving is

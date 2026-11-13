@@ -245,6 +245,15 @@ def test_operator_message_is_first_and_exact():
     assert "operator" not in plain.lower()
 
 
+def test_operator_latest_line_says_turns_left():
+    text, _ = build_prompt(inp(operator_latest="take the stairs", operator_latest_turns=7))
+    assert text.startswith("Your operator's latest instruction, shown here for 7 more turns after this one:\ntake the stairs")
+
+
+def test_turns_left_changes_nothing_without_a_latest_message():
+    assert build_prompt(inp())[0] == build_prompt(inp(operator_latest_turns=5))[0]
+
+
 def test_operator_history_is_last_eight_oldest_first_and_truncated():
     hist = [("operator", f"m{i}") for i in range(10)] + [("pimlo", "x" * 400)]
     text, _ = build_prompt(inp(operator_history=hist))
@@ -280,11 +289,11 @@ def test_operator_turn_requires_reply_and_schema_unchanged(tmp_path):
     assert schema(GB.buttons)["required"] == ["thought", "expect", "presses"]
 
 
-LATEST_HEAD = "Your operator's latest instruction (keep following it until they say otherwise):\n"
+LATEST_HEAD = "Your operator's latest instruction, shown here for 5 more turns after this one:\n"
 
 
 def test_latest_instruction_is_first_part_when_no_new_message():
-    text, _ = build_prompt(inp(operator_latest="stay in the gym"))
+    text, _ = build_prompt(inp(operator_latest="stay in the gym", operator_latest_turns=5))
     assert text.startswith(LATEST_HEAD + "stay in the gym\n\n")
     assert build_prompt(inp())[0].count("latest instruction") == 0
 
@@ -306,7 +315,7 @@ def test_latest_instruction_leaves_history_but_older_entries_stay():
 
 
 def test_no_history_section_when_only_latest_instruction_is_in_history():
-    text, _ = build_prompt(inp(operator_latest="x", operator_history=[("operator", "x")]))
+    text, _ = build_prompt(inp(operator_latest="x", operator_latest_turns=5, operator_history=[("operator", "x")]))
     assert text.startswith(LATEST_HEAD + "x\n\n") and "Earlier conversation" not in text
 
 
