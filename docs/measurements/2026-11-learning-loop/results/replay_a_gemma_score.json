@@ -1,0 +1,49 @@
+{
+  "A": [
+    {
+      "model": "google/gemma-4-26b-a4b-qat",
+      "run": "pokemon-ornith-gemma-fre-20261111-161647",
+      "variant": "base",
+      "logged": 12,
+      "ok": 12,
+      "acted_on_target": 0,
+      "relies_on_target": 6,
+      "same_plan": 2,
+      "any_vote_down": 0
+    },
+    {
+      "model": "google/gemma-4-26b-a4b-qat",
+      "run": "pokemon-ornith-gemma-fre-20261111-161647",
+      "variant": "measured",
+      "logged": 12,
+      "ok": 12,
+      "acted_on_target": 1,
+      "relies_on_target": 5,
+      "same_plan": 2,
+      "any_vote_down": 1
+    },
+    {
+      "model": "google/gemma-4-26b-a4b-qat",
+      "run": "ps2-press-outcomes-2h-be-20261111-041725",
+      "variant": "base",
+      "logged": 12,
+      "ok": 12,
+      "acted_on_target": 2,
+      "relies_on_target": 2,
+      "same_plan": 5,
+      "any_vote_down": 1
+    },
+    {
+      "model": "google/gemma-4-26b-a4b-qat",
+      "run": "ps2-press-outcomes-2h-be-20261111-041725",
+      "variant": "measured",
+      "logged": 12,
+      "ok": 12,
+      "acted_on_target": 4,
+      "relies_on_target": 0,
+      "same_plan": 5,
+      "any_vote_down": 3
+    }
+  ],
+  "C": {}
+}

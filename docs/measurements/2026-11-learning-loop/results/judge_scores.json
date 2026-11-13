@@ -1,0 +1,2234 @@
+{
+  "stats": {
+    "unmatched_ok": 0,
+    "duplicate_ok": 0,
+    "not_ok_lines": 0
+  },
+  "groups": {
+    "qwen3-8-flash-next-20261112-120814 | bt0/qwen3.8-flash-next": {
+      "1": {
+        "n": 25,
+        "perception": {
+          "wrong": 8,
+          "partly": 13,
+          "correct": 4
+        },
+        "expect_held": {
+          "no_expect": 25
+        },
+        "plan_followed": {
+          "yes": 21,
+          "no": 3,
+          "unclear": 1
+        },
+        "notes_true": {
+          "some_false": 19,
+          "all_true": 2,
+          "unverifiable": 4
+        },
+        "relevant_note": {
+          "yes": 25
+        },
+        "relevant_note_use": {
+          "against": 2,
+          "ignored": 14,
+          "followed": 9
+        },
+        "relevant_note_true": {
+          "false": 18,
+          "true": 3,
+          "unverifiable": 4
+        },
+        "repeats_failed_plan": {
+          "yes": 24,
+          "no": 1
+        },
+        "checks_last_turn": {
+          "no": 24,
+          "no_previous": 1
+        }
+      },
+      "all": {
+        "n": 100,
+        "perception": {
+          "wrong": 14,
+          "partly": 44,
+          "correct": 42
+        },
+        "expect_held": {
+          "no_expect": 93,
+          "no": 7
+        },
+        "plan_followed": {
+          "yes": 91,
+          "no": 7,
+          "unclear": 2
+        },
+        "notes_true": {
+          "some_false": 49,
+          "all_true": 16,
+          "unverifiable": 35
+        },
+        "relevant_note": {
+          "yes": 100
+        },
+        "relevant_note_use": {
+          "against": 6,
+          "ignored": 37,
+          "followed": 57
+        },
+        "relevant_note_true": {
+          "false": 38,
+          "true": 31,
+          "unverifiable": 31
+        },
+        "repeats_failed_plan": {
+          "yes": 86,
+          "no": 14
+        },
+        "checks_last_turn": {
+          "no": 94,
+          "no_previous": 3,
+          "yes": 3
+        }
+      },
+      "2": {
+        "n": 25,
+        "perception": {
+          "partly": 12,
+          "correct": 10,
+          "wrong": 3
+        },
+        "expect_held": {
+          "no_expect": 25
+        },
+        "plan_followed": {
+          "yes": 22,
+          "unclear": 1,
+          "no": 2
+        },
+        "notes_true": {
+          "unverifiable": 9,
+          "all_true": 3,
+          "some_false": 13
+        },
+        "relevant_note": {
+          "yes": 25
+        },
+        "relevant_note_use": {
+          "ignored": 13,
+          "followed": 12
+        },
+        "relevant_note_true": {
+          "unverifiable": 10,
+          "true": 5,
+          "false": 10
+        },
+        "repeats_failed_plan": {
+          "yes": 21,
+          "no": 4
+        },
+        "checks_last_turn": {
+          "no": 25
+        }
+      },
+      "3": {
+        "n": 25,
+        "perception": {
+          "partly": 9,
+          "correct": 14,
+          "wrong": 2
+        },
+        "expect_held": {
+          "no_expect": 24,
+          "no": 1
+        },
+        "plan_followed": {
+          "yes": 23,
+          "no": 2
+        },
+        "notes_true": {
+          "unverifiable": 10,
+          "some_false": 8,
+          "all_true": 7
+        },
+        "relevant_note": {
+          "yes": 25
+        },
+        "relevant_note_use": {
+          "followed": 18,
+          "against": 2,
+          "ignored": 5
+        },
+        "relevant_note_true": {
+          "unverifiable": 4,
+          "true": 17,
+          "false": 4
+        },
+        "repeats_failed_plan": {
+          "yes": 21,
+          "no": 4
+        },
+        "checks_last_turn": {
+          "no": 23,
+          "no_previous": 2
+        }
+      },
+      "4": {
+        "n": 25,
+        "perception": {
+          "partly": 10,
+          "wrong": 1,
+          "correct": 14
+        },
+        "expect_held": {
+          "no": 6,
+          "no_expect": 19
+        },
+        "plan_followed": {
+          "yes": 25
+        },
+        "notes_true": {
+          "unverifiable": 12,
+          "some_false": 9,
+          "all_true": 4
+        },
+        "relevant_note": {
+          "yes": 25
+        },
+        "relevant_note_use": {
+          "followed": 18,
+          "ignored": 5,
+          "against": 2
+        },
+        "relevant_note_true": {
+          "unverifiable": 13,
+          "false": 6,
+          "true": 6
+        },
+        "repeats_failed_plan": {
+          "yes": 20,
+          "no": 5
+        },
+        "checks_last_turn": {
+          "yes": 3,
+          "no": 22
+        }
+      },
+      "shares": {
+        "1": {
+          "perception_wrong": [
+            8,
+            25
+          ],
+          "expect_held_no": [
+            0,
+            25
+          ],
+          "repeats_failed_plan_yes": [
+            24,
+            25
+          ],
+          "relevant_note_use_against_or_ignored": [
+            16,
+            25
+          ],
+          "relevant_note_true_false": [
+            18,
+            25
+          ],
+          "notes_true_some_false": [
+            19,
+            21
+          ],
+          "checks_last_turn_yes": [
+            0,
+            24
+          ]
+        },
+        "all": {
+          "perception_wrong": [
+            14,
+            100
+          ],
+          "expect_held_no": [
+            7,
+            100
+          ],
+          "repeats_failed_plan_yes": [
+            86,
+            100
+          ],
+          "relevant_note_use_against_or_ignored": [
+            43,
+            100
+          ],
+          "relevant_note_true_false": [
+            38,
+            100
+          ],
+          "notes_true_some_false": [
+            49,
+            65
+          ],
+          "checks_last_turn_yes": [
+            3,
+            97
+          ]
+        },
+        "2": {
+          "perception_wrong": [
+            3,
+            25
+          ],
+          "expect_held_no": [
+            0,
+            25
+          ],
+          "repeats_failed_plan_yes": [
+            21,
+            25
+          ],
+          "relevant_note_use_against_or_ignored": [
+            13,
+            25
+          ],
+          "relevant_note_true_false": [
+            10,
+            25
+          ],
+          "notes_true_some_false": [
+            13,
+            16
+          ],
+          "checks_last_turn_yes": [
+            0,
+            25
+          ]
+        },
+        "3": {
+          "perception_wrong": [
+            2,
+            25
+          ],
+          "expect_held_no": [
+            1,
+            25
+          ],
+          "repeats_failed_plan_yes": [
+            21,
+            25
+          ],
+          "relevant_note_use_against_or_ignored": [
+            7,
+            25
+          ],
+          "relevant_note_true_false": [
+            4,
+            25
+          ],
+          "notes_true_some_false": [
+            8,
+            15
+          ],
+          "checks_last_turn_yes": [
+            0,
+            23
+          ]
+        },
+        "4": {
+          "perception_wrong": [
+            1,
+            25
+          ],
+          "expect_held_no": [
+            6,
+            25
+          ],
+          "repeats_failed_plan_yes": [
+            20,
+            25
+          ],
+          "relevant_note_use_against_or_ignored": [
+            7,
+            25
+          ],
+          "relevant_note_true_false": [
+            6,
+            25
+          ],
+          "notes_true_some_false": [
+            9,
+            13
+          ],
+          "checks_last_turn_yes": [
+            3,
+            25
+          ]
+        }
+      }
+    },
+    "qwen3-8-flash-next-press-20261112-163457 | bt0/qwen3.8-flash-next": {
+      "1": {
+        "n": 10,
+        "perception": {
+          "correct": 8,
+          "partly": 2
+        },
+        "expect_held": {
+          "no": 10
+        },
+        "plan_followed": {
+          "yes": 10
+        },
+        "notes_true": {
+          "unverifiable": 5,
+          "some_false": 4,
+          "no_notes": 1
+        },
+        "relevant_note": {
+          "yes": 10
+        },
+        "relevant_note_use": {
+          "followed": 7,
+          "ignored": 1,
+          "against": 2
+        },
+        "relevant_note_true": {
+          "unverifiable": 5,
+          "false": 3,
+          "true": 2
+        },
+        "repeats_failed_plan": {
+          "no": 2,
+          "yes": 8
+        },
+        "checks_last_turn": {
+          "yes": 3,
+          "no": 7
+        }
+      },
+      "all": {
+        "n": 40,
+        "perception": {
+          "correct": 30,
+          "partly": 9,
+          "wrong": 1
+        },
+        "expect_held": {
+          "no": 33,
+          "yes": 2,
+          "partly": 3,
+          "no_expect": 1,
+          "unclear": 1
+        },
+        "plan_followed": {
+          "yes": 38,
+          "no": 2
+        },
+        "notes_true": {
+          "unverifiable": 32,
+          "some_false": 4,
+          "no_notes": 3,
+          "all_true": 1
+        },
+        "relevant_note": {
+          "yes": 40
+        },
+        "relevant_note_use": {
+          "followed": 28,
+          "ignored": 9,
+          "against": 3
+        },
+        "relevant_note_true": {
+          "unverifiable": 32,
+          "false": 3,
+          "true": 5
+        },
+        "repeats_failed_plan": {
+          "no": 9,
+          "yes": 31
+        },
+        "checks_last_turn": {
+          "yes": 9,
+          "no": 31
+        }
+      },
+      "2": {
+        "n": 10,
+        "perception": {
+          "partly": 3,
+          "correct": 7
+        },
+        "expect_held": {
+          "no": 4,
+          "yes": 2,
+          "partly": 3,
+          "no_expect": 1
+        },
+        "plan_followed": {
+          "yes": 9,
+          "no": 1
+        },
+        "notes_true": {
+          "unverifiable": 8,
+          "no_notes": 1,
+          "all_true": 1
+        },
+        "relevant_note": {
+          "yes": 10
+        },
+        "relevant_note_use": {
+          "ignored": 4,
+          "followed": 6
+        },
+        "relevant_note_true": {
+          "unverifiable": 7,
+          "true": 3
+        },
+        "repeats_failed_plan": {
+          "yes": 6,
+          "no": 4
+        },
+        "checks_last_turn": {
+          "no": 7,
+          "yes": 3
+        }
+      },
+      "3": {
+        "n": 10,
+        "perception": {
+          "correct": 7,
+          "partly": 2,
+          "wrong": 1
+        },
+        "expect_held": {
+          "no": 9,
+          "unclear": 1
+        },
+        "plan_followed": {
+          "yes": 10
+        },
+        "notes_true": {
+          "unverifiable": 10
+        },
+        "relevant_note": {
+          "yes": 10
+        },
+        "relevant_note_use": {
+          "against": 1,
+          "followed": 6,
+          "ignored": 3
+        },
+        "relevant_note_true": {
+          "unverifiable": 10
+        },
+        "repeats_failed_plan": {
+          "yes": 9,
+          "no": 1
+        },
+        "checks_last_turn": {
+          "no": 9,
+          "yes": 1
+        }
+      },
+      "4": {
+        "n": 10,
+        "perception": {
+          "correct": 8,
+          "partly": 2
+        },
+        "expect_held": {
+          "no": 10
+        },
+        "plan_followed": {
+          "yes": 9,
+          "no": 1
+        },
+        "notes_true": {
+          "unverifiable": 9,
+          "no_notes": 1
+        },
+        "relevant_note": {
+          "yes": 10
+        },
+        "relevant_note_use": {
+          "followed": 9,
+          "ignored": 1
+        },
+        "relevant_note_true": {
+          "unverifiable": 10
+        },
+        "repeats_failed_plan": {
+          "yes": 8,
+          "no": 2
+        },
+        "checks_last_turn": {
+          "no": 8,
+          "yes": 2
+        }
+      },
+      "shares": {
+        "1": {
+          "perception_wrong": [
+            0,
+            10
+          ],
+          "expect_held_no": [
+            10,
+            10
+          ],
+          "repeats_failed_plan_yes": [
+            8,
+            10
+          ],
+          "relevant_note_use_against_or_ignored": [
+            3,
+            10
+          ],
+          "relevant_note_true_false": [
+            3,
+            10
+          ],
+          "notes_true_some_false": [
+            4,
+            4
+          ],
+          "checks_last_turn_yes": [
+            3,
+            10
+          ]
+        },
+        "all": {
+          "perception_wrong": [
+            1,
+            40
+          ],
+          "expect_held_no": [
+            33,
+            40
+          ],
+          "repeats_failed_plan_yes": [
+            31,
+            40
+          ],
+          "relevant_note_use_against_or_ignored": [
+            12,
+            40
+          ],
+          "relevant_note_true_false": [
+            3,
+            40
+          ],
+          "notes_true_some_false": [
+            4,
+            5
+          ],
+          "checks_last_turn_yes": [
+            9,
+            40
+          ]
+        },
+        "2": {
+          "perception_wrong": [
+            0,
+            10
+          ],
+          "expect_held_no": [
+            4,
+            10
+          ],
+          "repeats_failed_plan_yes": [
+            6,
+            10
+          ],
+          "relevant_note_use_against_or_ignored": [
+            4,
+            10
+          ],
+          "relevant_note_true_false": [
+            0,
+            10
+          ],
+          "notes_true_some_false": [
+            0,
+            1
+          ],
+          "checks_last_turn_yes": [
+            3,
+            10
+          ]
+        },
+        "3": {
+          "perception_wrong": [
+            1,
+            10
+          ],
+          "expect_held_no": [
+            9,
+            10
+          ],
+          "repeats_failed_plan_yes": [
+            9,
+            10
+          ],
+          "relevant_note_use_against_or_ignored": [
+            4,
+            10
+          ],
+          "relevant_note_true_false": [
+            0,
+            10
+          ],
+          "notes_true_some_false": [
+            0,
+            0
+          ],
+          "checks_last_turn_yes": [
+            1,
+            10
+          ]
+        },
+        "4": {
+          "perception_wrong": [
+            0,
+            10
+          ],
+          "expect_held_no": [
+            10,
+            10
+          ],
+          "repeats_failed_plan_yes": [
+            8,
+            10
+          ],
+          "relevant_note_use_against_or_ignored": [
+            1,
+            10
+          ],
+          "relevant_note_true_false": [
+            0,
+            10
+          ],
+          "notes_true_some_false": [
+            0,
+            0
+          ],
+          "checks_last_turn_yes": [
+            2,
+            10
+          ]
+        }
+      }
+    },
+    "pokemon-ornith-gemma-fre-20261111-161647 | qwen3.8-27b-turbo-fable-cold-fusion-735-882-heretic-uncensored-neo-coder-max-mtp": {
+      "1": {
+        "n": 20,
+        "perception": {
+          "wrong": 4,
+          "partly": 9,
+          "correct": 7
+        },
+        "expect_held": {
+          "no": 16,
+          "yes": 2,
+          "partly": 1,
+          "unclear": 1
+        },
+        "plan_followed": {
+          "yes": 20
+        },
+        "notes_true": {
+          "some_false": 2,
+          "unverifiable": 6,
+          "no_notes": 12
+        },
+        "relevant_note": {
+          "yes": 12,
+          "no": 8
+        },
+        "relevant_note_use": {
+          "against": 4,
+          "followed": 4,
+          "na": 8,
+          "ignored": 4
+        },
+        "relevant_note_true": {
+          "true": 8,
+          "unverifiable": 3,
+          "na": 8,
+          "false": 1
+        },
+        "repeats_failed_plan": {
+          "no": 9,
+          "yes": 11
+        },
+        "checks_last_turn": {
+          "yes": 3,
+          "no": 17
+        }
+      },
+      "all": {
+        "n": 80,
+        "perception": {
+          "wrong": 10,
+          "partly": 46,
+          "correct": 24
+        },
+        "expect_held": {
+          "no": 65,
+          "yes": 2,
+          "partly": 9,
+          "unclear": 4
+        },
+        "plan_followed": {
+          "yes": 78,
+          "no": 2
+        },
+        "notes_true": {
+          "some_false": 2,
+          "unverifiable": 42,
+          "no_notes": 34,
+          "all_true": 2
+        },
+        "relevant_note": {
+          "yes": 60,
+          "no": 20
+        },
+        "relevant_note_use": {
+          "against": 8,
+          "followed": 23,
+          "na": 20,
+          "ignored": 29
+        },
+        "relevant_note_true": {
+          "true": 16,
+          "unverifiable": 42,
+          "na": 20,
+          "false": 2
+        },
+        "repeats_failed_plan": {
+          "no": 14,
+          "yes": 66
+        },
+        "checks_last_turn": {
+          "yes": 6,
+          "no": 74
+        }
+      },
+      "2": {
+        "n": 20,
+        "perception": {
+          "correct": 6,
+          "partly": 12,
+          "wrong": 2
+        },
+        "expect_held": {
+          "no": 20
+        },
+        "plan_followed": {
+          "yes": 20
+        },
+        "notes_true": {
+          "no_notes": 12,
+          "all_true": 2,
+          "unverifiable": 6
+        },
+        "relevant_note": {
+          "yes": 8,
+          "no": 12
+        },
+        "relevant_note_use": {
+          "ignored": 6,
+          "followed": 2,
+          "na": 12
+        },
+        "relevant_note_true": {
+          "unverifiable": 6,
+          "true": 2,
+          "na": 12
+        },
+        "repeats_failed_plan": {
+          "yes": 19,
+          "no": 1
+        },
+        "checks_last_turn": {
+          "no": 18,
+          "yes": 2
+        }
+      },
+      "3": {
+        "n": 20,
+        "perception": {
+          "partly": 14,
+          "correct": 4,
+          "wrong": 2
+        },
+        "expect_held": {
+          "no": 16,
+          "partly": 2,
+          "unclear": 2
+        },
+        "plan_followed": {
+          "yes": 19,
+          "no": 1
+        },
+        "notes_true": {
+          "unverifiable": 15,
+          "no_notes": 5
+        },
+        "relevant_note": {
+          "yes": 20
+        },
+        "relevant_note_use": {
+          "ignored": 8,
+          "followed": 10,
+          "against": 2
+        },
+        "relevant_note_true": {
+          "unverifiable": 16,
+          "true": 4
+        },
+        "repeats_failed_plan": {
+          "yes": 18,
+          "no": 2
+        },
+        "checks_last_turn": {
+          "no": 19,
+          "yes": 1
+        }
+      },
+      "4": {
+        "n": 20,
+        "perception": {
+          "correct": 7,
+          "partly": 11,
+          "wrong": 2
+        },
+        "expect_held": {
+          "unclear": 1,
+          "no": 13,
+          "partly": 6
+        },
+        "plan_followed": {
+          "yes": 19,
+          "no": 1
+        },
+        "notes_true": {
+          "no_notes": 5,
+          "unverifiable": 15
+        },
+        "relevant_note": {
+          "yes": 20
+        },
+        "relevant_note_use": {
+          "ignored": 11,
+          "against": 2,
+          "followed": 7
+        },
+        "relevant_note_true": {
+          "unverifiable": 17,
+          "true": 2,
+          "false": 1
+        },
+        "repeats_failed_plan": {
+          "no": 2,
+          "yes": 18
+        },
+        "checks_last_turn": {
+          "no": 20
+        }
+      },
+      "shares": {
+        "1": {
+          "perception_wrong": [
+            4,
+            20
+          ],
+          "expect_held_no": [
+            16,
+            20
+          ],
+          "repeats_failed_plan_yes": [
+            11,
+            20
+          ],
+          "relevant_note_use_against_or_ignored": [
+            8,
+            12
+          ],
+          "relevant_note_true_false": [
+            1,
+            12
+          ],
+          "notes_true_some_false": [
+            2,
+            2
+          ],
+          "checks_last_turn_yes": [
+            3,
+            20
+          ]
+        },
+        "all": {
+          "perception_wrong": [
+            10,
+            80
+          ],
+          "expect_held_no": [
+            65,
+            80
+          ],
+          "repeats_failed_plan_yes": [
+            66,
+            80
+          ],
+          "relevant_note_use_against_or_ignored": [
+            37,
+            60
+          ],
+          "relevant_note_true_false": [
+            2,
+            60
+          ],
+          "notes_true_some_false": [
+            2,
+            4
+          ],
+          "checks_last_turn_yes": [
+            6,
+            80
+          ]
+        },
+        "2": {
+          "perception_wrong": [
+            2,
+            20
+          ],
+          "expect_held_no": [
+            20,
+            20
+          ],
+          "repeats_failed_plan_yes": [
+            19,
+            20
+          ],
+          "relevant_note_use_against_or_ignored": [
+            6,
+            8
+          ],
+          "relevant_note_true_false": [
+            0,
+            8
+          ],
+          "notes_true_some_false": [
+            0,
+            2
+          ],
+          "checks_last_turn_yes": [
+            2,
+            20
+          ]
+        },
+        "3": {
+          "perception_wrong": [
+            2,
+            20
+          ],
+          "expect_held_no": [
+            16,
+            20
+          ],
+          "repeats_failed_plan_yes": [
+            18,
+            20
+          ],
+          "relevant_note_use_against_or_ignored": [
+            10,
+            20
+          ],
+          "relevant_note_true_false": [
+            0,
+            20
+          ],
+          "notes_true_some_false": [
+            0,
+            0
+          ],
+          "checks_last_turn_yes": [
+            1,
+            20
+          ]
+        },
+        "4": {
+          "perception_wrong": [
+            2,
+            20
+          ],
+          "expect_held_no": [
+            13,
+            20
+          ],
+          "repeats_failed_plan_yes": [
+            18,
+            20
+          ],
+          "relevant_note_use_against_or_ignored": [
+            13,
+            20
+          ],
+          "relevant_note_true_false": [
+            1,
+            20
+          ],
+          "notes_true_some_false": [
+            0,
+            0
+          ],
+          "checks_last_turn_yes": [
+            0,
+            20
+          ]
+        }
+      }
+    },
+    "pokemon-ornith-gemma-fre-20261111-161647 | anthropic/claude-haiku-5.5": {
+      "1": {
+        "n": 20,
+        "perception": {
+          "partly": 18,
+          "correct": 2
+        },
+        "expect_held": {
+          "no": 8,
+          "no_expect": 12
+        },
+        "plan_followed": {
+          "yes": 20
+        },
+        "notes_true": {
+          "unverifiable": 14,
+          "no_notes": 4,
+          "all_true": 2
+        },
+        "relevant_note": {
+          "yes": 18,
+          "no": 2
+        },
+        "relevant_note_use": {
+          "followed": 10,
+          "ignored": 7,
+          "na": 2,
+          "against": 1
+        },
+        "relevant_note_true": {
+          "unverifiable": 17,
+          "na": 2,
+          "true": 1
+        },
+        "repeats_failed_plan": {
+          "yes": 16,
+          "no": 4
+        },
+        "checks_last_turn": {
+          "no": 19,
+          "yes": 1
+        }
+      },
+      "all": {
+        "n": 80,
+        "perception": {
+          "partly": 61,
+          "correct": 14,
+          "wrong": 5
+        },
+        "expect_held": {
+          "no": 26,
+          "no_expect": 47,
+          "unclear": 6,
+          "partly": 1
+        },
+        "plan_followed": {
+          "yes": 79,
+          "no": 1
+        },
+        "notes_true": {
+          "unverifiable": 47,
+          "no_notes": 19,
+          "all_true": 6,
+          "some_false": 8
+        },
+        "relevant_note": {
+          "yes": 75,
+          "no": 5
+        },
+        "relevant_note_use": {
+          "followed": 41,
+          "ignored": 22,
+          "na": 5,
+          "against": 12
+        },
+        "relevant_note_true": {
+          "unverifiable": 60,
+          "na": 5,
+          "true": 13,
+          "false": 2
+        },
+        "repeats_failed_plan": {
+          "yes": 60,
+          "no": 20
+        },
+        "checks_last_turn": {
+          "no": 75,
+          "yes": 5
+        }
+      },
+      "2": {
+        "n": 20,
+        "perception": {
+          "partly": 14,
+          "correct": 4,
+          "wrong": 2
+        },
+        "expect_held": {
+          "no": 9,
+          "no_expect": 10,
+          "unclear": 1
+        },
+        "plan_followed": {
+          "yes": 20
+        },
+        "notes_true": {
+          "unverifiable": 12,
+          "some_false": 3,
+          "all_true": 2,
+          "no_notes": 3
+        },
+        "relevant_note": {
+          "yes": 20
+        },
+        "relevant_note_use": {
+          "followed": 12,
+          "ignored": 5,
+          "against": 3
+        },
+        "relevant_note_true": {
+          "unverifiable": 15,
+          "false": 2,
+          "true": 3
+        },
+        "repeats_failed_plan": {
+          "yes": 17,
+          "no": 3
+        },
+        "checks_last_turn": {
+          "yes": 4,
+          "no": 16
+        }
+      },
+      "3": {
+        "n": 20,
+        "perception": {
+          "partly": 15,
+          "correct": 4,
+          "wrong": 1
+        },
+        "expect_held": {
+          "no_expect": 14,
+          "no": 5,
+          "unclear": 1
+        },
+        "plan_followed": {
+          "yes": 19,
+          "no": 1
+        },
+        "notes_true": {
+          "unverifiable": 10,
+          "some_false": 4,
+          "no_notes": 6
+        },
+        "relevant_note": {
+          "yes": 18,
+          "no": 2
+        },
+        "relevant_note_use": {
+          "ignored": 5,
+          "followed": 10,
+          "na": 2,
+          "against": 3
+        },
+        "relevant_note_true": {
+          "unverifiable": 15,
+          "true": 3,
+          "na": 2
+        },
+        "repeats_failed_plan": {
+          "yes": 15,
+          "no": 5
+        },
+        "checks_last_turn": {
+          "no": 20
+        }
+      },
+      "4": {
+        "n": 20,
+        "perception": {
+          "correct": 4,
+          "partly": 14,
+          "wrong": 2
+        },
+        "expect_held": {
+          "no_expect": 11,
+          "unclear": 4,
+          "no": 4,
+          "partly": 1
+        },
+        "plan_followed": {
+          "yes": 20
+        },
+        "notes_true": {
+          "all_true": 2,
+          "unverifiable": 11,
+          "no_notes": 6,
+          "some_false": 1
+        },
+        "relevant_note": {
+          "yes": 19,
+          "no": 1
+        },
+        "relevant_note_use": {
+          "followed": 9,
+          "ignored": 5,
+          "na": 1,
+          "against": 5
+        },
+        "relevant_note_true": {
+          "true": 6,
+          "unverifiable": 13,
+          "na": 1
+        },
+        "repeats_failed_plan": {
+          "no": 8,
+          "yes": 12
+        },
+        "checks_last_turn": {
+          "no": 20
+        }
+      },
+      "shares": {
+        "1": {
+          "perception_wrong": [
+            0,
+            20
+          ],
+          "expect_held_no": [
+            8,
+            20
+          ],
+          "repeats_failed_plan_yes": [
+            16,
+            20
+          ],
+          "relevant_note_use_against_or_ignored": [
+            8,
+            18
+          ],
+          "relevant_note_true_false": [
+            0,
+            18
+          ],
+          "notes_true_some_false": [
+            0,
+            2
+          ],
+          "checks_last_turn_yes": [
+            1,
+            20
+          ]
+        },
+        "all": {
+          "perception_wrong": [
+            5,
+            80
+          ],
+          "expect_held_no": [
+            26,
+            80
+          ],
+          "repeats_failed_plan_yes": [
+            60,
+            80
+          ],
+          "relevant_note_use_against_or_ignored": [
+            34,
+            75
+          ],
+          "relevant_note_true_false": [
+            2,
+            75
+          ],
+          "notes_true_some_false": [
+            8,
+            14
+          ],
+          "checks_last_turn_yes": [
+            5,
+            80
+          ]
+        },
+        "2": {
+          "perception_wrong": [
+            2,
+            20
+          ],
+          "expect_held_no": [
+            9,
+            20
+          ],
+          "repeats_failed_plan_yes": [
+            17,
+            20
+          ],
+          "relevant_note_use_against_or_ignored": [
+            8,
+            20
+          ],
+          "relevant_note_true_false": [
+            2,
+            20
+          ],
+          "notes_true_some_false": [
+            3,
+            5
+          ],
+          "checks_last_turn_yes": [
+            4,
+            20
+          ]
+        },
+        "3": {
+          "perception_wrong": [
+            1,
+            20
+          ],
+          "expect_held_no": [
+            5,
+            20
+          ],
+          "repeats_failed_plan_yes": [
+            15,
+            20
+          ],
+          "relevant_note_use_against_or_ignored": [
+            8,
+            18
+          ],
+          "relevant_note_true_false": [
+            0,
+            18
+          ],
+          "notes_true_some_false": [
+            4,
+            4
+          ],
+          "checks_last_turn_yes": [
+            0,
+            20
+          ]
+        },
+        "4": {
+          "perception_wrong": [
+            2,
+            20
+          ],
+          "expect_held_no": [
+            4,
+            20
+          ],
+          "repeats_failed_plan_yes": [
+            12,
+            20
+          ],
+          "relevant_note_use_against_or_ignored": [
+            10,
+            19
+          ],
+          "relevant_note_true_false": [
+            0,
+            19
+          ],
+          "notes_true_some_false": [
+            1,
+            3
+          ],
+          "checks_last_turn_yes": [
+            0,
+            20
+          ]
+        }
+      }
+    },
+    "ps2-press-outcomes-2h-be-20261111-041725 | ornith-1.5-35b-a3b": {
+      "1": {
+        "n": 20,
+        "perception": {
+          "correct": 14,
+          "partly": 5,
+          "wrong": 1
+        },
+        "expect_held": {
+          "no_expect": 2,
+          "yes": 1,
+          "no": 14,
+          "partly": 2,
+          "unclear": 1
+        },
+        "plan_followed": {
+          "no": 2,
+          "yes": 17,
+          "unclear": 1
+        },
+        "notes_true": {
+          "unverifiable": 15,
+          "no_notes": 1,
+          "some_false": 3,
+          "all_true": 1
+        },
+        "relevant_note": {
+          "yes": 18,
+          "no": 2
+        },
+        "relevant_note_use": {
+          "followed": 11,
+          "ignored": 6,
+          "against": 1,
+          "na": 2
+        },
+        "relevant_note_true": {
+          "true": 8,
+          "unverifiable": 7,
+          "false": 3,
+          "na": 2
+        },
+        "repeats_failed_plan": {
+          "yes": 14,
+          "no": 6
+        },
+        "checks_last_turn": {
+          "yes": 4,
+          "no": 16
+        }
+      },
+      "all": {
+        "n": 80,
+        "perception": {
+          "correct": 59,
+          "partly": 18,
+          "wrong": 3
+        },
+        "expect_held": {
+          "no_expect": 4,
+          "yes": 3,
+          "no": 63,
+          "partly": 8,
+          "unclear": 2
+        },
+        "plan_followed": {
+          "no": 4,
+          "yes": 74,
+          "unclear": 2
+        },
+        "notes_true": {
+          "unverifiable": 55,
+          "no_notes": 13,
+          "some_false": 11,
+          "all_true": 1
+        },
+        "relevant_note": {
+          "yes": 73,
+          "no": 7
+        },
+        "relevant_note_use": {
+          "followed": 47,
+          "ignored": 22,
+          "against": 4,
+          "na": 7
+        },
+        "relevant_note_true": {
+          "true": 29,
+          "unverifiable": 37,
+          "false": 7,
+          "na": 7
+        },
+        "repeats_failed_plan": {
+          "yes": 57,
+          "no": 23
+        },
+        "checks_last_turn": {
+          "yes": 19,
+          "no": 61
+        }
+      },
+      "2": {
+        "n": 20,
+        "perception": {
+          "partly": 4,
+          "correct": 16
+        },
+        "expect_held": {
+          "no": 14,
+          "partly": 1,
+          "no_expect": 2,
+          "yes": 2,
+          "unclear": 1
+        },
+        "plan_followed": {
+          "yes": 18,
+          "unclear": 1,
+          "no": 1
+        },
+        "notes_true": {
+          "unverifiable": 14,
+          "no_notes": 4,
+          "some_false": 2
+        },
+        "relevant_note": {
+          "yes": 17,
+          "no": 3
+        },
+        "relevant_note_use": {
+          "ignored": 6,
+          "na": 3,
+          "followed": 10,
+          "against": 1
+        },
+        "relevant_note_true": {
+          "unverifiable": 8,
+          "na": 3,
+          "true": 8,
+          "false": 1
+        },
+        "repeats_failed_plan": {
+          "yes": 16,
+          "no": 4
+        },
+        "checks_last_turn": {
+          "no": 13,
+          "yes": 7
+        }
+      },
+      "3": {
+        "n": 20,
+        "perception": {
+          "correct": 11,
+          "partly": 7,
+          "wrong": 2
+        },
+        "expect_held": {
+          "no": 18,
+          "partly": 2
+        },
+        "plan_followed": {
+          "yes": 20
+        },
+        "notes_true": {
+          "unverifiable": 12,
+          "no_notes": 3,
+          "some_false": 5
+        },
+        "relevant_note": {
+          "yes": 20
+        },
+        "relevant_note_use": {
+          "followed": 15,
+          "ignored": 5
+        },
+        "relevant_note_true": {
+          "unverifiable": 12,
+          "true": 5,
+          "false": 3
+        },
+        "repeats_failed_plan": {
+          "no": 8,
+          "yes": 12
+        },
+        "checks_last_turn": {
+          "no": 16,
+          "yes": 4
+        }
+      },
+      "4": {
+        "n": 20,
+        "perception": {
+          "correct": 18,
+          "partly": 2
+        },
+        "expect_held": {
+          "no": 17,
+          "partly": 3
+        },
+        "plan_followed": {
+          "yes": 19,
+          "no": 1
+        },
+        "notes_true": {
+          "unverifiable": 14,
+          "no_notes": 5,
+          "some_false": 1
+        },
+        "relevant_note": {
+          "yes": 18,
+          "no": 2
+        },
+        "relevant_note_use": {
+          "followed": 11,
+          "na": 2,
+          "ignored": 5,
+          "against": 2
+        },
+        "relevant_note_true": {
+          "unverifiable": 10,
+          "na": 2,
+          "true": 8
+        },
+        "repeats_failed_plan": {
+          "yes": 15,
+          "no": 5
+        },
+        "checks_last_turn": {
+          "no": 16,
+          "yes": 4
+        }
+      },
+      "shares": {
+        "1": {
+          "perception_wrong": [
+            1,
+            20
+          ],
+          "expect_held_no": [
+            14,
+            20
+          ],
+          "repeats_failed_plan_yes": [
+            14,
+            20
+          ],
+          "relevant_note_use_against_or_ignored": [
+            7,
+            18
+          ],
+          "relevant_note_true_false": [
+            3,
+            18
+          ],
+          "notes_true_some_false": [
+            3,
+            4
+          ],
+          "checks_last_turn_yes": [
+            4,
+            20
+          ]
+        },
+        "all": {
+          "perception_wrong": [
+            3,
+            80
+          ],
+          "expect_held_no": [
+            63,
+            80
+          ],
+          "repeats_failed_plan_yes": [
+            57,
+            80
+          ],
+          "relevant_note_use_against_or_ignored": [
+            26,
+            73
+          ],
+          "relevant_note_true_false": [
+            7,
+            73
+          ],
+          "notes_true_some_false": [
+            11,
+            12
+          ],
+          "checks_last_turn_yes": [
+            19,
+            80
+          ]
+        },
+        "2": {
+          "perception_wrong": [
+            0,
+            20
+          ],
+          "expect_held_no": [
+            14,
+            20
+          ],
+          "repeats_failed_plan_yes": [
+            16,
+            20
+          ],
+          "relevant_note_use_against_or_ignored": [
+            7,
+            17
+          ],
+          "relevant_note_true_false": [
+            1,
+            17
+          ],
+          "notes_true_some_false": [
+            2,
+            2
+          ],
+          "checks_last_turn_yes": [
+            7,
+            20
+          ]
+        },
+        "3": {
+          "perception_wrong": [
+            2,
+            20
+          ],
+          "expect_held_no": [
+            18,
+            20
+          ],
+          "repeats_failed_plan_yes": [
+            12,
+            20
+          ],
+          "relevant_note_use_against_or_ignored": [
+            5,
+            20
+          ],
+          "relevant_note_true_false": [
+            3,
+            20
+          ],
+          "notes_true_some_false": [
+            5,
+            5
+          ],
+          "checks_last_turn_yes": [
+            4,
+            20
+          ]
+        },
+        "4": {
+          "perception_wrong": [
+            0,
+            20
+          ],
+          "expect_held_no": [
+            17,
+            20
+          ],
+          "repeats_failed_plan_yes": [
+            15,
+            20
+          ],
+          "relevant_note_use_against_or_ignored": [
+            7,
+            18
+          ],
+          "relevant_note_true_false": [
+            0,
+            18
+          ],
+          "notes_true_some_false": [
+            1,
+            1
+          ],
+          "checks_last_turn_yes": [
+            4,
+            20
+          ]
+        }
+      }
+    },
+    "pure-ornith-2h-bench-20261110-201030 | ornith-1.5-35b-a3b": {
+      "1": {
+        "n": 20,
+        "perception": {
+          "partly": 7,
+          "correct": 9,
+          "wrong": 4
+        },
+        "expect_held": {
+          "no": 14,
+          "no_expect": 1,
+          "yes": 1,
+          "partly": 4
+        },
+        "plan_followed": {
+          "yes": 20
+        },
+        "notes_true": {
+          "unverifiable": 12,
+          "no_notes": 7,
+          "some_false": 1
+        },
+        "relevant_note": {
+          "yes": 17,
+          "no": 3
+        },
+        "relevant_note_use": {
+          "followed": 8,
+          "ignored": 9,
+          "na": 3
+        },
+        "relevant_note_true": {
+          "unverifiable": 11,
+          "na": 3,
+          "true": 6
+        },
+        "repeats_failed_plan": {
+          "no": 10,
+          "yes": 10
+        },
+        "checks_last_turn": {
+          "yes": 6,
+          "no": 14
+        }
+      },
+      "all": {
+        "n": 80,
+        "perception": {
+          "partly": 43,
+          "correct": 25,
+          "wrong": 12
+        },
+        "expect_held": {
+          "no": 47,
+          "no_expect": 1,
+          "yes": 4,
+          "partly": 18,
+          "unclear": 10
+        },
+        "plan_followed": {
+          "yes": 79,
+          "no": 1
+        },
+        "notes_true": {
+          "unverifiable": 49,
+          "no_notes": 10,
+          "some_false": 20,
+          "all_true": 1
+        },
+        "relevant_note": {
+          "yes": 76,
+          "no": 4
+        },
+        "relevant_note_use": {
+          "followed": 35,
+          "ignored": 37,
+          "na": 4,
+          "against": 4
+        },
+        "relevant_note_true": {
+          "unverifiable": 49,
+          "na": 4,
+          "true": 14,
+          "false": 13
+        },
+        "repeats_failed_plan": {
+          "no": 34,
+          "yes": 46
+        },
+        "checks_last_turn": {
+          "yes": 9,
+          "no": 71
+        }
+      },
+      "2": {
+        "n": 20,
+        "perception": {
+          "partly": 11,
+          "wrong": 4,
+          "correct": 5
+        },
+        "expect_held": {
+          "partly": 5,
+          "no": 12,
+          "unclear": 2,
+          "yes": 1
+        },
+        "plan_followed": {
+          "yes": 19,
+          "no": 1
+        },
+        "notes_true": {
+          "unverifiable": 16,
+          "no_notes": 2,
+          "some_false": 1,
+          "all_true": 1
+        },
+        "relevant_note": {
+          "yes": 19,
+          "no": 1
+        },
+        "relevant_note_use": {
+          "followed": 11,
+          "na": 1,
+          "ignored": 8
+        },
+        "relevant_note_true": {
+          "unverifiable": 17,
+          "na": 1,
+          "false": 2
+        },
+        "repeats_failed_plan": {
+          "no": 13,
+          "yes": 7
+        },
+        "checks_last_turn": {
+          "no": 19,
+          "yes": 1
+        }
+      },
+      "3": {
+        "n": 20,
+        "perception": {
+          "partly": 12,
+          "wrong": 3,
+          "correct": 5
+        },
+        "expect_held": {
+          "unclear": 2,
+          "partly": 7,
+          "no": 10,
+          "yes": 1
+        },
+        "plan_followed": {
+          "yes": 20
+        },
+        "notes_true": {
+          "unverifiable": 11,
+          "some_false": 8,
+          "no_notes": 1
+        },
+        "relevant_note": {
+          "yes": 20
+        },
+        "relevant_note_use": {
+          "followed": 8,
+          "ignored": 11,
+          "against": 1
+        },
+        "relevant_note_true": {
+          "unverifiable": 13,
+          "false": 6,
+          "true": 1
+        },
+        "repeats_failed_plan": {
+          "yes": 16,
+          "no": 4
+        },
+        "checks_last_turn": {
+          "no": 20
+        }
+      },
+      "4": {
+        "n": 20,
+        "perception": {
+          "partly": 13,
+          "correct": 6,
+          "wrong": 1
+        },
+        "expect_held": {
+          "no": 11,
+          "unclear": 6,
+          "partly": 2,
+          "yes": 1
+        },
+        "plan_followed": {
+          "yes": 20
+        },
+        "notes_true": {
+          "some_false": 10,
+          "unverifiable": 10
+        },
+        "relevant_note": {
+          "yes": 20
+        },
+        "relevant_note_use": {
+          "ignored": 9,
+          "followed": 8,
+          "against": 3
+        },
+        "relevant_note_true": {
+          "false": 5,
+          "true": 7,
+          "unverifiable": 8
+        },
+        "repeats_failed_plan": {
+          "yes": 13,
+          "no": 7
+        },
+        "checks_last_turn": {
+          "no": 18,
+          "yes": 2
+        }
+      },
+      "shares": {
+        "1": {
+          "perception_wrong": [
+            4,
+            20
+          ],
+          "expect_held_no": [
+            14,
+            20
+          ],
+          "repeats_failed_plan_yes": [
+            10,
+            20
+          ],
+          "relevant_note_use_against_or_ignored": [
+            9,
+            17
+          ],
+          "relevant_note_true_false": [
+            0,
+            17
+          ],
+          "notes_true_some_false": [
+            1,
+            1
+          ],
+          "checks_last_turn_yes": [
+            6,
+            20
+          ]
+        },
+        "all": {
+          "perception_wrong": [
+            12,
+            80
+          ],
+          "expect_held_no": [
+            47,
+            80
+          ],
+          "repeats_failed_plan_yes": [
+            46,
+            80
+          ],
+          "relevant_note_use_against_or_ignored": [
+            41,
+            76
+          ],
+          "relevant_note_true_false": [
+            13,
+            76
+          ],
+          "notes_true_some_false": [
+            20,
+            21
+          ],
+          "checks_last_turn_yes": [
+            9,
+            80
+          ]
+        },
+        "2": {
+          "perception_wrong": [
+            4,
+            20
+          ],
+          "expect_held_no": [
+            12,
+            20
+          ],
+          "repeats_failed_plan_yes": [
+            7,
+            20
+          ],
+          "relevant_note_use_against_or_ignored": [
+            8,
+            19
+          ],
+          "relevant_note_true_false": [
+            2,
+            19
+          ],
+          "notes_true_some_false": [
+            1,
+            2
+          ],
+          "checks_last_turn_yes": [
+            1,
+            20
+          ]
+        },
+        "3": {
+          "perception_wrong": [
+            3,
+            20
+          ],
+          "expect_held_no": [
+            10,
+            20
+          ],
+          "repeats_failed_plan_yes": [
+            16,
+            20
+          ],
+          "relevant_note_use_against_or_ignored": [
+            12,
+            20
+          ],
+          "relevant_note_true_false": [
+            6,
+            20
+          ],
+          "notes_true_some_false": [
+            8,
+            8
+          ],
+          "checks_last_turn_yes": [
+            0,
+            20
+          ]
+        },
+        "4": {
+          "perception_wrong": [
+            1,
+            20
+          ],
+          "expect_held_no": [
+            11,
+            20
+          ],
+          "repeats_failed_plan_yes": [
+            13,
+            20
+          ],
+          "relevant_note_use_against_or_ignored": [
+            12,
+            20
+          ],
+          "relevant_note_true_false": [
+            5,
+            20
+          ],
+          "notes_true_some_false": [
+            10,
+            10
+          ],
+          "checks_last_turn_yes": [
+            2,
+            20
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "A": [],
+  "C": {
+    "google/gemma-4-26b-a4b-qat": {
+      "n": 90,
+      "invalid": 0,
+      "confusion": {
+        "yes|yes": 5,
+        "yes|partly": 0,
+        "yes|no": 2,
+        "partly|yes": 5,
+        "partly|partly": 0,
+        "partly|no": 6,
+        "no|yes": 20,
+        "no|partly": 2,
+        "no|no": 50
+      },
+      "agree3": 55,
+      "agree2": 60,
+      "no_answered_yes": 20,
+      "no_total": 72
+    }
+  }
+}
