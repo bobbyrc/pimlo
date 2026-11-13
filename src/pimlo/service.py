@@ -384,7 +384,7 @@ def main(argv: list[str] | None = None, ready: Callable[[Service, object], None]
         except (OSError, ValueError, TypeError):
             log.exception("models_json_ignored")
 
-    emu, brain, fast_loop = botmod.build_parts(s, args.no_laya, integration_dir=integration_dir)
+    emu, brain, fast_loop = botmod.build_parts(s, args.no_laya, integration_dir=integration_dir, run_dir=run_dir)
     probe = load_probe(botmod._integration_dir(s, integration_dir))
     bus = FrameBus(run_dir / "frame.bin", create=True)
     abus = AudioBus(run_dir / "audio.bin", create=True, rate=int(emu.audio_rate))

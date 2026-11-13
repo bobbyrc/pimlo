@@ -83,6 +83,8 @@ game facts). Nothing game-specific reaches the model; `tests/test_no_game_knowle
 | Module | Role |
 |---|---|
 | `emulator.py`, `platform.py` | stable-retro adapter (read-only memory, snapshot/restore); the loaded core's buttons, fps, screen size, readable memory and timings |
+| `emulator_service.py`, `libretro/` | the emulator service (run setting `emulator_service`, off): a libretro core in a supervised worker process, restarted and resumed if it dies or hangs; `ServiceEmulator` has `RetroEmulator`'s interface; `emulator.CORES` says which core runs each console |
+| `mcp_emulator.py` | MCP server over the emulator service, so other agents can play (optional extra `mcp`) |
 | `runtime.py`, `buttons.py` | `GameLoop`: the only code touching the emulator, on its own thread (press queue, repeats, press outcomes); `Press` validation |
 | `screen.py`, `screens.py`, `memory.py`, `motion.py` | gridded screenshot and changed check; screen fingerprints; RAM diff; view movement |
 | `notebook.py`, `affordances.py`, `stuck.py` | the bot's notebook; per-screen action memory; stuck detection |
@@ -127,6 +129,7 @@ uv run pytest -q                 # offline suite (~3 min)
 uv run pytest -m rom             # needs the ROM
 uv run pytest -m laya            # needs the Laya CoreML bundle
 uv run pytest -m aspen           # needs LM Studio on aspen and the API key
+uv run --extra mcp pytest tests/test_mcp_emulator.py   # MCP round trip (skipped without the extra)
 ```
 
 `tests/test_streamer.py::test_killed_ffmpeg_is_restarted`,
@@ -143,6 +146,7 @@ uv run python -m pimlo.streamer --run-dir D --out out.flv --encoder libx264 --se
 uv run python -m pimlo.probe                                     # speed/latency measurements
 uv run python -m pimlo.replay <run_dir> --turn N                 # what pimlo saw, thought and did
 uv run python -m pimlo.benchmark report RUN_DIR...               # compare runs side by side
+uv sync --extra mcp && uv run --extra mcp python -m pimlo.mcp_emulator --roms DIR --saves DIR   # let another agent play
 ```
 
 Service flags: `--minutes N`, `--fast` (faster than real time), `--no-laya`, `--no-stream`,

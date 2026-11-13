@@ -44,6 +44,41 @@ MEMORY_MAPS: dict[str, tuple[tuple[int, int], ...]] = {
     "GbColor": ((0xC000, 0x2000), (0xFF80, 0x7F)),
 }
 
+# Which libretro core runs each stable-retro system under the emulator service (pimlo.emulator_service), as
+# data like MEMORY_MAPS; nothing here reaches a model. core: the core's file name without extension, as
+# stable-retro's build names it (stable_retro/cores/). buttons: the button name for each libretro joypad id
+# (index = id; None = not offered), stable-retro's names so a run keeps its button names when it switches.
+# options: core options answered at load; for stable-retro's own builds these are the values stable-retro
+# answers from its built-in table (emulator.cpp s_envVariables), without which Genesis Plus GX crashes on load.
+# screen: (width, height) where stable-retro overrides the size the core reports (emulator.cpp fixScreenSize).
+# ram_base: where system RAM is mapped when the core publishes no memory map (stable-retro's "rambase", else 0).
+# Not listed, so not run by the service yet: Atari2600 and Saturn, whose frame size stable-retro adjusts in ways
+# the service does not copy.
+_GPGX = {"genesis_plus_gx_bram": "per game", "genesis_plus_gx_render": "single field",
+         "genesis_plus_gx_blargg_ntsc_filter": "disabled"}
+_GB_BUTTONS = ("B", None, "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "A")
+_MD_BUTTONS = ("B", "A", "MODE", "START", "UP", "DOWN", "LEFT", "RIGHT", "C", "Y", "X", "Z")
+CORES: dict[str, dict] = {
+    "GameBoy": {"core": "gambatte_libretro", "buttons": _GB_BUTTONS, "ram_base": 0xC000},
+    "GbColor": {"core": "gambatte_libretro", "buttons": _GB_BUTTONS, "ram_base": 0xC000},
+    "Genesis": {"core": "genesis_plus_gx_libretro", "buttons": _MD_BUTTONS, "options": _GPGX,
+                "screen": (320, 224), "ram_base": 0xFF0000},
+    "SCD": {"core": "genesis_plus_gx_libretro", "buttons": _MD_BUTTONS, "options": _GPGX, "screen": (320, 224)},
+    "Sms": {"core": "genesis_plus_gx_libretro", "buttons": ("B", None, None, "PAUSE", "UP", "DOWN", "LEFT", "RIGHT", "A"),
+            "options": _GPGX, "screen": (256, 192), "ram_base": 0xC000},
+    "GameGear": {"core": "genesis_plus_gx_libretro", "buttons": ("B", None, None, "START", "UP", "DOWN", "LEFT", "RIGHT", "A"),
+                 "options": _GPGX, "screen": (160, 144), "ram_base": 0xC000},
+    "32x": {"core": "picodrive_libretro", "buttons": _MD_BUTTONS},
+    "Nes": {"core": "fceumm_libretro", "buttons": ("B", None, "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "A")},
+    "Snes": {"core": "snes9x_libretro", "buttons": ("B", "Y", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "A", "X", "L", "R"),
+             "ram_base": 0x7E0000},
+    "GbAdvance": {"core": "mgba_libretro", "buttons": ("B", None, "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "A", None, "L", "R")},
+    "PCEngine": {"core": "mednafen_pce_fast_libretro", "screen": (256, 242), "ram_base": 0xF80000,
+                 "buttons": ("II", "III", "SELECT", "RUN", "UP", "DOWN", "LEFT", "RIGHT", "I", "IV", "V", "VI")},
+    "NintendoDs": {"core": "melonds_libretro", "buttons": ("B", "Y", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT",
+                                                           "A", "X", "L", "R", "L2", "R2", "L3", "R3")},
+}
+
 
 class RetroEmulator:
     def __init__(self, game: str, integration_dir: Path, rom_path: Path, work_dir: Path):

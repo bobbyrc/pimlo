@@ -2493,3 +2493,33 @@ def test_screen_now_off_never_passes_previous_now(tmp_path):
     stop_join(bot, t)
     assert [i.previous_now for i in brain.inputs[:3]] == ["", "", ""]
 
+
+def _parts_settings(tmp_path):
+    return SimpleNamespace(game="G", rom_path=tmp_path / "rom", data_dir=tmp_path, planner_url="u", slow_model="m",
+                           bonsai_server_api_key=None, planner_timeout_s=1.0, laya_bundle=None)
+
+
+def test_build_parts_runs_the_core_in_a_service_only_when_the_run_setting_is_on(tmp_path, monkeypatch):
+    from pimlo import bot as bot_module, emulator, emulator_service, planner_client, slow_brain
+    monkeypatch.setattr(emulator, "RetroEmulator", lambda *a, **k: ("retro", a, k))
+    monkeypatch.setattr(emulator_service, "ServiceEmulator", lambda *a, **k: ("service", a, k))
+    monkeypatch.setattr(planner_client, "PlannerClient", lambda *a, **k: None)
+    monkeypatch.setattr(slow_brain, "SlowBrain", lambda client, s: "brain")
+    s, run = _parts_settings(tmp_path), tmp_path / "run"
+    run.mkdir()
+    emu, brain, fast = bot_module.build_parts(s, True, integration_dir=tmp_path, run_dir=run)
+    assert emu[0] == "retro" and brain == "brain" and fast is None  # setting absent: defaults
+    run_settings.save(run, "emulator_service", True)
+    emu, _, _ = bot_module.build_parts(s, True, integration_dir=tmp_path, run_dir=run)
+    assert emu[0] == "service" and emu[2]["save_ram_path"] == run / "battery.srm"
+    assert bot_module.build_parts(s, True, integration_dir=tmp_path)[0][0] == "retro"  # no run dir given
+
+
+def test_emulator_restart_is_logged_as_an_event(tmp_path):
+    emu = FakeEmu()
+    emu.on_restart = None  # the attribute a ServiceEmulator has; the bot sets it
+    Bot(emu, FakeBrain(), None, tmp_path, realtime=False)
+    emu.on_restart(reason="died", pid=1, restart_s=0.1, resumed_frame=600)
+    [ev] = [e for e in events(tmp_path) if e["kind"] == "emulator_restart"]
+    assert {k: v for k, v in ev.items() if k not in ("t", "kind")} == {
+        "reason": "died", "pid": 1, "restart_s": 0.1, "resumed_frame": 600}

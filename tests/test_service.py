@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from pimlo import admin, bot as botmod
-from pimlo import prompts, service
+from pimlo import prompts, run_settings, service
 from pimlo import runs
 from pimlo.emulator import rom_extensions
 from pimlo.runs import RunStore, list_games
@@ -51,7 +51,7 @@ class FakeEmu:
 
 def _run(tmp_path, monkeypatch, argv):
     monkeypatch.setattr(service, "load_settings", lambda: Settings(data_dir=tmp_path))
-    monkeypatch.setattr(botmod, "build_parts", lambda s, no_laya, integration_dir=None: (FakeEmu(), SlowBrain(None, s), None))
+    monkeypatch.setattr(botmod, "build_parts", lambda s, no_laya, integration_dir=None, run_dir=None: (FakeEmu(), SlowBrain(None, s), None))
     monkeypatch.setattr(SlowBrain, "take_turn",
                         lambda self, inp, esc: SlowDecision("t", [], [], [], [], "m", 0.0, None, None))
     out = {}
@@ -208,9 +208,26 @@ def _runs_env(tmp_path, monkeypatch):
         (root / gid / "rom.sha").write_text(sha)
     monkeypatch.setattr(service, "_games", lambda s: list_games(s.rom_path.parent, [root]))
     monkeypatch.setattr(service, "load_settings", lambda: Settings(data_dir=tmp_path, game="Foo-GameBoy", rom_path=tmp_path / "roms" / "a.gb"))
-    monkeypatch.setattr(botmod, "build_parts", lambda s, no_laya, integration_dir=None: (FakeEmu(), SlowBrain(None, s), None))
+    monkeypatch.setattr(botmod, "build_parts", lambda s, no_laya, integration_dir=None, run_dir=None: (FakeEmu(), SlowBrain(None, s), None))
     monkeypatch.setattr(SlowBrain, "take_turn",
                         lambda self, inp, esc: SlowDecision("t", [], [], [], [], "m", 0.0, None, None))
+
+
+def test_service_passes_its_run_dir_to_build_parts(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "load_settings", lambda: Settings(data_dir=tmp_path))
+    run = tmp_path / "run"
+    run.mkdir()
+    run_settings.save(run, "emulator_service", True)
+    seen = {}
+
+    def build_parts(s, no_laya, integration_dir=None, run_dir=None):
+        seen["run_dir"] = run_dir
+        return FakeEmu(), SlowBrain(None, s), None
+    monkeypatch.setattr(botmod, "build_parts", build_parts)
+    monkeypatch.setattr(SlowBrain, "take_turn",
+                        lambda self, inp, esc: SlowDecision("t", [], [], [], [], "m", 0.0, None, None))
+    service.main(["--minutes", str(1 / 60), "--no-laya", "--no-stream", "--port", "0", "--run-dir", str(run)])
+    assert seen["run_dir"] == run
 
 
 def _main_runs(tmp_path, ready=None):
@@ -400,7 +417,7 @@ def test_service_passes_progress_probe_to_bot(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "load_settings", lambda: settings)
     monkeypatch.setattr(service, "load_probe", fake_load_probe)
     monkeypatch.setattr(botmod, "find_game", lambda game_id, roms_dir: SimpleNamespace(integration_dir=tmp_path / "integ"))
-    monkeypatch.setattr(botmod, "build_parts", lambda s, no_laya, integration_dir=None: (FakeEmu(), SlowBrain(None, s), None))
+    monkeypatch.setattr(botmod, "build_parts", lambda s, no_laya, integration_dir=None, run_dir=None: (FakeEmu(), SlowBrain(None, s), None))
     monkeypatch.setattr(botmod, "Bot", RecordingBot)
     with pytest.raises(_StopAfterBot):
         service.main(["--no-laya", "--no-stream", "--port", "0", "--run-dir", str(tmp_path / "run")])
@@ -492,16 +509,16 @@ def test_unknown_prompt_id_raises_and_logs_nothing(tmp_path):
 
 def test_run_settings_default_in_status_and_flip_is_saved_and_logged(tmp_path):
     svc = _prompt_svc(tmp_path)
-    assert svc.status()["settings"] == {"memory_diffs": True, "affordances": True, "goal_staleness": True, "repeat_presses": True, "movement_summary": False, "press_outcomes": False, "button_labels_note": False, "show_removed": False, "halve_keeps_start": False, "facts_location": False, "facts_player_marker": False, "facts_entities": False, "facts_counters": False, "facts_dwell": False, "facts_names": False, "thinking": False, "before_after": False, "reflect": False, "thinking_escalated": False, "press_cap": False, "press_locations": False, "fixed_region": False, "screen_now": False}
-    assert svc.set_run_setting("memory_diffs", False) == {"memory_diffs": False, "affordances": True, "goal_staleness": True, "repeat_presses": True, "movement_summary": False, "press_outcomes": False, "button_labels_note": False, "show_removed": False, "halve_keeps_start": False, "facts_location": False, "facts_player_marker": False, "facts_entities": False, "facts_counters": False, "facts_dwell": False, "facts_names": False, "thinking": False, "before_after": False, "reflect": False, "thinking_escalated": False, "press_cap": False, "press_locations": False, "fixed_region": False, "screen_now": False}
+    assert svc.status()["settings"] == {"memory_diffs": True, "affordances": True, "goal_staleness": True, "repeat_presses": True, "movement_summary": False, "press_outcomes": False, "button_labels_note": False, "show_removed": False, "halve_keeps_start": False, "facts_location": False, "facts_player_marker": False, "facts_entities": False, "facts_counters": False, "facts_dwell": False, "facts_names": False, "thinking": False, "before_after": False, "reflect": False, "thinking_escalated": False, "press_cap": False, "press_locations": False, "fixed_region": False, "screen_now": False, "emulator_service": False}
+    assert svc.set_run_setting("memory_diffs", False) == {"memory_diffs": False, "affordances": True, "goal_staleness": True, "repeat_presses": True, "movement_summary": False, "press_outcomes": False, "button_labels_note": False, "show_removed": False, "halve_keeps_start": False, "facts_location": False, "facts_player_marker": False, "facts_entities": False, "facts_counters": False, "facts_dwell": False, "facts_names": False, "thinking": False, "before_after": False, "reflect": False, "thinking_escalated": False, "press_cap": False, "press_locations": False, "fixed_region": False, "screen_now": False, "emulator_service": False}
     assert svc.status()["settings"]["memory_diffs"] is False
-    assert json.loads((tmp_path / "settings.json").read_text()) == {"memory_diffs": False, "affordances": True, "goal_staleness": True, "repeat_presses": True, "movement_summary": False, "press_outcomes": False, "button_labels_note": False, "show_removed": False, "halve_keeps_start": False, "facts_location": False, "facts_player_marker": False, "facts_entities": False, "facts_counters": False, "facts_dwell": False, "facts_names": False, "thinking": False, "before_after": False, "reflect": False, "thinking_escalated": False, "press_cap": False, "press_locations": False, "fixed_region": False, "screen_now": False}
+    assert json.loads((tmp_path / "settings.json").read_text()) == {"memory_diffs": False, "affordances": True, "goal_staleness": True, "repeat_presses": True, "movement_summary": False, "press_outcomes": False, "button_labels_note": False, "show_removed": False, "halve_keeps_start": False, "facts_location": False, "facts_player_marker": False, "facts_entities": False, "facts_counters": False, "facts_dwell": False, "facts_names": False, "thinking": False, "before_after": False, "reflect": False, "thinking_escalated": False, "press_cap": False, "press_locations": False, "fixed_region": False, "screen_now": False, "emulator_service": False}
     assert _prompt_events(tmp_path) == [{"t": 1.0, "kind": "setting", "name": "memory_diffs", "value": False}]
 
 
 def test_affordances_setting_flip_is_saved_and_logged(tmp_path):
     svc = _prompt_svc(tmp_path)
-    assert svc.set_run_setting("affordances", False) == {"memory_diffs": True, "affordances": False, "goal_staleness": True, "repeat_presses": True, "movement_summary": False, "press_outcomes": False, "button_labels_note": False, "show_removed": False, "halve_keeps_start": False, "facts_location": False, "facts_player_marker": False, "facts_entities": False, "facts_counters": False, "facts_dwell": False, "facts_names": False, "thinking": False, "before_after": False, "reflect": False, "thinking_escalated": False, "press_cap": False, "press_locations": False, "fixed_region": False, "screen_now": False}
+    assert svc.set_run_setting("affordances", False) == {"memory_diffs": True, "affordances": False, "goal_staleness": True, "repeat_presses": True, "movement_summary": False, "press_outcomes": False, "button_labels_note": False, "show_removed": False, "halve_keeps_start": False, "facts_location": False, "facts_player_marker": False, "facts_entities": False, "facts_counters": False, "facts_dwell": False, "facts_names": False, "thinking": False, "before_after": False, "reflect": False, "thinking_escalated": False, "press_cap": False, "press_locations": False, "fixed_region": False, "screen_now": False, "emulator_service": False}
     assert svc.status()["settings"]["affordances"] is False
     assert _prompt_events(tmp_path) == [{"t": 1.0, "kind": "setting", "name": "affordances", "value": False}]
 
@@ -523,7 +540,7 @@ from pimlo import lmstudio  # noqa: E402
 def _main_with_models(tmp_path, monkeypatch, stub_url):
     monkeypatch.setattr(service, "load_settings",
                         lambda: Settings(data_dir=tmp_path, planner_url=stub_url, slow_model="a", escalation_model="b"))
-    monkeypatch.setattr(botmod, "build_parts", lambda s, no_laya, integration_dir=None: (FakeEmu(), SlowBrain(None, s), None))
+    monkeypatch.setattr(botmod, "build_parts", lambda s, no_laya, integration_dir=None, run_dir=None: (FakeEmu(), SlowBrain(None, s), None))
     monkeypatch.setattr(SlowBrain, "take_turn",
                         lambda self, inp, esc: SlowDecision("t", [], [], [], [], "m", 0.0, None, None))
     service.main(["--minutes", str(2 / 60), "--no-laya", "--no-stream", "--port", "0",

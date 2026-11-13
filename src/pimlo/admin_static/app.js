@@ -1203,6 +1203,8 @@
       helper: "A turn holds at most 3 presses instead of 12 (schema and brief)." },
     { name: "button_labels_note", group: "controls", label: "Button names are labels", def: false, review: true,
       helper: "The brief says button names are only labels, so each button should be tested." },
+    { name: "emulator_service", group: "controls", label: "Emulator service", def: false, review: true,
+      helper: "The emulator core runs in its own process, restarted and resumed if it crashes or hangs. Applies on the next restart." },
     { name: "show_removed", group: "notebook", label: "Recently removed entries", def: false,
       helper: "Under the notebook: the last 5 entries that left it, how and when." },
     { name: "halve_keeps_start", group: "notebook", label: "Halving keeps 2 votes", def: false,

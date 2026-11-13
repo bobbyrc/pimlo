@@ -12,7 +12,7 @@ DEFAULT = {"memory_diffs": True, "affordances": True, "goal_staleness": True,
            "facts_location": False, "facts_player_marker": False, "facts_entities": False,
            "facts_counters": False, "facts_dwell": False, "facts_names": False, "thinking": False,
            "before_after": False, "reflect": False, "thinking_escalated": False, "press_cap": False,
-           "press_locations": False, "fixed_region": False, "screen_now": False}
+           "press_locations": False, "fixed_region": False, "screen_now": False, "emulator_service": False}
 
 
 def test_no_file_gives_defaults(tmp_path):
