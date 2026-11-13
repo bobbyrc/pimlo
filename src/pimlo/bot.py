@@ -100,6 +100,8 @@ class Bot:
             on_error=lambda msg: self._event_quiet("progress_failed", error=msg), fps=self.platform.fps)
         self.turn_every_s, self.snapshot_every_s = turn_every_s, snapshot_every_s
         self.loop = GameLoop(emu, realtime=realtime, audio_sink=audio_sink)
+        if hasattr(emu, "on_restart"):  # ServiceEmulator: a dead or hung worker was restarted and resumed
+            emu.on_restart = lambda **fields: self._event_quiet("emulator_restart", **fields)
         self.notebook = Notebook(platform=self.platform)
         self.stuck = stuck or StuckFlag()
         self.frame_sink = frame_sink
@@ -832,13 +834,21 @@ def _integration_dir(s, integration_dir: Path | None) -> Path:
     return game.integration_dir
 
 
-def build_parts(s, no_laya: bool, integration_dir: Path | None = None):
-    """Emulator, slow brain and (unless no_laya) fast loop; shared by bot.main and service.main."""
-    from pimlo.emulator import RetroEmulator
+def build_parts(s, no_laya: bool, integration_dir: Path | None = None, run_dir: Path | None = None):
+    """Emulator, slow brain and (unless no_laya) fast loop; shared by bot.main and service.main. With run setting
+    emulator_service on in run_dir, the core runs in its own supervised process (read once here: a flip applies
+    on the next restart)."""
     from pimlo.planner_client import PlannerClient
     from pimlo.slow_brain import SlowBrain
 
-    emu = RetroEmulator(s.game, _integration_dir(s, integration_dir), s.rom_path, s.data_dir / "work")
+    idir = _integration_dir(s, integration_dir)
+    if run_dir is not None and run_settings.load(Path(run_dir))["emulator_service"]:
+        from pimlo.emulator_service import ServiceEmulator
+        # the run's own battery file: loaded at power-on only (owner ruling D3, 2026-11-12)
+        emu = ServiceEmulator(s.game, idir, s.rom_path, s.data_dir / "work", save_ram_path=Path(run_dir) / "battery.srm")
+    else:
+        from pimlo.emulator import RetroEmulator
+        emu = RetroEmulator(s.game, idir, s.rom_path, s.data_dir / "work")
     client = PlannerClient(s.planner_url, s.slow_model, s.bonsai_server_api_key, s.planner_timeout_s)
     fast_loop = None
     if not no_laya:
@@ -860,9 +870,9 @@ def main(argv: list[str] | None = None) -> None:
     from pimlo.config import load_settings
 
     s = load_settings()
-    emu, brain, fast_loop = build_parts(s, args.no_laya, args.integration_dir)
-    probe = load_probe(_integration_dir(s, args.integration_dir))
     run_dir = args.run_dir or s.data_dir / "run"
+    emu, brain, fast_loop = build_parts(s, args.no_laya, args.integration_dir, run_dir=run_dir)
+    probe = load_probe(_integration_dir(s, args.integration_dir))
     bot = Bot(emu, brain, fast_loop, run_dir, realtime=not args.fast,
               progress_probe=probe, spend=Spend(s.data_dir / "spend.json", run_dir.name))
     signal.signal(signal.SIGTERM, signal.default_int_handler)  # like Ctrl-C: run's finally cleans up
