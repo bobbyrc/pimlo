@@ -33,7 +33,10 @@ disagree, the spec wins and this file should be fixed.
    code is a bug to refactor. Prompts say "on an emulator", never a console name.
 4. **Player name is "pimlo".** Don't add rules about other names.
 5. **No rewinds; mistakes stand.** Save states are only for crash recovery and tests, never to undo
-   a bad move. **RAM is read-only.**
+   a bad move. **RAM is read-only.** **Exception, battery files (owner ruling D3, 2026-11-12):** at
+   power-on the emulator service may load the game's own battery save file into cartridge save RAM,
+   the way a real cartridge keeps its save. Never mid-play, never by the model or any MCP tool. The
+   battery file is written atomically on stop, on unload and periodically.
 6. **Allowed generic aids:** stuck flag, grid overlay, screen-changed signal, memory diffs, bot-
    written text routines, RAM monitoring for Laya, the press histogram (recent press counts
    and how long the goal has been held, approved 2026-11-09), screen memory (each turn's
@@ -160,6 +163,7 @@ reply, stuck, paused, resumed_play, command`; every other kind is logged only.
 | admin | `command` (name, args), `command_failed` (name, error), `paused`, `resumed_play`, `run_switch` (from, to), `prompt_edit` (id, action: set\|reset), `setting` (name, value: one per flip of a run switch, and `daily_cap_usd` with a number when the cap changes) |
 | operator chat | `operator`, `reply`, `operator_dropped`, `operator_undeliverable` (text), `operator_expired` (text, shown_turns: the latest instruction stopped being shown) |
 | models | `models_loaded` (models: list of {model, instance_id, context_length, by_pimlo}; loaded: model ids this step loaded; unloaded: instance ids it unloaded; at startup and whenever the set of loaded instances changes), `models_load_failed` (model or null, error) |
+| emulator service | `emulator_restart` (reason: `died`\|`hung`, pid: the worker that died or was killed, restart_s, resumed_frame: the worker frame the restored crash snapshot was taken at, null when it restarted from power-on; only with run setting `emulator_service`, logged only) |
 | budget | `budget_paused` (day, today_usd, run_usd, cap_usd; followed by `paused`), `spend_save_failed` (error) |
 | errors kept going | `history_failed` (error; once per outage), `restore_failed` (file, error), `snapshot_failed`, `progress_failed`, `frame_sink_failed`, `turn_png_failed`, `notebook_load_failed`, `notebook_save_failed`, `operator_save_failed`, `screens_load_failed`, `screens_save_failed`, `affordances_load_failed`, `affordances_save_failed` (error) |
 
@@ -189,8 +193,10 @@ reply, stuck, paused, resumed_play, command`; every other kind is logged only.
 ### Run settings
 
 Per-run switches in `runs/<id>/settings.json`; `run_settings.DEFAULTS` is the authoritative list
-(twenty-three). The admin's Experiment page writes them (`POST /settings`) and every turn reads them, so
-a flip applies from the next turn. Saved values win over defaults; unknown keys (deleted switches
+(twenty-four). The admin's Experiment page writes them (`POST /settings`) and every turn reads them, so
+a flip applies from the next turn (except `emulator_service`,
+read once at start: a flip applies on the next restart).
+Saved values win over defaults; unknown keys (deleted switches
 such as `forced_explore`, `rules_reminder`, `contradiction_marks`, `affordance_untried_first`,
 `facts_money`, `facts_badges`, `facts_party`, `facts_battle`) are dropped on load. A new switch needs
 an entry in DEFAULTS and in `admin_static/app.js` `RUN_SETTINGS` with a `group` and a `def` equal to
@@ -211,6 +217,7 @@ its default.
 | `thinking` | off | reasoning on for both roles; reply limit rises from 1024 to `slow_brain.THINKING_MAX_TOKENS` (4096), because LM Studio counts reasoning tokens against it |
 | `before_after` | off | two images per turn: the screen of the previous finished turn and the current one; closing line `turn_closing_pair`; brief sentence `brief.BEFORE_AFTER_TEXT`; the first turn of a process sends one image |
 | `button_labels_note` | off | the brief says button names are only labels |
+| `emulator_service` | off | the emulator core runs in its own supervised worker process (`emulator_service.ServiceEmulator`; see Emulator service); read once at start, so a flip applies on the next restart |
 | `show_removed` | off | the last 5 entries that left the notebook, newest first, under it (outside the cap); brief sentence `brief.REMOVED_TEXT` |
 | `halve_keeps_start` | off | a stuck halving never lowers an entry below its starting 2 votes |
 | `reflect` | off | every `notebook.REFLECT_EVERY` (50) turns a review turn by the escalation model: all recent turns listed, closing `turn_reflect`, reply schema `slow_brain.reflect_schema` (thought and notebook ops only), no presses; the count resets on restart; brief sentence `brief.REFLECT_TEXT` |
@@ -328,6 +335,44 @@ its default.
   largest blocks (8 or more changed bytes, gaps of at most 2) as ranges, and the 40 most isolated other
   bytes. A scene change on a 320×224 game changed 7,117 bytes and the old list showed only graphics data.
 - **Archived frames** keep every game pixel up to 640×480 (`history.MAX_THUMB_W/H`).
+
+### Emulator service
+
+- **What it is** (`src/pimlo/libretro/`, `emulator_service.py`; run setting `emulator_service`, off;
+  `docs/measurements/2026-11-emulator-service.md`): a libretro core runs in a child worker
+  (`python -I -m pimlo.libretro.worker`), one per emulator, so several can run in one process. Every
+  send and every reply has a deadline (`timeout_s`, 5 s): a dead worker raises `EmulatorDied`, a silent
+  one is killed by PID and raises `EmulatorHung`. `ServiceEmulator` then restarts it, resumes from its
+  crash snapshot (taken every 600 frames; never used to undo a move) with the frame counter carried
+  over, and logs `emulator_restart`; more than 3 restarts in 10 minutes re-raise, so the bot logs
+  `fatal` and the watchdog restarts pimlo. The worker runs in its own session and exits when its
+  parent goes away (it checks every second while idle).
+- **Parity with stable-retro:** the first switch uses stable-retro's own core binaries from the venv
+  (`emulator_service.core_file`), so a stable-retro crash snapshot restores into the service and a
+  running game moves across. Work RAM and screen pixels are identical at every checkpoint on Game Boy
+  and Genesis (`tests/test_emulator_service_parity.py`) because the frontend copies stable-retro: 3
+  warm-up frames, the same environment answers, no `retro_set_controller_port_device`, the screen read
+  at the core's reported size or `CORES` `screen` (stable-retro's fixScreenSize), and RGB565 widened by
+  shifting, without bit replication (white is (248, 252, 248)). Genesis sound right after a restore
+  differs (not asserted; it only feeds the stream).
+- **`CORES`** (`emulator.py`, next to `MEMORY_MAPS`): per stable-retro system, the core file,
+  stable-retro's button names by libretro joypad id (so a run keeps its button names), core options,
+  a screen-size override and the RAM base. A core option is answered only when listed; otherwise the
+  core keeps its own default. Genesis Plus GX reads a NULL value and crashes in `retro_load_game`
+  unless `genesis_plus_gx_bram`, `genesis_plus_gx_render` and `genesis_plus_gx_blargg_ntsc_filter` are
+  answered (stable-retro's built-in table). Atari 2600 and Saturn are not listed: stable-retro resizes
+  their frames in ways the service does not copy.
+- **Wire format** (`libretro/wire.py`): a JSON header plus raw byte blobs, never pickle: the worker
+  runs native core code, so the parent must never unpickle what it sends.
+- **Battery file** (owner ruling D3, see rule 5): a run keeps `runs/<id>/battery.srm`, loaded only at
+  the worker's power-on (start, and a crash restart before the snapshot restore) and written
+  atomically on stop (at process exit, through `atexit`), on unload and at most every 60 s when it
+  changed. A file of the wrong size fails the load and unloads the core.
+- **MCP server** (`python -m pimlo.mcp_emulator --roms DIR [--saves DIR] [--allow-reset]`; optional
+  extra, `uv sync --extra mcp`, pinned to `mcp` 1.x because 2.x renamed its server API): tools
+  `list_games`, `load_game`, `unload_game`, `press`, `screenshot`, `audio_chunk`, `read_memory`,
+  `status`, and `reset` only with `--allow-reset`. No tool writes memory, loads or saves states or
+  rewinds; the server picks the battery file. pimlo itself never calls reset (D3: no reset for now).
 
 ### Turns and presses
 
@@ -519,3 +564,4 @@ its default.
 | Stream overlay (layout, lanes, counter strip, toast) | `src/pimlo/overlay.py`, `docs/measurements/2026-11-team-panel.md`, `docs/measurements/2026-11-stream-redesign.md` |
 | Remote models, cost, daily cap | `src/pimlo/planner_client.py`, `src/pimlo/spend.py`, `<data_dir>/spend.json`, `docs/measurements/2026-11-frontier-fixes.md` |
 | Learning-loop directions tested offline (credit, now slot, scored predictions) | `docs/measurements/2026-11-learning-loop.md`, `docs/measurements/2026-11-learning-aids.md` |
+| Emulator service, core table, MCP server | `src/pimlo/libretro/`, `src/pimlo/emulator_service.py`, `emulator.CORES`, `src/pimlo/mcp_emulator.py`, `docs/measurements/2026-11-emulator-service.md` |
