@@ -204,6 +204,7 @@ class TurnInput:
     operator_new: list[str] = field(default_factory=list)  # operator messages not yet answered, oldest first
     operator_history: list[tuple[str, str]] = field(default_factory=list)  # (who, text), oldest first
     operator_latest: str = ""  # the newest operator message, shown on turns with no new message
+    operator_latest_turns: int = 0  # turns after this one that operator_latest will still be shown
     run_dir: Path | None = None  # where last_prompt.json is written; None = don't write it
     on_presses: Callable[[list[Press], str], None] | None = None  # called once, as soon as the reply's presses are complete, with the presses and the thought parsed so far
     screen_visit: Visit | None = None  # this turn's screen in the run's screen memory; None = no line
@@ -318,7 +319,7 @@ def build_sections(inp: TurnInput, texts: dict[str, str] | None = None, memory_d
     parts = []
     latest = bool(inp.operator_latest) and not inp.operator_new  # shown above; its history entry is dropped
     if latest:
-        parts.append(prompts.fill(texts["turn_operator_latest"], {"message": inp.operator_latest}))
+        parts.append(prompts.fill(texts["turn_operator_latest"], {"message": inp.operator_latest, "turns": str(inp.operator_latest_turns)}))
     if inp.operator_new:
         lines = "\n".join(" ".join(m.split()) for m in inp.operator_new)
         parts.append(prompts.fill(texts["turn_operator_new"], {"messages": lines}))
