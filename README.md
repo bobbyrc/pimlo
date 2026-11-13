@@ -264,8 +264,9 @@ pages; POSTs must also be same-origin JSON. Pages:
   Resume / Take a turn now; Restart stream and Reset emulator in the ⋯ menu (reset is not supported
   yet: see Known issues).
 - **Steer:** operator chat. Each message reaches pimlo on its next turn, which uses the escalation
-  model and must reply; the latest instruction stays at the top of every prompt until you send
-  another. The conversation is shown on stream, stored in `runs/<id>/operator.jsonl`, and undelivered
+  model and must reply; the latest instruction stays at the top of the next 50 prompts, then drops
+  off (a newer message starts a new count). The conversation is shown on stream, stored in
+  `runs/<id>/operator.jsonl`, and undelivered
   messages survive restarts.
 - **Notebook**, **Experiment** (the run switches; AGENTS.md lists them), **Runs**, and under "more":
   **Prompts** (edit any prompt text), **Events**, **Progress**.
