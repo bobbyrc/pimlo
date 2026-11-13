@@ -56,6 +56,8 @@ REGISTRY: tuple[_Spec, ...] = (
           "Earlier operator messages and the bot's replies, oldest first.",
           ("history",),
           "Earlier conversation with your operator (oldest first):\n{history}"),
+    _Spec("turn_now", "Previous screen read", "Shown once, above the notebook, when the screen_now switch is on: the one-line now field of the previous reply.",
+          ("now",), "Your read of the previous screen, before your last presses: {now}"),
     _Spec("turn_notebook", "Notebook section", "Heading above the bot's notebook.",
           ("notebook",), "Your notebook:\n{notebook}"),
     _Spec("turn_removed", "Recently removed", "Shown under the notebook when the show_removed switch is on: the last 5 "

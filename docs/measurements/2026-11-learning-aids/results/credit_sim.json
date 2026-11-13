@@ -1,0 +1,414 @@
+{
+ "constants": {
+  "START": 2,
+  "GAIN": 2,
+  "DRY_STEP": 5,
+  "VOTE_CAP": 20,
+  "CAP_CHARS": 6000,
+  "PROTECTED": 5,
+  "LATER": 50,
+  "BARREN_USES": 10
+ },
+ "runs": {
+  "pokemon-ornith-gemma-fre-20261111-161647": {
+   "recorded": {
+    "barren_sum": 955.5624098124098,
+    "barren_n": 5665,
+    "barren_count_sum": 5422,
+    "entries_sum": 25297,
+    "chars_sum": 3102162,
+    "play_turns": 6093,
+    "events": 11,
+    "kept": 9,
+    "first_events": 7,
+    "first_kept": 6,
+    "ever": 112,
+    "removed": {
+     "credit": 0,
+     "cap": 0,
+     "model": 0,
+     "model_vote": 0
+    },
+    "reused": 0
+   },
+   "P1": {
+    "barren_sum": 0.0,
+    "barren_n": 6030,
+    "barren_count_sum": 0,
+    "entries_sum": 146221,
+    "chars_sum": 15474516,
+    "play_turns": 6093,
+    "events": 2,
+    "kept": 2,
+    "first_events": 2,
+    "first_kept": 2,
+    "ever": 112,
+    "removed": {
+     "credit": 62,
+     "cap": 0,
+     "model": 5,
+     "model_vote": 0
+    },
+    "reused": 0
+   },
+   "P2": {
+    "barren_sum": 424.1493145743146,
+    "barren_n": 5963,
+    "barren_count_sum": 2800,
+    "entries_sum": 28665,
+    "chars_sum": 2543600,
+    "play_turns": 6093,
+    "events": 5,
+    "kept": 5,
+    "first_events": 4,
+    "first_kept": 4,
+    "ever": 112,
+    "removed": {
+     "credit": 11,
+     "cap": 0,
+     "model": 5,
+     "model_vote": 87
+    },
+    "reused": 0
+   },
+   "lost": {
+    "events": 11,
+    "entries": 7,
+    "P1": {
+     "lost": {
+      "credit": 9
+     },
+     "lost_entries": {
+      "credit": 5
+     }
+    },
+    "P2": {
+     "lost": {
+      "credit": 6
+     },
+     "lost_entries": {
+      "credit": 3
+     }
+    }
+   }
+  },
+  "ps2-press-outcomes-2h-be-20261111-041725": {
+   "recorded": {
+    "barren_sum": 2046.213306138306,
+    "barren_n": 9639,
+    "barren_count_sum": 12061,
+    "entries_sum": 60385,
+    "chars_sum": 14631140,
+    "play_turns": 9736,
+    "events": 186,
+    "kept": 149,
+    "first_events": 57,
+    "first_kept": 45,
+    "ever": 288,
+    "removed": {
+     "credit": 0,
+     "cap": 0,
+     "model": 0,
+     "model_vote": 0
+    },
+    "reused": 0
+   },
+   "P1": {
+    "barren_sum": 0.0,
+    "barren_n": 9732,
+    "barren_count_sum": 0,
+    "entries_sum": 186294,
+    "chars_sum": 50528133,
+    "play_turns": 9736,
+    "events": 162,
+    "kept": 157,
+    "first_events": 49,
+    "first_kept": 45,
+    "ever": 288,
+    "removed": {
+     "credit": 103,
+     "cap": 165,
+     "model": 1,
+     "model_vote": 0
+    },
+    "reused": 0
+   },
+   "P2": {
+    "barren_sum": 37.18862044817927,
+    "barren_n": 9732,
+    "barren_count_sum": 442,
+    "entries_sum": 137792,
+    "chars_sum": 39059467,
+    "play_turns": 9736,
+    "events": 154,
+    "kept": 150,
+    "first_events": 43,
+    "first_kept": 41,
+    "ever": 288,
+    "removed": {
+     "credit": 81,
+     "cap": 15,
+     "model": 2,
+     "model_vote": 171
+    },
+    "reused": 0
+   },
+   "lost": {
+    "events": 186,
+    "entries": 57,
+    "P1": {
+     "lost": {
+      "credit": 40,
+      "cap": 14
+     },
+     "lost_entries": {
+      "credit": 9,
+      "cap": 6
+     }
+    },
+    "P2": {
+     "lost": {
+      "credit": 51,
+      "model_vote": 4
+     },
+     "lost_entries": {
+      "credit": 12,
+      "model_vote": 3
+     }
+    }
+   }
+  },
+  "pure-ornith-2h-bench-20261110-201030": {
+   "recorded": {
+    "barren_sum": 435.059527972028,
+    "barren_n": 3669,
+    "barren_count_sum": 4563,
+    "entries_sum": 43770,
+    "chars_sum": 9953382,
+    "play_turns": 3703,
+    "events": 139,
+    "kept": 131,
+    "first_events": 33,
+    "first_kept": 31,
+    "ever": 76,
+    "removed": {
+     "credit": 0,
+     "cap": 0,
+     "model": 0,
+     "model_vote": 0
+    },
+    "reused": 0
+   },
+   "P1": {
+    "barren_sum": 0.0,
+    "barren_n": 3669,
+    "barren_count_sum": 0,
+    "entries_sum": 63825,
+    "chars_sum": 14460190,
+    "play_turns": 3703,
+    "events": 99,
+    "kept": 99,
+    "first_events": 24,
+    "first_kept": 24,
+    "ever": 76,
+    "removed": {
+     "credit": 24,
+     "cap": 31,
+     "model": 0,
+     "model_vote": 0
+    },
+    "reused": 0
+   },
+   "P2": {
+    "barren_sum": 0.0,
+    "barren_n": 3669,
+    "barren_count_sum": 0,
+    "entries_sum": 56407,
+    "chars_sum": 12944236,
+    "play_turns": 3703,
+    "events": 115,
+    "kept": 115,
+    "first_events": 23,
+    "first_kept": 23,
+    "ever": 76,
+    "removed": {
+     "credit": 23,
+     "cap": 8,
+     "model": 0,
+     "model_vote": 24
+    },
+    "reused": 0
+   },
+   "lost": {
+    "events": 141,
+    "entries": 34,
+    "P1": {
+     "lost": {
+      "credit": 53,
+      "cap": 4
+     },
+     "lost_entries": {
+      "credit": 9,
+      "cap": 2
+     }
+    },
+    "P2": {
+     "lost": {
+      "credit": 52,
+      "model_vote": 3,
+      "cap": 2
+     },
+     "lost_entries": {
+      "credit": 9,
+      "model_vote": 1,
+      "cap": 1
+     }
+    }
+   }
+  },
+  "qwen3-8-flash-next-20261112-120814": {
+   "recorded": {
+    "barren_sum": 11.333333333333332,
+    "barren_n": 908,
+    "barren_count_sum": 68,
+    "entries_sum": 8251,
+    "chars_sum": 1319312,
+    "play_turns": 913,
+    "events": 128,
+    "kept": 128,
+    "first_events": 9,
+    "first_kept": 9,
+    "ever": 17,
+    "removed": {
+     "credit": 0,
+     "cap": 0,
+     "model": 0,
+     "model_vote": 0
+    },
+    "reused": 0
+   },
+   "P1": {
+    "barren_sum": 0.0,
+    "barren_n": 908,
+    "barren_count_sum": 0,
+    "entries_sum": 7390,
+    "chars_sum": 1010091,
+    "play_turns": 913,
+    "events": 120,
+    "kept": 120,
+    "first_events": 8,
+    "first_kept": 8,
+    "ever": 17,
+    "removed": {
+     "credit": 1,
+     "cap": 0,
+     "model": 0,
+     "model_vote": 0
+    },
+    "reused": 0
+   },
+   "P2": {
+    "barren_sum": 0.0,
+    "barren_n": 908,
+    "barren_count_sum": 0,
+    "entries_sum": 7390,
+    "chars_sum": 1010130,
+    "play_turns": 913,
+    "events": 120,
+    "kept": 120,
+    "first_events": 8,
+    "first_kept": 8,
+    "ever": 17,
+    "removed": {
+     "credit": 1,
+     "cap": 0,
+     "model": 0,
+     "model_vote": 0
+    },
+    "reused": 0
+   },
+   "lost": {
+    "events": 132,
+    "entries": 10,
+    "P1": {
+     "lost": {
+      "credit": 8
+     },
+     "lost_entries": {
+      "credit": 1
+     }
+    },
+    "P2": {
+     "lost": {
+      "credit": 8
+     },
+     "lost_entries": {
+      "credit": 1
+     }
+    }
+   }
+  }
+ },
+ "pooled": {
+  "recorded": {
+   "removed": {
+    "credit": 0,
+    "cap": 0,
+    "model": 0,
+    "model_vote": 0
+   },
+   "barren_sum": 3448.1685772560772,
+   "barren_n": 19881,
+   "barren_count_sum": 22114,
+   "entries_sum": 137703,
+   "chars_sum": 29005996,
+   "play_turns": 20445,
+   "events": 464,
+   "kept": 417,
+   "first_events": 106,
+   "first_kept": 91,
+   "ever": 493,
+   "reused": 0
+  },
+  "P1": {
+   "removed": {
+    "credit": 190,
+    "cap": 196,
+    "model": 6,
+    "model_vote": 0
+   },
+   "barren_sum": 0.0,
+   "barren_n": 20339,
+   "barren_count_sum": 0,
+   "entries_sum": 403730,
+   "chars_sum": 81472930,
+   "play_turns": 20445,
+   "events": 383,
+   "kept": 378,
+   "first_events": 83,
+   "first_kept": 79,
+   "ever": 493,
+   "reused": 0
+  },
+  "P2": {
+   "removed": {
+    "credit": 116,
+    "cap": 23,
+    "model": 7,
+    "model_vote": 282
+   },
+   "barren_sum": 461.33793502249387,
+   "barren_n": 20272,
+   "barren_count_sum": 3242,
+   "entries_sum": 230254,
+   "chars_sum": 55557433,
+   "play_turns": 20445,
+   "events": 394,
+   "kept": 390,
+   "first_events": 78,
+   "first_kept": 76,
+   "ever": 493,
+   "reused": 0
+  }
+ }
+}

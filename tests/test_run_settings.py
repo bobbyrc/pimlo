@@ -12,7 +12,7 @@ DEFAULT = {"memory_diffs": True, "affordances": True, "goal_staleness": True,
            "facts_location": False, "facts_player_marker": False, "facts_entities": False,
            "facts_counters": False, "facts_dwell": False, "facts_names": False, "thinking": False,
            "before_after": False, "reflect": False, "thinking_escalated": False, "press_cap": False,
-           "press_locations": False, "fixed_region": False}
+           "press_locations": False, "fixed_region": False, "screen_now": False}
 
 
 def test_no_file_gives_defaults(tmp_path):
@@ -163,3 +163,11 @@ def test_input_effects_switches_default_off_and_round_trip(tmp_path):
         assert save(tmp_path, key, True) == {**DEFAULT, key: True}
         assert load(tmp_path) == {**DEFAULT, key: True}
         assert save(tmp_path, key, False) == DEFAULT
+
+
+def test_screen_now_defaults_off_and_round_trips(tmp_path):
+    assert load(None)["screen_now"] is False
+    assert save(tmp_path, "screen_now", True) == {**DEFAULT, "screen_now": True}
+    assert load(tmp_path) == {**DEFAULT, "screen_now": True}
+    assert save(tmp_path, "screen_now", False) == DEFAULT
+

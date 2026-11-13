@@ -94,6 +94,7 @@ class Bot:
         self._turn_frame = None  # the frame a running turn's prompt was built from, for the archive
         self._seen_frame = None  # the frame of the last turn that finished; the next turn shows it first (run setting before_after)
         self._fixed_ref = None  # the screen at the last turn start, for fixed_region (run setting fixed_region)
+        self._screen_now_text = ""  # the last reply's now field, shown on the next turn only (run setting screen_now)
         self.progress = ProgressCollector(
             self.run_dir, progress_probe,
             on_error=lambda msg: self._event_quiet("progress_failed", error=msg), fps=self.platform.fps)
@@ -661,6 +662,8 @@ class Bot:
         spot = self.progress.spot  # game facts (owner ruling 2026-11-10): shown only, never fed to the stuck flag or action memory
         if spot is not None:
             self.dwell.add(t, *spot)
+        previous_now = self._screen_now_text if run_settings.load(self.run_dir)["screen_now"] else ""
+        self._screen_now_text = ""  # shown once
         inp = TurnInput(
             obs=obs,
             platform=self.platform,
@@ -692,6 +695,7 @@ class Bot:
             dwell=self.dwell.summary() if spot is not None else None,
             previous_frame=self._seen_frame,
             reflect=reflect,
+            previous_now=previous_now,
         )
         self._last_turn_sig, self._prev_turn_memory = self._last_sig, memory
         self._recent.append(memory)
@@ -746,6 +750,7 @@ class Bot:
             return
         self._fails = 0
         self._retry_at = 0.0
+        self._screen_now_text = getattr(d, "now", "")  # shown on the next turn only
         self._archive_turn(d)
         if self._turn_reflect:  # a review turn never presses, whatever its reply held
             d.presses = []

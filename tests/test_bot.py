@@ -2460,3 +2460,36 @@ def test_fixed_region_is_fed_once_per_turn_from_the_settled_screens(tmp_path):
     _finish_turn_on(bot, screens[3])  # the third comparison counts in this turn's input
     assert bot.fixed_region.region() == (3, ((4, 3, 4, 3),))
     assert brain.inputs[-1].fixed_region == (3, ((4, 3, 4, 3),))
+
+
+class NowBrain(RecordingBrain):
+    """Each turn's reply carries the next string of nows as its now field ("" when the list runs out)."""
+
+    def __init__(self, nows):
+        super().__init__()
+        self.nows = list(nows)
+
+    def take_turn(self, inp, escalate):
+        d = super().take_turn(inp, escalate)
+        d.now = self.nows.pop(0) if self.nows else ""
+        return d
+
+
+def test_screen_now_is_shown_once_on_the_next_turn(tmp_path):
+    run_settings.save(tmp_path, "screen_now", True)
+    brain = NowBrain(["a box at top", ""])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 3)
+    stop_join(bot, t)
+    assert [i.previous_now for i in brain.inputs[:3]] == ["", "a box at top", ""]
+
+
+def test_screen_now_off_never_passes_previous_now(tmp_path):
+    brain = NowBrain(["a box at top", "another"])
+    bot = Bot(FakeEmu(), brain, None, tmp_path, realtime=False)
+    t = run_bg(bot)
+    wait_until(lambda: len(getattr(brain, "inputs", [])) >= 3)
+    stop_join(bot, t)
+    assert [i.previous_now for i in brain.inputs[:3]] == ["", "", ""]
+
