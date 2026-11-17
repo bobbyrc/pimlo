@@ -1,6 +1,7 @@
 # Self-improvement loop for the harness (proposal, 2026-11-17)
 
-Status: **design gate**, waiting on the owner. No product code yet.
+Status: **approved 2026-11-17** with all five recommended choices; revised the same day so the
+onett orchestrator only opens a round task (it has no shell), and the task agent does the work.
 
 Goal (owner): "pimlo in Onett [should] be on a self-improvement loop where it consistently tries to
 improve the harness around the model to help the model play the game better."
@@ -17,11 +18,12 @@ A small queue runner on apple (`python -m pimlo.benchmark serve`, kept alive by 
 LaunchAgent) runs one comparison at a time: the current defaults against the defaults plus one
 run setting switched on, as pairs of 300-turn bot runs from fixed save states, two runs at once on
 aspen's Ornith while the live bot is paused. It writes one `result.json` per comparison with a
-verdict computed by a fixed, pre-registered rule. The onett orchestrator, fired every two hours by
-a trigger the owner creates, reads the results, records them in `docs/measurements/loop-log.md`,
-turns a win into a default (and a rule 6 line), deletes a loser's code, and when the queue is
-empty builds the next candidate as a default-off run setting whose PR also adds the job file that
-asks the runner to bench it. The first nine comparisons need no new code: they bench the aids that
+verdict computed by a fixed, pre-registered rule. Every two hours a trigger the owner creates has
+the onett orchestrator open one "pimlo self-improvement round" task (unless one is still open);
+that task's agent reads the results, records them in `docs/measurements/loop-log.md`, turns a win
+into a default (and a rule 6 line), deletes a loser's code, and when no job is pending builds the
+next candidate as a default-off run setting whose PR also adds the job file that
+asks the runner to bench it. The first eleven comparisons need no new code: they bench the aids that
 already exist and are switched off.
 
 ## 1. The benchmark
@@ -214,35 +216,55 @@ never reaches it on its own. *Alternative:* wins reach the live run only when th
 
 ## 3. The loop
 
-**Who picks the next hypothesis:** the onett orchestrator, on a schedule trigger every 2 hours
-(below). Not an onett goal: a goal is one objective with a turn budget, while this is open-ended
-and mostly waiting on benches; a schedule wakes up, does one round of bookkeeping, and stops. Not a
-pimlo-side runner: picking and building a change is coding-agent work, which is what onett is for.
+**Who picks the next hypothesis:** a coding agent in an onett task, started by the onett
+orchestrator on a schedule trigger every 2 hours (below). Not an onett goal: a goal is one
+objective with a turn budget, while this is open-ended and mostly waiting on benches; a schedule
+wakes up, does one round, and stops. Not a pimlo-side runner: picking and building a change is
+coding-agent work, which is what onett is for.
+
+**The orchestrator only opens the round.** Its one pre-approved tool is the `onett` CLI (no
+shell, no `uv`), so each firing does exactly two things:
+
+1. `onett task list --project pimlo --status queued,running,review,awaiting_approval,blocked`:
+   if any listed task is titled "pimlo self-improvement round", the previous round (or its PR) is
+   still open: stop. A blocked round therefore holds the loop until the owner looks at it.
+2. Otherwise `onett task create --project pimlo --kind improve --title "pimlo self-improvement
+   round" --body '…'` with the round's steps (the body is in section 5), and stop.
 
 **One candidate in flight, plus one queued.** The bench is the bottleneck (one comparison at a
 time). One queued job keeps the bench busy while the next candidate is built; more would pile up
-default-off code that may be deleted.
+default-off code that may be deleted. The rule needs no counter of its own: only one round task
+exists at a time (step 1 above), and a round builds only when no job is pending (a comparison may
+be running: that is the one in flight, and the new candidate becomes the one queued).
 
-**A round** (each trigger firing, in order, stopping after the first step that starts work):
+**The round task** (an onett task agent in a worktree of onett's pimlo clone, so the bench folder
+is found from `HOME` through pimlo's data dir, `~/.local/share/pimlo/bench/`, never from the
+repo). It runs `uv run python -m pimlo.benchmark status --json` and then does exactly one of the
+following, in one PR:
 
-1. **Record finished results.** For each `result.json` not yet in the loop log, one onett task:
-   copy it to `docs/measurements/loop/<id>.json`, add a row to `docs/measurements/loop-log.md`,
-   delete the job file, and by verdict:
+1. **Record finished results.** For each finished comparison whose id is not in the loop log:
+   copy its `result.json` to `docs/measurements/loop/<id>.json`, add a row to
+   `docs/measurements/loop-log.md`, delete the job file, and by verdict:
    - **win:** flip the default in `run_settings.DEFAULTS` and the `def` in `admin_static/app.js`,
      update the AGENTS.md run-settings row, append to rule 6 "`<setting>` (on by default under the
      owner's standing mandate, 2026-11-17; bench `<id>`: new screens +X% over 12 pairs, p=…,
      held-out +Y)", and add the setting to `bench/adopted.json`;
-   - **loss, inconclusive, incomplete, refused:** remove the switch and its code, add the name to
-     the dropped-keys list, and log the commit where the code lived so it can be revived.
-2. **Queue.** If nothing is queued or running, and a candidate PR merged since the last round, it
-   is already queued by its job file; nothing to do.
-3. **Build.** If no comparison is running or queued and no candidate PR is open: pick the next idea
-   (the loop log's "Ideas" list first, then a new one from reading recent trial folders: what the
-   model got wrong, where it looped), check the log that the same idea did not already lose, and
-   open one onett task that adds it behind a new run setting (default off, with a test, no AGENTS.md edit) and
-   adds `bench/jobs/<id>.json` naming the setting and a one-line hypothesis.
-4. **Daily line.** On the first round after 08:00, the recording PR (or a log-only PR) adds
-   `YYYY-MM-DD: tried N, won W, lost L, inconclusive I, refused R; running …; now on by default: …`.
+   - **loss, inconclusive, incomplete, refused:** for a new candidate, remove the switch and its
+     code, add the name to the dropped-keys list, and log the commit where the code lived so it
+     can be revived; for an existing aid (`benchmark.EXISTING_AIDS`), leave the switch as it is,
+     off.
+2. **Build the next candidate**, only if there was nothing to record and no job is pending: pick
+   the next idea (the loop log's "Ideas" list first, then a new one from reading recent
+   tuning-state trial folders: what the model got wrong, where it looped), check the log that the
+   same idea was not already tried, and add it behind a new boolean run setting (default off, with
+   a test and an admin entry, no AGENTS.md edit) plus `bench/jobs/<id>.json` naming the setting and
+   a one-line hypothesis. When this PR merges, the runner picks the job up from `origin/main`.
+3. **Nothing to do** (a comparison running and a job pending, or the bench not reachable): end
+   with no change and no PR.
+
+**Daily line.** The first PR of a New York day (by the loop log's last daily line) also adds
+`YYYY-MM-DD: tried N, won W, lost L, inconclusive I, refused R; running …; now on by default: …`.
+A day with no PR has no line; the "Now" block and `benchmark status` still show the state.
 
 **Why jobs travel in the repo:** the candidate's own PR carries its job file, so the request to
 bench it is reviewed with the code, merged with it, and pinned to a commit, and the runner needs
@@ -270,7 +292,9 @@ to review), `screen_now` (already lost). For these existing aids, a loss leaves 
   against its parent and refuses the job (verdict `refused`) when it touches a protected path:
   `src/pimlo/games/`, `src/pimlo/model_profiles/`, `tests/test_no_game_knowledge.py`,
   `AGENTS.md`, `src/pimlo/screens.py`, `src/pimlo/progress.py`, `src/pimlo/benchmark.py`,
-  `bench/manifest.json`, `bench/adopted.json`. That covers rule 1 (no game data), rule 7 (no model
+  `bench/manifest.json`, `bench/adopted.json`. Jobs for the existing aids
+  (`benchmark.EXISTING_AIDS`, itself protected) skip this check: their job files arrive with the
+  build PR that adds the scorer. That covers rule 1 (no game data), rule 7 (no model
   data), and the scorer (a candidate cannot change how it is scored). Rules that a diff cannot show
   (the harness never presses a button, no rewinds, no RAM writes, aspen serves LLMs only, player
   name) are stated in the trigger prompt and checked by onett's review; a candidate that would need
@@ -289,38 +313,27 @@ to review), `screen_now` (already lost). For these existing aids, a loss leaves 
 
 ## 5. What onett needs
 
-Owner-created (the stream will not touch onett's config or instance):
+Owner-created (the stream will not touch onett's config or instance).
 
-- **pimlo project `setup`:** `uv sync --extra mcp`. **`checks`:** `uv run pytest -q`. pimlo has no
-  GitHub Actions workflows, so onett's checks are its only CI.
-- **Trigger:** project `pimlo`, cron `0 */2 * * *`, time zone `America/New_York` (every two hours;
-  the 08:00 round adds the daily line). Prompt:
+**Precondition: pimlo's `setup` and `checks` in onett's config.** pimlo has no GitHub Actions
+workflows and its onett policy auto-merges every risk level once review and checks pass, so
+onett's checks are pimlo's only CI. Without them a candidate (or a recording PR that deletes
+code) would merge untested. The loop must not be started before these are set:
+
+- `setup`: `uv sync --extra mcp`
+- `checks`: `uv run pytest -q` (includes `tests/test_no_game_knowledge.py` and
+  `tests/test_no_model_names.py`; the ROM, Laya and aspen markers are excluded by default)
+
+**Trigger:** project `pimlo`, cron `0 */2 * * *`, time zone `America/New_York`. Prompt:
 
 ```
-You run one round of pimlo's harness self-improvement loop. Read docs/proposals/self-improvement-loop.md
-section 3 and AGENTS.md first; AGENTS.md's owner rules are binding.
+You start one round of pimlo's harness self-improvement loop. Use only onett commands.
 
-1. Run `uv run python -m pimlo.benchmark status --json` in pimlo's checkout on apple. For every
-   finished comparison whose id is not in docs/measurements/loop-log.md, open one task that records
-   it exactly as section 3 step 1 says (win: flip the default, AGENTS.md rule 6 line with the bench
-   numbers, bench/adopted.json; any other verdict: remove the switch unless it is listed as an
-   existing aid, log the commit). Then stop.
-2. If a comparison is running or queued, or a candidate PR is open: add the daily line if it is the
-   first round after 08:00 New York time, then stop.
-3. Otherwise open one task that builds the next idea from the loop log's Ideas list (or a new one
-   from recent tuning-state trial folders) that the log does not show as already tried: a new
-   boolean run setting, default off, with a test, an admin entry and bench/jobs/<id>.json. It must
-   be generic (no game, genre, console or model words or data), must not press buttons for the
-   model, rewind, write RAM, or touch the protected paths in section 4. If an idea needs any owner
-   rule relaxed, write it up in docs/proposals/ instead and do not build it.
-Never call a remote model, never edit AGENTS.md outside a recorded win, never stop or restart
-pimlo's live service yourself (the bench runner does that).
+1. Run: onett task list --project pimlo --status queued,running,review,awaiting_approval,blocked
+   If any task in the list is titled "pimlo self-improvement round", stop now and do nothing else.
+2. Otherwise run exactly this one command, then stop:
+   onett task create --project pimlo --kind improve --title "pimlo self-improvement round" --body 'One round of the harness self-improvement loop. Read AGENTS.md (owner rules 1-10 are binding) and docs/proposals/self-improvement-loop.md section 3. Run: uv run python -m pimlo.benchmark status --json. Then do exactly one thing, in one PR. (a) If a finished comparison is not yet in docs/measurements/loop-log.md, record every such one as section 3 step 1 says: win flips the default, adds the AGENTS.md rule 6 line with the bench numbers and the bench/adopted.json entry; any other verdict removes a new candidate switch and its code (an existing aid stays, off) and logs the commit. (b) Else, if no job is pending, build the next idea from the loop log Ideas list (or a new one from recent tuning-state trial folders) that the log does not show as tried: one new boolean run setting, default off, with a test, an admin entry and bench/jobs/<id>.json. It must be generic (no game, genre, console or model words or data), must not press buttons for the model, rewind, write RAM, or touch the protected paths in section 4. An idea that needs an owner rule relaxed is written up in docs/proposals/ instead. (c) Else end with no change. Add the daily line to docs/measurements/loop-log.md in the first PR of a New York day. Never call a remote model, never edit AGENTS.md outside a recorded win, never stop, pause or restart the live pimlo service or the bench runner.'
 ```
-
-- **Open fact for the coordinator:** this assumes an onett orchestrator task on apple can run `uv`
-  in a pimlo checkout and read `~/.local/share/pimlo/bench/`. If it cannot, the runner would
-  instead push each `result.json` to a `bench-results/<id>` branch and open the recording PR
-  itself (pimlo allows opening PRs without asking); slightly more code in the runner.
 
 ## 6. What gets built after approval
 
@@ -334,7 +347,7 @@ pimlo's live service yourself (the bench runner does that).
   mandate text, a run-settings note on adoption, README and "Where to look" rows, tests.
 - One real A/A baseline comparison on apple and aspen, numbers in the PR and the loop log.
 
-## Choices for the owner (recommendation first)
+## Choices for the owner (all five decided 2026-11-17: the recommended option)
 
 1. **Live during benches:** pause the live bot, two trials at once (recommended) / keep live
    playing, one trial at a time.
