@@ -162,7 +162,7 @@ def _protected_refusal(job: dict, repo: Path) -> str | None:
         return f"cannot check the commit that added {job['id']}: {e}"
     if names:
         return f"commit {commit[:10]} that added {job['id']} changes protected paths: {', '.join(names)}"
-    return defaults_refusal(job, repo, commit)
+    return defaults_refusal(job, repo, commit) or screen_code_refusal(job, repo, commit)
 
 
 def _defaults_of(repo: Path, rev: str) -> dict:
@@ -204,6 +204,25 @@ def defaults_refusal(job: dict, repo: Path, commit: str) -> str | None:
         return f"{job['id']} adds run settings besides its own: {', '.join(extra)}"
     if setting in added and new[setting] is not False:
         return f"{setting} must default to False, not {new[setting]!r}"
+    return None
+
+
+SCREEN_MARKERS = ("screen_new", "screens.visit", "fingerprint(", "self.screens")
+
+
+def screen_code_refusal(job: dict, repo: Path, commit: str) -> str | None:
+    """A candidate may not change how bot.py records screens: the score counts its screen_new flags, and
+    the "screens" guard checks them against screens.json only while those calls are left alone."""
+    try:
+        diff = _git(repo, "diff", "-U0", "--no-renames", f"{commit}^1", commit, "--", "src/pimlo/bot.py")
+    except RuntimeError as e:
+        return f"cannot read the bot.py change in {commit[:10]}: {e}"
+    for line in diff.splitlines():
+        if not line.startswith(("+", "-")) or line.startswith(("+++", "---")):
+            continue
+        for marker in SCREEN_MARKERS:
+            if marker in line:
+                return f"commit {commit[:10]} that added {job['id']} changes how bot.py records screens ({marker})"
     return None
 
 

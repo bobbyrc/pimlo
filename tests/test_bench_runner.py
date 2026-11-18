@@ -854,3 +854,42 @@ def test_serve_job_waits_without_pausing_when_models_not_loaded(world, monkeypat
     assert br._serve_job(bdir, job, repo) == 4
     assert br.read_result(bdir, "aa")["note"] == "models not loaded: esc-m"
     assert not any(body == {"name": "pause"} for _, body in posts)
+
+
+# 10. Screen recording code
+
+BOT_BASE = ("class Bot:\n    def _start_turn(self, frame):\n        self.screens.visit(fingerprint(frame))\n"
+            "        self.screens.save()\n")
+
+
+def screen_repo(world, bot_new, bot_base=BOT_BASE):
+    """Commit 1 holds the manifest, run settings and bot.py; commit 2 is the candidate job. Returns commit 2."""
+    repo = world["repo"]
+    git(repo, "init", "-q", "-b", "main")
+    commit(repo, "1", {"bench/manifest.json": (repo / "bench" / "manifest.json").read_text(),
+                       "src/pimlo/run_settings.py": RUN_SETTINGS_BASE, "src/pimlo/bot.py": bot_base})
+    commit(repo, "2", {"bench/jobs/j.json": job_text("new_aid"), "src/pimlo/run_settings.py": BASE_PLUS_NEW,
+                       "src/pimlo/bot.py": bot_new})
+    return git(repo, "rev-parse", "HEAD").strip()
+
+
+def test_screen_code_refuses_candidate_adding_screen_new(world):
+    screen_repo(world, BOT_BASE + '        self.log(screen_new=True)\n')
+    reason = br._protected_refusal({"id": "j", "setting": "new_aid"}, world["repo"])
+    assert reason and "changes how bot.py records screens (screen_new)" in reason
+
+
+def test_screen_code_refuses_candidate_removing_screens_save(world):
+    screen_repo(world, BOT_BASE.replace("        self.screens.save()\n", ""))
+    reason = br._protected_refusal({"id": "j", "setting": "new_aid"}, world["repo"])
+    assert reason and "changes how bot.py records screens (self.screens)" in reason
+
+
+def test_screen_code_allows_unrelated_bot_line(world):
+    screen_repo(world, BOT_BASE + "        self.note = 1\n")
+    assert br._protected_refusal({"id": "j", "setting": "new_aid"}, world["repo"]) is None
+
+
+def test_screen_code_unreadable_commit_is_refused(world):
+    reason = br.screen_code_refusal({"id": "j", "setting": "new_aid"}, world["repo"], "deadbeef" * 5)
+    assert reason and "cannot read the bot.py change" in reason

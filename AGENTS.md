@@ -405,7 +405,7 @@ its default.
   `src/pimlo/screens.py`, `src/pimlo/progress.py`, `src/pimlo/benchmark.py`,
   `src/pimlo/bench_runner.py`, `bench/manifest.json`, `bench/adopted.json`. Exempt: A/A jobs (setting
   null) and jobs added in the same commit as `bench/manifest.json`. A candidate job may only add its
-  own default-off key to `run_settings.DEFAULTS`.
+  own default-off key to `run_settings.DEFAULTS`, and a candidate job whose bot.py diff touches how screens are recorded (`screen_new`, `screens.visit`, `fingerprint(`, `self.screens`) is refused, and a trial whose screen_new count disagrees with its `screens.json` (written by protected `screens.py`) fails the "screens" guard.
 - **Between comparisons:** `bench-forever.sh` wraps its body in a function because `git checkout`
   rewrites the script while bash is still reading it. A resumed comparison runs from its recorded
   commit (bench-forever checks it out; a moved HEAD makes it `incomplete`). It deploys main to the

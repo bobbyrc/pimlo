@@ -209,19 +209,35 @@ LATENCY_RATIO = 1.3   # guard: variant median latency at most 30% above baseline
 EXISTING_AIDS = frozenset({"press_cap", "movement_summary", "fixed_region", "press_locations",
                            "press_outcomes", "before_after", "reflect", "show_removed",
                            "halve_keeps_start", "thinking_escalated", "thinking"})
-SCORE_KEYS = ("turns", "new_screens", "stuck", "turn_failures", "latency_median_s", "areas", "milestones")
+SCORE_KEYS = ("turns", "new_screens", "stuck", "turn_failures", "latency_median_s", "areas", "milestones",
+              "screen_memory_ok")
 
 
 def _is_num(x) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
+def _screen_memory_agrees(run_dir: Path, new_screens: int, turn_starts: int) -> bool:
+    """screens.json (written by screens.py, not the candidate) lists each screen with the turn start
+    that first saw it. Those counts up to the cutoff must equal the screen_new flags the bot logged."""
+    if turn_starts == 0:
+        return True
+    doc = _read_json(run_dir / "screens.json")
+    screens = doc.get("screens") if isinstance(doc, dict) else None
+    if not isinstance(screens, list):
+        return False
+    first_seen = sum(1 for row in screens if isinstance(row, list) and len(row) == 4
+                     and isinstance(row[2], int) and row[2] <= turn_starts)
+    return new_screens == first_seen
+
+
 def trial_score(run_dir: Path, turns: int) -> dict:
     """SCORE_KEYS for one trial, counting events up to and including its `turns`-th turn.
     Never raises: a missing or broken folder scores zero."""
     score = {"turns": 0, "new_screens": 0, "stuck": 0, "turn_failures": 0,
-             "latency_median_s": None, "areas": 0, "milestones": 0}
+             "latency_median_s": None, "areas": 0, "milestones": 0, "screen_memory_ok": True}
     latencies = []
+    turn_starts = 0
     if turns > 0:
         for e in progress.read_events(run_dir):
             kind = progress.event_kind(e.get("kind"))
@@ -229,8 +245,10 @@ def trial_score(run_dir: Path, turns: int) -> dict:
                 score["turns"] += 1
                 if _is_num(e.get("latency_s")):
                     latencies.append(e["latency_s"])
-            elif kind == "turn_start" and e.get("screen_new") is True:
-                score["new_screens"] += 1
+            elif kind == "turn_start":
+                turn_starts += 1
+                if e.get("screen_new") is True:
+                    score["new_screens"] += 1
             elif kind == "stuck":
                 score["stuck"] += 1
             elif kind == "turn_failed":
@@ -245,6 +263,7 @@ def trial_score(run_dir: Path, turns: int) -> dict:
             items = doc.get(key)
             if isinstance(items, list):
                 score[key] = sum(1 for m in items if isinstance(m, dict) and m.get("reached"))
+    score["screen_memory_ok"] = _screen_memory_agrees(run_dir, score["new_screens"], turn_starts)
     return score
 
 
@@ -279,6 +298,9 @@ def guards(variant: list[dict], baseline: list[dict]) -> dict[str, str]:
     def med(trials: list[dict], key: str) -> float | None:
         return _median_or_none([t.get(key) for t in trials])
 
+    disagree = sum(1 for t in variant + baseline if t.get("screen_memory_ok") is False)
+    screens = f"fail: screen memory disagrees with screen_new in {disagree} trial(s)" if disagree else "ok"
+
     return {
         "stuck": check("stuck", med(variant, "stuck"), med(baseline, "stuck"),
                        lambda v, b: v > b * STUCK_RATIO and v - b >= 1),
@@ -292,6 +314,7 @@ def guards(variant: list[dict], baseline: list[dict]) -> dict[str, str]:
         "latency": check("latency", med(variant, "latency_median_s"),
                          med(baseline, "latency_median_s"),
                          lambda v, b: v > b * LATENCY_RATIO),
+        "screens": screens,
     }
 
 

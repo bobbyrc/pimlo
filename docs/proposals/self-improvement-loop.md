@@ -314,7 +314,8 @@ to review), `screen_now` (already lost). For these existing aids, a loss leaves 
   failed turns, latency) catch a variant that gets screens by breaking something else. The protected
   paths cover the scorer, not every input to it: bot.py emits the events it counts and every candidate
   edits it and run_settings.py, so a candidate that changes how turn, turn_start or stuck events are
-  emitted is caught by onett's review and the round instructions, not by the path check.
+  emitted is caught by onett's review and the round instructions, not by the path check. Screen
+  recording is now checked deterministically: a candidate whose bot.py diff touches the screen_new flag or the screens.visit, fingerprint( and self.screens calls is refused, and a trial whose screen_new count disagrees with the protected screens.json fails the "screens" guard.
 - **False wins:** about 5% of no-effect candidates pass stage 2; the held-out step drops about half
   of those. Every win carries its numbers into rule 6 for the owner's later review, and the owner
   can turn any of them back off.

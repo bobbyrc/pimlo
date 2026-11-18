@@ -52,7 +52,7 @@ def test_trial_score_stops_at_nth_turn(tmp_path):
 def test_trial_score_missing_folder(tmp_path):
     score = trial_score(tmp_path / "nope", 3)
     assert score == {"turns": 0, "new_screens": 0, "stuck": 0, "turn_failures": 0,
-                     "latency_median_s": None, "areas": 0, "milestones": 0}
+                     "latency_median_s": None, "areas": 0, "milestones": 0, "screen_memory_ok": True}
 
 
 def test_trial_score_areas_and_milestones_count_truthy_reached(tmp_path):
@@ -90,6 +90,47 @@ def test_trial_score_old_look_kind_counts_as_turn(tmp_path):
     assert score["turns"] == 1
     assert score["new_screens"] == 1
     assert score["latency_median_s"] == 3.0
+
+
+def _screen_run(tmp_path, screens_doc, events=None):
+    """Turn starts: new, turn, new, not new, turn. The 2nd turn ends the run at 3 turn starts."""
+    events = events if events is not None else [
+        {"t": 1, "kind": "turn_start", "screen_new": True},
+        {"t": 2, "kind": "turn", "latency_s": 1.0},
+        {"t": 3, "kind": "turn_start", "screen_new": True},
+        {"t": 4, "kind": "turn_start", "screen_new": False},
+        {"t": 5, "kind": "turn", "latency_s": 1.0},
+    ]
+    run = _write_events(tmp_path / "run", events)
+    if screens_doc is not None:
+        (run / "screens.json").write_text(json.dumps(screens_doc))
+    return run
+
+
+AGREE = {"version": 1, "turn": 3, "screens": [["aa", 1, 1, 1], ["bb", 1, 3, 3]]}
+
+
+def test_trial_score_screen_memory_agrees(tmp_path):
+    assert trial_score(_screen_run(tmp_path, AGREE), 2)["screen_memory_ok"] is True
+
+
+def test_trial_score_screen_memory_one_row_fewer_disagrees(tmp_path):
+    doc = {"version": 1, "turn": 3, "screens": [["aa", 1, 1, 1]]}
+    assert trial_score(_screen_run(tmp_path, doc), 2)["screen_memory_ok"] is False
+
+
+def test_trial_score_screen_memory_missing_file_disagrees(tmp_path):
+    assert trial_score(_screen_run(tmp_path, None), 2)["screen_memory_ok"] is False
+
+
+def test_trial_score_screen_memory_rows_after_cutoff_are_ignored(tmp_path):
+    doc = {"version": 1, "turn": 9, "screens": [["aa", 1, 1, 1], ["bb", 1, 3, 3], ["cc", 1, 7, 7]]}
+    assert trial_score(_screen_run(tmp_path, doc), 2)["screen_memory_ok"] is True
+
+
+def test_trial_score_screen_memory_no_turn_starts_is_ok(tmp_path):
+    run = _write_events(tmp_path / "run", [{"t": 1, "kind": "turn", "latency_s": 1.0}])
+    assert trial_score(run, 1)["screen_memory_ok"] is True
 
 
 # -- sign_flip_p -------------------------------------------------------------------------------
@@ -160,6 +201,15 @@ def test_guards_failures_fail_when_share_rises_past_five_points():
 def test_guards_latency_fails_when_30_percent_slower():
     result = guards([_t(latency_median_s=14.0)], [_t(latency_median_s=10.0)])
     assert result["latency"].startswith("fail: latency median 14 vs baseline 10")
+
+
+def test_guards_screens_fail_when_a_baseline_trial_disagrees():
+    result = guards([_t()], [_t(screen_memory_ok=False)])
+    assert result["screens"] == "fail: screen memory disagrees with screen_new in 1 trial(s)"
+
+
+def test_guards_screens_ok_when_missing_key():
+    assert guards([_t()], [_t()])["screens"] == "ok"
 
 
 def test_guards_ignore_none_values():
@@ -271,6 +321,14 @@ def test_judge_stage1_guard_failure_is_loss():
     assert any(r.startswith("stage 1 guard latency") for r in result["reasons"])
 
 
+def test_judge_stage1_screen_memory_failure_is_loss():
+    trials = _trials([(50, 40)] * 6)
+    trials[0]["screen_memory_ok"] = False  # pair 1, variant arm
+    result = judge(trials)
+    assert result["verdict"] == "loss"
+    assert any(r.startswith("stage 1 guard screens:") for r in result["reasons"])
+
+
 # -- verdict CLI -------------------------------------------------------------------------------
 
 def test_verdict_cli_prints_recomputed_verdict(tmp_path, capsys):
@@ -284,6 +342,8 @@ def test_verdict_cli_prints_recomputed_verdict(tmp_path, capsys):
                 events.append({"t": i, "kind": "turn_start", "screen_new": i < screens})
                 events.append({"t": i, "kind": "turn", "latency_s": 1.0})
             _write_events(folder, events)
+            (folder / "screens.json").write_text(json.dumps(
+                {"version": 1, "turn": 3, "screens": [[f"k{i}", 1, i + 1, i + 1] for i in range(screens)]}))
             trials.append({"arm": arm, "pair": pair, "stage": "tuning", "done": True})
     (result_dir / "result.json").write_text(json.dumps(
         {"turns": 3, "variant": {"x": True}, "verdict": None, "trials": trials}))
