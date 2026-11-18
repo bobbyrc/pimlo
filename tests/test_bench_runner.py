@@ -157,6 +157,17 @@ def test_malformed_job_file_is_pending_and_refused(world):
     assert result["reasons"] == ["job file listset is not a valid job: setting must be a run setting name or null"]
 
 
+def test_job_without_setting_key_is_refused(world):
+    repo, bdir = world["repo"], world["bdir"]
+    (repo / "bench" / "jobs" / "nokey.json").write_text(json.dumps({"hypothesis": "x"}))
+    job = load(repo, "nokey")
+    assert job == {"id": "nokey", "setting": None, "hypothesis": None,
+                   "invalid": "setting is required: a run setting name or null"}
+    result = br.run_job(bdir, job, manifest_for(), repo)
+    assert result["verdict"] == "refused"
+    assert result["reasons"] == ["job file nokey is not a valid job: setting is required: a run setting name or null"]
+
+
 # 2. refusals
 
 def test_valid_aa_job_is_not_refused(world):
@@ -236,6 +247,17 @@ def test_protected_paths_in_git_history(world):
     assert "src/pimlo/progress.py" in ref("d")
     write_job(repo, "zz", "movement_summary")  # never committed: git cannot say who added it
     assert "cannot check" in br.refusal(load(repo, "zz"), manifest, bdir, repo)
+
+
+def test_protected_file_moved_is_refused_by_its_old_path(world):
+    repo, bdir = world["repo"], world["bdir"]
+    git(repo, "init", "-q", "-b", "main")
+    commit(repo, "1", {"bench/manifest.json": (repo / "bench" / "manifest.json").read_text(),
+                       "src/pimlo/progress.py": "a"})
+    git(repo, "mv", "src/pimlo/progress.py", "src/pimlo/other.py")
+    commit(repo, "2", {"bench/jobs/b.json": json.dumps({"setting": "movement_summary", "hypothesis": "h"})})
+    reason = br.refusal(load(repo, "b"), manifest_for(), bdir, repo)
+    assert reason and "src/pimlo/progress.py" in reason
 
 
 # 3. trials
@@ -375,6 +397,26 @@ def test_pause_and_resume_live(world, monkeypatch):
     assert (bdir / "paused-live").exists()
 
 
+def test_pause_waits_for_turn_in_flight(world, monkeypatch):
+    bdir = world["bdir"]
+    statuses = [
+        {"paused": False, "stopping": False, "run": {"id": "r1"}, "turn_in_flight": True},
+        {"paused": False, "stopping": False, "run": {"id": "r1"}, "turn_in_flight": True},
+        {"paused": False, "stopping": False, "run": {"id": "r1"}, "turn_in_flight": False},
+    ]
+    calls = []
+
+    def fake_status():
+        calls.append(1)
+        return statuses[len(calls) - 1]
+
+    monkeypatch.setattr(br, "live_status", fake_status)
+    monkeypatch.setattr(br, "live_post", lambda path, body: True)
+    br.pause_live(bdir)
+    assert len(calls) == 3
+    assert (bdir / "paused-live").exists()
+
+
 def fake_git(answers):
     """A stand-in for br._run: the first answer whose key the joined command starts with."""
     calls = []
@@ -415,10 +457,22 @@ def test_deploy_live_up_to_date(monkeypatch, tmp_path):
 def test_deploy_live_deploys_and_kickstarts(monkeypatch, tmp_path):
     run, calls = fake_git(BASE_ANSWERS)
     monkeypatch.setattr(br, "_run", run)
-    monkeypatch.setattr(br, "live_status", lambda: {"stopping": False})
+    monkeypatch.setattr(br, "live_status", lambda: {
+        "stopping": False, "started_t": 2.0 if any(c[0] == "launchctl" for c in calls) else 1.0})
     monkeypatch.setattr(br, "DEPLOY_WAIT_S", 1)
     assert br.deploy_live(tmp_path, "com.test.label") == "deployed abc1234"
     assert ["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/com.test.label"] in calls
+
+
+def test_deploy_live_times_out_when_started_t_never_changes(monkeypatch, tmp_path):
+    run, calls = fake_git(BASE_ANSWERS)
+    monkeypatch.setattr(br, "_run", run)
+    monkeypatch.setattr(br, "live_status", lambda: {"stopping": False, "started_t": 1.0})
+    monkeypatch.setattr(br, "DEPLOY_WAIT_S", 0.1)
+    monkeypatch.setattr(br, "POLL_S", 0.01)
+    assert br.deploy_live(tmp_path, "lbl") == \
+        f"restarted abc1234, but the service did not answer within {br.DEPLOY_WAIT_S} s"
+    assert any(c[0] == "launchctl" for c in calls)
 
 
 # 6. run_job
@@ -487,6 +541,27 @@ def test_serve_returns_2_when_lock_held(world):
     with open(world["bdir"] / "runner.lock", "a") as held:
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         assert br.serve(one=True, bdir=world["bdir"], repo=world["repo"]) == 2
+
+
+def test_serve_sleeps_after_a_failed_job(world, monkeypatch):
+    class Stop(Exception):
+        pass
+
+    write_job(world["repo"], "a", "movement_summary")
+    codes = [4]
+
+    def fake_serve_job(bdir, job, repo):
+        if not codes:
+            raise Stop()
+        return codes.pop(0)
+
+    sleeps = []
+    monkeypatch.setattr(br, "IDLE_S", 7)
+    monkeypatch.setattr(br, "_serve_job", fake_serve_job)
+    monkeypatch.setattr(br.time, "sleep", sleeps.append)
+    with pytest.raises(Stop):
+        br.serve(one=False, bdir=world["bdir"], repo=world["repo"])
+    assert sleeps == [7]
 
 
 def test_status_json_lists_pending_and_finished(world, capsys):

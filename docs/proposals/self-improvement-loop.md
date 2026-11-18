@@ -311,7 +311,10 @@ to review), `screen_now` (already lost). For these existing aids, a loss leaves 
 - **Tuning to one state:** two tuning states rotated, two held-out states (one another console)
   that a win must also improve on; the loop's idea step reads only tuning-state trial folders.
 - **Gaming the score:** the scorer files are protected, and the guards (stuck, areas, milestones,
-  failed turns, latency) catch a variant that gets screens by breaking something else.
+  failed turns, latency) catch a variant that gets screens by breaking something else. The protected
+  paths cover the scorer, not every input to it: bot.py emits the events it counts and every candidate
+  edits it and run_settings.py, so a candidate that changes how turn, turn_start or stuck events are
+  emitted is caught by onett's review and the round instructions, not by the path check.
 - **False wins:** about 5% of no-effect candidates pass stage 2; the held-out step drops about half
   of those. Every win carries its numbers into rule 6 for the owner's later review, and the owner
   can turn any of them back off.

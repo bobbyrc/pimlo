@@ -45,6 +45,7 @@ LIVE_LABEL = os.environ.get("PIMLO_LIVE_LABEL", "com.bcraig.pimlo.agent")
 POLL_S = 5
 KILL_POLL_S = 0.5
 DEPLOY_WAIT_S = 180
+PAUSE_WAIT_S = 200
 IDLE_S = 600
 BOT_CMD: list[str] | None = None  # tests replace the bot command with a fake
 _running: list[subprocess.Popen] = []  # trial processes in flight, so serve's cleanup can reach them
@@ -97,6 +98,9 @@ def load_job(path: Path) -> dict:
         return {"id": path.stem, "setting": None, "hypothesis": None, "invalid": str(e)}
     if not isinstance(job, dict):
         return {"id": path.stem, "setting": None, "hypothesis": None, "invalid": "not a JSON object"}
+    if "setting" not in job:
+        return {"id": path.stem, "setting": None, "hypothesis": None,
+                "invalid": "setting is required: a run setting name or null"}
     if job.get("setting") is not None and not isinstance(job["setting"], str):
         return {"id": path.stem, "setting": None, "hypothesis": None,
                 "invalid": "setting must be a run setting name or null"}
@@ -151,7 +155,7 @@ def _protected_refusal(job: dict, repo: Path) -> str | None:
         commit = added_in(repo, f"bench/jobs/{job['id']}.json")
         if commit == added_in(repo, "bench/manifest.json"):
             return None  # trusted: the job came with the manifest
-        names = [n for n in _git(repo, "diff", "--name-only", f"{commit}^1", commit).split()
+        names = [n for n in _git(repo, "diff", "--no-renames", "--name-only", f"{commit}^1", commit).split()
                  if n.startswith(PROTECTED)]
     except RuntimeError as e:
         return f"cannot check the commit that added {job['id']}: {e}"
@@ -392,6 +396,12 @@ def pause_live(bdir: Path) -> None:
     if st and not st.get("paused") and not st.get("stopping") and live_post("/command", {"name": "pause"}):
         run = st.get("run")
         _write_json(bdir / "paused-live", {"run": run.get("id") if isinstance(run, dict) else None, "t": time.time()})
+        deadline = time.monotonic() + PAUSE_WAIT_S
+        while time.monotonic() < deadline:
+            live = live_status()
+            if not isinstance(live, dict) or not live.get("turn_in_flight"):
+                return
+            time.sleep(POLL_S)
 
 
 def resume_live(bdir: Path) -> None:
@@ -421,12 +431,13 @@ def deploy_live(checkout: Path = LIVE_CHECKOUT, label: str = LIVE_LABEL) -> str:
     if _run(["git", "pull", "--ff-only", "-q"], checkout).returncode != 0:
         return "skip: git pull failed"
     sha = _out(["git", "rev-parse", "--short", "HEAD"], checkout) or "?"
+    old = (live_status() or {}).get("started_t")
     if _run(["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{label}"]).returncode != 0:
         return f"failed: launchctl kickstart of {label}"
     deadline = time.monotonic() + DEPLOY_WAIT_S
     while True:
         st = live_status()
-        if st is not None and st.get("stopping") is False:
+        if st is not None and st.get("stopping") is False and st.get("started_t") not in (None, old):
             return f"deployed {sha}"
         if time.monotonic() >= deadline:
             return f"restarted {sha}, but the service did not answer within {DEPLOY_WAIT_S} s"
@@ -566,6 +577,8 @@ def serve(one: bool = True, bdir: Path | None = None, repo: Path = REPO) -> int:
             code = _serve_job(bdir, jobs[0], repo)
             if one:
                 return code
+            if code:
+                time.sleep(IDLE_S)
     finally:
         signal.signal(signal.SIGTERM, old_handler)
         lock.close()
