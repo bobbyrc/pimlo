@@ -2344,7 +2344,7 @@ def test_main_keeps_spend_in_the_data_dir(tmp_path, monkeypatch):
         def __init__(self, *args, spend, **kwargs):
             seen["spend"] = spend
 
-        def run(self, seconds):
+        def run(self, seconds, max_turns=None):
             pass
 
     monkeypatch.setattr("pimlo.config.load_settings", lambda: SimpleNamespace(data_dir=tmp_path / "data"))

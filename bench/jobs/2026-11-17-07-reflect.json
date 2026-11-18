@@ -1,0 +1,4 @@
+{
+  "setting": "reflect",
+  "hypothesis": "A review of recent turns every 50 turns, with notebook edits only, lets the model step back from its recent presses, so it finds more new screens."
+}

@@ -1,0 +1,4 @@
+{
+  "setting": "press_locations",
+  "hypothesis": "Marking each recent press with the grid cells it changed shows the model where its presses had an effect, so it finds more new screens."
+}

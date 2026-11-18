@@ -317,5 +317,6 @@ The living tracker is `tasks/todo.md`. Highlights:
 - `docs/superpowers/plans/` — implementation plans.
 - `docs/measurements/` — every measurement and experiment result.
 - `deploy/apple/`, `deploy/aspen/` — runtime and model-host setup.
+- `docs/proposals/self-improvement-loop.md` — the benchmark loop; `uv run python -m pimlo.benchmark status` shows its queue.
 - `tasks/todo.md` (tracker), `tasks/lessons.md` (mistakes not to repeat).
 - `reports/`, `research_notes/` — background research on LLM agents playing Pokémon.

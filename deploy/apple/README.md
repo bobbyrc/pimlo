@@ -73,3 +73,40 @@ it only if auto-login is turned off. Do not run both at once.
 
 Remove with `sudo launchctl bootout system/com.bcraig.pimlo`.
 
+
+## Bench runner (self-improvement loop)
+
+`com.bcraig.pimlo.bench.plist` runs `bench-forever.sh`: `uv run python -m pimlo.benchmark serve --one`
+in a loop, from its own checkout, so one comparison always runs from one commit. Design:
+`docs/proposals/self-improvement-loop.md`.
+
+Install once (no sudo):
+
+    git -C ~/code/pimlo worktree add --detach ~/code/pimlo-bench origin/main
+    cd ~/code/pimlo-bench && uv sync
+    cp deploy/apple/com.bcraig.pimlo.bench.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/501 ~/Library/LaunchAgents/com.bcraig.pimlo.bench.plist
+
+States: `~/.local/share/pimlo/bench/states/<sha256>.state`, named by `bench/manifest.json` (copied
+2026-11-17).
+
+Status:
+
+    cd ~/code/pimlo-bench && uv run python -m pimlo.benchmark status
+
+Stop (kills any running trial bots by PID and resumes the live bot):
+
+    launchctl bootout gui/501/com.bcraig.pimlo.bench
+
+What it does to the live service:
+
+- During a comparison it pauses the live bot (marker `paused-live`) and resumes only a pause it made.
+- Between comparisons it deploys `origin/main` to `~/code/pimlo` when that checkout is clean, on
+  `main` and behind, then restarts the agent with `launchctl kickstart -k`.
+- It applies every setting in `bench/adopted.json` to the live run.
+
+It never loads or unloads models on aspen. If the manifest's model has no loaded instance, the
+comparison stops unfinished (exit 4) and the next start resumes it; finished trials are kept.
+
+Logs: `~/.local/share/pimlo/bench/runner.log` (runner output) and `~/.local/share/pimlo/bench/launchd.log`
+(anything before it starts logging).

@@ -1,0 +1,4 @@
+{
+  "setting": "press_outcomes",
+  "hypothesis": "Marking each recent press as changed or unchanged shows the model which presses had an effect, so it finds more new screens."
+}

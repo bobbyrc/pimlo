@@ -155,6 +155,10 @@ One per comparison: `<data_dir>/bench/results/<id>/result.json` (written atomica
 }
 ```
 
+The JSON also carries `setting` (the switch under test, null for an A/A job), `hypothesis` (from
+the job file), `existing_aid` (true for the eleven switches in `benchmark.EXISTING_AIDS`) and `note`
+(why an unfinished comparison stopped, e.g. a model not loaded).
+
 `verdict` is one of `win`, `loss`, `inconclusive`, `incomplete`, `refused` (the job broke a guard
 before any trial ran: unknown setting, remote model, a protected path changed).
 
@@ -225,9 +229,11 @@ coding-agent work, which is what onett is for.
 **The orchestrator only opens the round.** Its one pre-approved tool is the `onett` CLI (no
 shell, no `uv`), so each firing does exactly two things:
 
-1. `onett task list --project pimlo --status queued,running,review,awaiting_approval,blocked`:
+1. `onett task list --project pimlo --status queued,running,review,awaiting_approval,merged,deploying,blocked`:
    if any listed task is titled "pimlo self-improvement round", the previous round (or its PR) is
-   still open: stop. A blocked round therefore holds the loop until the owner looks at it.
+   still open: stop. A blocked round therefore holds the loop until the owner looks at it. A round whose PR has
+   merged but whose task has not reached done still counts as in flight (`merged` and `deploying`
+   are listed for that).
 2. Otherwise `onett task create --project pimlo --kind improve --title "pimlo self-improvement
    round" --body '…'` with the round's steps (the body is in section 5), and stop.
 
@@ -292,10 +298,12 @@ to review), `screen_now` (already lost). For these existing aids, a loss leaves 
   against its parent and refuses the job (verdict `refused`) when it touches a protected path:
   `src/pimlo/games/`, `src/pimlo/model_profiles/`, `tests/test_no_game_knowledge.py`,
   `AGENTS.md`, `src/pimlo/screens.py`, `src/pimlo/progress.py`, `src/pimlo/benchmark.py`,
-  `bench/manifest.json`, `bench/adopted.json`. Jobs for the existing aids
-  (`benchmark.EXISTING_AIDS`, itself protected) skip this check: their job files arrive with the
-  build PR that adds the scorer. That covers rule 1 (no game data), rule 7 (no model
-  data), and the scorer (a candidate cannot change how it is scored). Rules that a diff cannot show
+  `bench/manifest.json`, `bench/adopted.json`. Two kinds of job skip
+  this check: an A/A job (no setting, so no code under test) and a job added in the same commit as
+  `bench/manifest.json` (the eleven existing-aid jobs, which arrive with the scorer). The check finds
+  the commit that added the job file on main's first-parent line, so a merge commit's whole diff is
+  checked; a later candidate cannot rewrite that history.
+  That covers rule 1 (no game data), rule 7 (no model data), and the scorer (a candidate cannot change how it is scored). Rules that a diff cannot show
   (the harness never presses a button, no rewinds, no RAM writes, aspen serves LLMs only, player
   name) are stated in the trigger prompt and checked by onett's review; a candidate that would need
   any of them relaxed is written up for the owner as a proposal file instead of built.
@@ -329,7 +337,7 @@ code) would merge untested. The loop must not be started before these are set:
 ```
 You start one round of pimlo's harness self-improvement loop. Use only onett commands.
 
-1. Run: onett task list --project pimlo --status queued,running,review,awaiting_approval,blocked
+1. Run: onett task list --project pimlo --status queued,running,review,awaiting_approval,merged,deploying,blocked
    If any task in the list is titled "pimlo self-improvement round", stop now and do nothing else.
 2. Otherwise run exactly this one command, then stop:
    onett task create --project pimlo --kind improve --title "pimlo self-improvement round" --body 'One round of the harness self-improvement loop. Read AGENTS.md (owner rules 1-10 are binding) and docs/proposals/self-improvement-loop.md section 3. Run: uv run python -m pimlo.benchmark status --json. Then do exactly one thing, in one PR. (a) If a finished comparison is not yet in docs/measurements/loop-log.md, record every such one as section 3 step 1 says: win flips the default, adds the AGENTS.md rule 6 line with the bench numbers and the bench/adopted.json entry; any other verdict removes a new candidate switch and its code (an existing aid stays, off) and logs the commit. (b) Else, if no job is pending, build the next idea from the loop log Ideas list (or a new one from recent tuning-state trial folders) that the log does not show as tried: one new boolean run setting, default off, with a test, an admin entry and bench/jobs/<id>.json. It must be generic (no game, genre, console or model words or data), must not press buttons for the model, rewind, write RAM, or touch the protected paths in section 4. An idea that needs an owner rule relaxed is written up in docs/proposals/ instead. (c) Else end with no change. Add the daily line to docs/measurements/loop-log.md in the first PR of a New York day. Never call a remote model, never edit AGENTS.md outside a recorded win, never stop, pause or restart the live pimlo service or the bench runner.'

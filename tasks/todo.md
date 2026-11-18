@@ -88,3 +88,12 @@ Delivered: settings/secrets, read-only emulator adapter with raw memory reads (s
   (Laya still never called)?
 - [ ] Issue #10: emulator hang holding the GIL defeats the in-process watchdog.
 - [ ] Admin feed is ~4 MB/s per viewer (raw frames), compress if remote viewing matters.
+
+## Self-improvement loop (2026-11-17)
+
+- [x] design approved (docs/proposals/self-improvement-loop.md)
+- [ ] bench runner, scorer and verdict built (this PR)
+- [ ] owner: pimlo setup `uv sync --extra mcp` and checks `uv run pytest -q` in onett's config (precondition)
+- [ ] owner: create the onett trigger (cron `0 */2 * * *`, America/New_York, prompt in the proposal section 5)
+- [ ] install the bench LaunchAgent on apple after merge (deploy/apple/README.md)
+- [ ] A/A baseline numbers into docs/measurements/loop-log.md

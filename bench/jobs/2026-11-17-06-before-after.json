@@ -1,0 +1,4 @@
+{
+  "setting": "before_after",
+  "hypothesis": "Showing the previous turn's screen beside the current one lets the model see what its presses did, so it finds more new screens."
+}

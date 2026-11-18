@@ -1,0 +1,4 @@
+{
+  "setting": "halve_keeps_start",
+  "hypothesis": "Keeping a notebook entry at its starting two votes through a stuck halving stops useful entries from fading, so the model finds more new screens."
+}
