@@ -6,6 +6,7 @@ import pytest
 
 from pimlo.benchmark import (
     SCORE_KEYS,
+    STAGE2_PAIRS,
     guards,
     judge,
     main,
@@ -151,9 +152,20 @@ def test_sign_flip_p_symmetric():
     assert sign_flip_p([1, -1]) == pytest.approx(0.75)
 
 
-def test_sign_flip_p_rejects_more_than_20_pairs():
-    with pytest.raises(ValueError):
-        sign_flip_p([1.0] * 21)
+def test_sign_flip_p_handles_a_full_stage():
+    assert sign_flip_p([10] * STAGE2_PAIRS) == pytest.approx(1 / 2 ** STAGE2_PAIRS)
+
+
+def test_sign_flip_p_matches_brute_force():
+    import itertools
+    import random
+    rng = random.Random(7)
+    for _ in range(50):
+        diffs = [rng.choice([rng.randint(-30, 30), rng.uniform(-5, 5)]) for _ in range(rng.randint(1, 10))]
+        obs = sum(diffs)
+        brute = sum(1 for signs in itertools.product((1, -1), repeat=len(diffs))
+                    if sum(s * d for s, d in zip(signs, diffs)) >= obs - 1e-9) / 2 ** len(diffs)
+        assert sign_flip_p(diffs) == pytest.approx(brute)
 
 
 # -- guards ------------------------------------------------------------------------------------
@@ -258,27 +270,28 @@ def test_judge_six_positive_pairs_wait_for_stage2():
     assert result["next"] == "tuning"
 
 
-def test_judge_twelve_positive_pairs_pass_stage2():
-    result = judge(_trials([(50, 40)] * 12))
+def test_judge_full_stage2_of_positive_pairs_passes():
+    result = judge(_trials([(50, 40)] * STAGE2_PAIRS))
     assert result["verdict"] is None
     assert result["next"] == "held_out"
-    assert result["stages"]["tuning"]["p"] == pytest.approx(1 / 4096)
+    assert result["stages"]["tuning"]["p"] == pytest.approx(1 / 2 ** STAGE2_PAIRS)
 
 
 def test_judge_held_out_confirms_win():
-    trials = _trials([(50, 40)] * 12) + _held_out([(50, 40)] * 6)
+    trials = _trials([(50, 40)] * STAGE2_PAIRS) + _held_out([(50, 40)] * 6)
     result = judge(trials)
     assert result["verdict"] == "win"
     assert result["next"] is None
 
 
 def test_judge_held_out_negative_is_inconclusive():
-    trials = _trials([(50, 40)] * 12) + _held_out([(40, 50)] * 6)
+    trials = _trials([(50, 40)] * STAGE2_PAIRS) + _held_out([(40, 50)] * 6)
     result = judge(trials)
     assert result["verdict"] == "inconclusive"
 
 
-MIXED = [1, 0, 2, -1, 1, 0, -1, 1, 0, 1, -1, 1]  # first six sum to +3, all twelve to +4
+MIXED = [1, 0, 2, -1, 1, 0, -1, 1, 0, 1, -1, 1] * 2  # first six sum to +3, all 24 to +8
+assert len(MIXED) == STAGE2_PAIRS
 
 
 def test_judge_small_mixed_diffs_are_inconclusive():
@@ -294,14 +307,14 @@ def test_judge_aa_six_negative_pairs_do_not_stop_at_stage1():
     assert result["next"] == "tuning"
 
 
-def test_judge_aa_twelve_mixed_pairs_inconclusive():
+def test_judge_aa_full_stage_of_mixed_pairs_inconclusive():
     diffs = MIXED
     result = judge(_trials([(40 + d, 40) for d in diffs]), aa=True)
     assert result["verdict"] == "inconclusive"
 
 
-def test_judge_aa_twelve_negative_mean_is_loss():
-    diffs = [-3, 1] * 6
+def test_judge_aa_full_stage_negative_mean_is_loss():
+    diffs = [-3, 1] * (STAGE2_PAIRS // 2)
     result = judge(_trials([(40 + d, 40) for d in diffs]), aa=True)
     assert result["verdict"] == "loss"
 
@@ -353,6 +366,6 @@ def test_verdict_cli_prints_recomputed_verdict(tmp_path, capsys):
     assert out["verdict"] is None
     assert out["stored_verdict"] is None
     assert out["matches"] is True
-    assert out["reasons"] == ["6 of 12 tuning pairs"]
+    assert out["reasons"] == [f"6 of {STAGE2_PAIRS} tuning pairs"]
     assert out["stages"]["tuning"]["pairs"] == 6
     assert out["stages"]["tuning"]["mean_diff"] == 2

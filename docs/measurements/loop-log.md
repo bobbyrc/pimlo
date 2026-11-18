@@ -35,8 +35,8 @@ spread 12 pairs detect only gains of about 31% at p < 0.05 (80% power near 48%).
 about 22% (80% power near 34%), and 36 pairs about 18% (28%). The A/A also shows a median gain of
 +15% from noise alone, above the 10% median-gain bar, so that bar filters little; the p-value carries
 the decision. The design says the pair counts are raised before the loop starts when the spread is
-much larger than 22%. That choice, and its wall-time cost of about 27 minutes per pair, is with the
-owner.
+much larger than 22%. The owner chose 24 tuning pairs (2026-11-18; `benchmark.STAGE2_PAIRS`), so
+an inconclusive comparison now takes about 11.5 h and a win about 14 h at about 28 minutes per pair.
 
 ## Ideas
 

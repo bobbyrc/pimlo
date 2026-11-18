@@ -198,7 +198,7 @@ def _from_snapshots(run_dir: Path, game_id: str | None, games: dict[str, runs.Ga
 # -- comparisons -------------------------------------------------------------------------------
 
 STAGE1_PAIRS = 6      # tuning pairs before the first look (futility stop)
-STAGE2_PAIRS = 12     # tuning pairs for the significance test
+STAGE2_PAIRS = 24     # tuning pairs for the significance test (owner, 2026-11-18, from the A/A spread)
 HELD_OUT_PAIRS = 6    # held-out pairs that must confirm a tuning pass
 P_MAX = 0.05
 MEDIAN_GAIN_MIN = 0.10
@@ -268,16 +268,17 @@ def trial_score(run_dir: Path, turns: int) -> dict:
 
 
 def sign_flip_p(diffs: list[float]) -> float:
-    """Exact one-sided sign-flip test: the share of sign patterns whose sum reaches the observed sum."""
-    n = len(diffs)
-    if n == 0:
-        return 1.0
-    if n > 20:
-        raise ValueError(f"exact sign-flip test takes at most 20 pairs, got {n}")
+    """Exact one-sided sign-flip test: the share of the 2**n sign patterns whose sum reaches the observed sum.
+    Counts patterns per reachable sum instead of listing them, so 24+ integer pairs stay instant."""
+    counts = {0: 1}
+    for d in diffs:
+        nxt: dict[float, int] = {}
+        for s, c in counts.items():
+            nxt[s + d] = nxt.get(s + d, 0) + c
+            nxt[s - d] = nxt.get(s - d, 0) + c
+        counts = nxt
     observed = sum(diffs)
-    hits = sum(1 for signs in itertools.product((1, -1), repeat=n)
-               if sum(s * d for s, d in zip(signs, diffs)) >= observed - 1e-9)
-    return hits / 2 ** n
+    return sum(c for s, c in counts.items() if s >= observed - 1e-9) / 2 ** len(diffs)
 
 
 def _median_or_none(values: list) -> float | None:

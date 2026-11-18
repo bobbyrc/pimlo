@@ -87,11 +87,13 @@ weights would be arbitrary and the probe measures are near zero in 300 turns.
 
 The only multi-trial baseline so far (`2026-11-screen-now-bench.md`, gemma, 5 trials of 20 game
 minutes, defaults) found 65, 46, 48, 37, 42 new screens: mean 47.6, SD 10.6, a coefficient of
-variation of 22%. With that spread:
+variation of 22%. The A/A bench on this setup (2026-11-17, `docs/measurements/loop-log.md`) found a
+larger spread: CV 36%, pair differences with SD 32.9 on a mean of about 50 new screens. With that
+spread:
 
 - 6 pairs per arm can only show the sign of a large effect.
-- 12 pairs give a standard error of the mean difference of about 9% of the mean, so a one-sided
-  5% test fires on an observed gain of about +15% and has 80% power for a true gain of about +25%.
+- 12 pairs detect only gains of about 31% at p < 0.05; 24 pairs detect about 22% (80% power near
+  34%), so the owner set the significance stage to 24 pairs (2026-11-18).
 - Pairing helps: the two runs of a pair start from the same state at the same time on the same
   server, so state-to-state and load-to-load differences cancel.
 
@@ -99,8 +101,10 @@ variation of 22%. With that spread:
 
 1. **Stage 1, 6 pairs on the tuning states.** Loss if the mean pair difference in `new_screens`
    (variant minus baseline) is ≤ 0, or a guard fails. Otherwise continue.
-2. **Stage 2, to 12 pairs.** Tuning pass if an exact one-sided sign-flip permutation test on the
-   12 pair differences gives p < 0.05 (4,096 sign patterns, no randomness), the median of the
+2. **Stage 2, to 24 pairs** (`benchmark.STAGE2_PAIRS`; 12 until the owner raised it on 2026-11-18
+   from the A/A spread). Tuning pass if an exact one-sided sign-flip permutation test on the
+   24 pair differences gives p < 0.05 (all 2^24 sign patterns, counted per reachable sum, no
+   randomness), the median of the
    variant's trials is at least 10% above the baseline's, and no guard fails. Otherwise
    **inconclusive**. (Stopping early only for futility does not raise the false-win rate.)
 3. **Held-out, 6 pairs over the held-out states.** Win if the mean pair difference is > 0 and no
@@ -115,23 +119,25 @@ hide a variant that halves turns per hour on stream).
 is killed by PID and rerun once; a second failure makes the comparison **incomplete**, reported
 with its numbers and never adopted.
 
-The first real baseline bench (after the build) is an A/A comparison: defaults against defaults,
-12 pairs. It measures this setup's own spread on Ornith at 300 turns, and the verdict must come out
+The first real baseline bench (after the build) was an A/A comparison: defaults against defaults,
+12 pairs (the stage-2 count at the time; a later A/A job runs `STAGE2_PAIRS`). It measures this setup's own spread on Ornith at 300 turns, and the verdict must come out
 "loss" or "inconclusive". If the spread is much larger than 22%, the pair counts above are raised
-before the loop starts (the owner is told).
+before the loop starts (the owner is told). It was 36%: verdict inconclusive, and the owner raised
+stage 2 to 24 pairs.
 
 ### Wall time
 
-The live run's last 600 turns took a median 2.18 s of model time and about 3.77 s per turn end to
-end, so a 300-turn trial is about 19 minutes alone and about 25 minutes with two at once (≈ +30%).
+Measured on the A/A: a pair of 300-turn trials run at once takes about 28 minutes (12 pairs in 5.7 h,
+4.0-5.1 s per turn).
 
 | outcome | pairs | wall time |
 |---|---|---|
-| loss at stage 1 | 6 | ≈ 2.5 h |
-| inconclusive at stage 2 | 12 | ≈ 5 h |
-| win (with held-out) | 18 | ≈ 7.5 h |
+| loss at stage 1 | 6 | ≈ 3 h |
+| inconclusive at stage 2 | 24 | ≈ 11.5 h |
+| win (with held-out) | 30 | ≈ 14 h |
 
-So three to five comparisons a day, most of them losses.
+So about one to eight comparisons a day: eight when every candidate loses at stage 1, one or two
+when they reach stage 2.
 
 ### Result file
 
@@ -177,7 +183,7 @@ leaves exactly the two bench requests, and it also keeps the rule "never bench a
 the live stream is using" true. The stream stays up and shows the paused game. With a full queue
 the live bot is paused most of the day; the owner said that is acceptable.
 *Alternative:* live keeps playing and the bench runs one trial at a time (about half the
-throughput: a win takes about 15 h), with the bench sharing the live model's context.
+throughput: a win takes about 28 h), with the bench sharing the live model's context.
 
 **Who owns aspen:** the live service. Its model manager keeps the role models loaded (it stays
 running while paused). The runner never loads or unloads a model: before each trial it reads
@@ -253,7 +259,7 @@ following, in one PR:
    `docs/measurements/loop-log.md`, delete the job file, and by verdict:
    - **win:** flip the default in `run_settings.DEFAULTS` and the `def` in `admin_static/app.js`,
      update the AGENTS.md run-settings row, append to rule 6 "`<setting>` (on by default under the
-     owner's standing mandate, 2026-11-17; bench `<id>`: new screens +X% over 12 pairs, p=…,
+     owner's standing mandate, 2026-11-17; bench `<id>`: new screens +X% over 24 pairs, p=…,
      held-out +Y)", and add the setting to `bench/adopted.json`;
    - **loss, inconclusive, incomplete, refused:** for a new candidate, remove the switch and its
      code, add the name to the dropped-keys list, and log the commit where the code lived so it

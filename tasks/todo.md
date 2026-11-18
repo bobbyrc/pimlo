@@ -97,4 +97,4 @@ Delivered: settings/secrets, read-only emulator adapter with raw memory reads (s
 - [ ] owner: create the onett trigger (cron `0 */2 * * *`, America/New_York, prompt in the proposal section 5)
 - [ ] install the bench LaunchAgent on apple after merge (deploy/apple/README.md)
 - [x] A/A baseline numbers into docs/measurements/loop-log.md
-- [ ] owner: choose the tuning pair count given the A/A spread (12 now; 24 or 36 recommended, see loop-log.md Bench noise)
+- [x] owner: choose the tuning pair count given the A/A spread: 24 (2026-11-18, `benchmark.STAGE2_PAIRS`)

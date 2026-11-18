@@ -277,15 +277,15 @@ def test_pair_plan_rotation_and_held_out(world):
         {"id": "h2", "role": "held_out", "game": "g", "sha256": "x", "source": ""},
     ])
     plan = br.pair_plan(manifest)
-    assert len(plan) == 18
-    assert [s["id"] for p, stage, s in plan if stage == "tuning"] == ["t1", "t2"] * 6
-    assert [p for p, stage, _ in plan if stage == "held_out"] == list(range(12, 18))
+    assert len(plan) == benchmark.STAGE2_PAIRS + 6
+    assert [s["id"] for p, stage, s in plan if stage == "tuning"] == ["t1", "t2"] * (benchmark.STAGE2_PAIRS // 2)
+    assert [p for p, stage, _ in plan if stage == "held_out"] == list(range(benchmark.STAGE2_PAIRS, benchmark.STAGE2_PAIRS + 6))
     assert [s["id"] for p, stage, s in plan if stage == "held_out"] == ["h1", "h2"] * 3
 
 
-def test_pair_plan_without_held_out_stops_at_12(world):
+def test_pair_plan_without_held_out_stops_after_tuning(world):
     plan = br.pair_plan(manifest_for([{"id": "t1", "role": "tuning", "game": "g", "sha256": "x", "source": ""}]))
-    assert len(plan) == 12 and all(stage == "tuning" for _, stage, _ in plan)
+    assert len(plan) == benchmark.STAGE2_PAIRS and all(stage == "tuning" for _, stage, _ in plan)
 
 
 def test_run_pair_success_and_done_file(world, monkeypatch):
@@ -495,9 +495,9 @@ def run_job_setup(world, monkeypatch, judge):
     return load(world["repo"], "aa")
 
 
-def test_run_job_aa_runs_twelve_pairs_and_gets_a_verdict(world, monkeypatch):
+def test_run_job_aa_runs_every_tuning_pair_and_gets_a_verdict(world, monkeypatch):
     def judge(trials, aa=False):
-        verdict = "inconclusive" if len(trials) >= 24 else None
+        verdict = "inconclusive" if len(trials) >= 2 * benchmark.STAGE2_PAIRS else None
         return {"stages": {}, "verdict": verdict, "reasons": ["r"], "next": None}
     job = run_job_setup(world, monkeypatch, judge)
     monkeypatch.setattr(br, "models_ready", lambda manifest: None)
@@ -510,15 +510,15 @@ def test_run_job_aa_runs_twelve_pairs_and_gets_a_verdict(world, monkeypatch):
     monkeypatch.setattr(br, "run_pair", spy)
 
     result = br.run_job(world["bdir"], job, manifest_for(), world["repo"])
-    assert pairs == list(range(12))
-    assert len(result["trials"]) == 24
+    assert pairs == list(range(benchmark.STAGE2_PAIRS))
+    assert len(result["trials"]) == 2 * benchmark.STAGE2_PAIRS
     assert result["verdict"] == "inconclusive" and result["finished"] is not None
     assert br.read_result(world["bdir"], "aa")["verdict"] == "inconclusive"
 
 
 def test_run_job_models_not_ready_then_resumes(world, monkeypatch):
     def judge(trials, aa=False):
-        return {"stages": {}, "verdict": "inconclusive" if len(trials) >= 24 else None, "reasons": [], "next": None}
+        return {"stages": {}, "verdict": "inconclusive" if len(trials) >= 2 * benchmark.STAGE2_PAIRS else None, "reasons": [], "next": None}
     job = run_job_setup(world, monkeypatch, judge)
     answers = [None, "models not loaded: esc-m"]
     monkeypatch.setattr(br, "models_ready", lambda manifest: answers.pop(0) if answers else None)
@@ -535,7 +535,7 @@ def test_run_job_models_not_ready_then_resumes(world, monkeypatch):
     assert pairs == [0] and len(first["trials"]) == 2
 
     second = br.run_job(world["bdir"], job, manifest_for(), world["repo"])
-    assert pairs == [0] + list(range(1, 12))  # pair 0 was done and is not rerun
+    assert pairs == [0] + list(range(1, benchmark.STAGE2_PAIRS))  # pair 0 was done and is not rerun
     assert second["verdict"] == "inconclusive" and second["note"] is None
 
 
