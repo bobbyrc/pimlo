@@ -389,8 +389,8 @@ its default.
   oldest pending job (one comparison, with its verdict) and exits; `deploy/apple/bench-forever.sh`
   loops it.
 - **Trials:** a comparison runs a variant bot and a baseline bot at once, pair by pair, each
-  `pimlo.bot --turns 300 --no-laya` from a state in `bench/manifest.json`, in a fresh data dir
-  (`results/<id>/data`). No live prompt overrides, spend or history reach them. A trial that fails or
+  `pimlo.bot --turns 300 --no-laya` from a state in `bench/manifest.json`, in a fresh data dir of its
+  own, inside the trial folder (`runs/<arm>-<pair>/data`). No live prompt overrides, spend or history reach them. A trial that fails or
   runs past 60 minutes is killed by PID and rerun once; a second failure makes the comparison
   `incomplete`.
 - **Live bot:** paused during a comparison (marker `paused-live`) because aspen's 16384-token context

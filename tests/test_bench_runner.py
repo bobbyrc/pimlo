@@ -34,7 +34,9 @@ run = Path(argv[argv.index("--run-dir") + 1])
 turns = int(argv[argv.index("--turns") + 1])
 mode = os.environ.get("FAKE_MODE", "ok")
 arm = json.loads((run / "bench.json").read_text())["arm"]
-marker = Path(os.environ["PIMLO_DATA_DIR"]) / "failed-once"
+(run / "data_dir.txt").write_text(os.environ["PIMLO_DATA_DIR"])
+# outside the trial folder: start_trial wipes the folder (and its data dir) before each retry
+marker = Path(os.environ["FAKE_MARKER"])
 if mode == "sleep":
     time.sleep(60)
 if mode == "flaky" and arm == "variant" and not marker.exists():
@@ -107,6 +109,7 @@ def use_fake_bot(tmp_path, monkeypatch, mode):
     script.write_text(FAKE_BOT)
     monkeypatch.setattr(br, "BOT_CMD", [sys.executable, str(script)])
     monkeypatch.setenv("FAKE_MODE", mode)
+    monkeypatch.setenv("FAKE_MARKER", str(tmp_path / "failed-once"))
 
 
 def git(repo, *args):
@@ -281,6 +284,20 @@ def test_run_pair_retries_failed_arm_once(world, monkeypatch):
     by_arm = {t["arm"]: t for t in trials}
     assert by_arm["variant"]["done"] and by_arm["variant"]["attempts"] == 2
     assert by_arm["baseline"]["done"] and by_arm["baseline"]["attempts"] == 1
+
+
+def test_pair_trials_get_separate_data_dirs(world, monkeypatch):
+    fake_scores(monkeypatch)
+    use_fake_bot(world["tmp"], monkeypatch, "ok")
+    write_job(world["repo"], "j", "movement_summary")
+    br.run_pair(world["bdir"], load(world["repo"], "j"), manifest_for(), 0, "tuning",
+                manifest_for()["states"][0], deadline_s=60)
+    for arm in ("variant", "baseline"):
+        folder = br.trial_dir(world["bdir"], "j", arm, 0)
+        data_dir = Path((folder / "data_dir.txt").read_text())
+        assert data_dir == folder / "data" and data_dir.is_dir()
+    assert (br.trial_dir(world["bdir"], "j", "variant", 0) / "data_dir.txt").read_text() != \
+        (br.trial_dir(world["bdir"], "j", "baseline", 0) / "data_dir.txt").read_text()
 
 
 def test_run_pair_deadline_stops_trials(world, monkeypatch):

@@ -3,7 +3,8 @@
 A job is one run setting (or null for an A/A comparison, defaults against defaults). Each pair starts two
 short bot runs from the same saved state: the "variant" arm with the setting on, the "baseline" arm with
 defaults. benchmark.judge decides when the comparison has a verdict. Results go to
-<bench dir>/results/<job>/result.json; trials to results/<job>/runs/<arm>-<pair>/.
+<bench dir>/results/<job>/result.json; trials to results/<job>/runs/<arm>-<pair>/, each with its own data
+dir inside its folder.
 
 Files read in the repo: bench/manifest.json (models, turns, start states), bench/jobs/<id>.json (one job each,
 run in file-name order), bench/adopted.json (settings the loop switched on for the live bot).
@@ -222,7 +223,7 @@ def start_trial(bdir: Path, job: dict, manifest: dict, arm: str, pair: int, stag
     _write_json(folder / "bench.json", {"job": job["id"], "arm": arm, "pair": pair, "stage": stage,
                                         "state": state["id"], "turns": manifest["turns"]})
     game = _game(state)
-    data = bdir / "results" / job["id"] / "data"
+    data = folder / "data"
     data.mkdir(parents=True, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if k != "PIMLO_HISTORY_DIR"}
     env.update(PIMLO_DATA_DIR=str(data), PIMLO_ROM_PATH=str(game.rom_path), PIMLO_GAME=game.id,
@@ -577,8 +578,7 @@ def prune_old(bdir: Path) -> None:
         if not isinstance(result, dict) or not isinstance(result.get("finished"), (int, float)):
             continue
         if result["finished"] < cutoff:
-            for name in ("runs", "data"):
-                shutil.rmtree(path.parent / name, ignore_errors=True)
+            shutil.rmtree(path.parent / "runs", ignore_errors=True)
 
 
 # 8. Status
