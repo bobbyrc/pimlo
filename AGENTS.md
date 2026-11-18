@@ -397,17 +397,20 @@ its default.
   holds two bot turns at once. The runner resumes only a pause it made itself.
 - **Models:** the runner never loads or unloads a model. If the manifest's model has no loaded
   instance, the comparison stops unfinished (exit 4, `note` in `result.json`); the next start resumes
-  it and finished trials are kept.
+  it and finished trials are kept. Models not loaded means no live pause, and the runner retries every
+  30 minutes.
 - **Verdict and guards:** `benchmark.py` computes the verdict by a pre-registered rule. Do not edit it
   to rescue a candidate. A candidate job whose commit touches a protected path is refused:
   `src/pimlo/games/`, `src/pimlo/model_profiles/`, `tests/test_no_game_knowledge.py`, `AGENTS.md`,
   `src/pimlo/screens.py`, `src/pimlo/progress.py`, `src/pimlo/benchmark.py`,
   `src/pimlo/bench_runner.py`, `bench/manifest.json`, `bench/adopted.json`. Exempt: A/A jobs (setting
-  null) and jobs added in the same commit as `bench/manifest.json`.
+  null) and jobs added in the same commit as `bench/manifest.json`. A candidate job may only add its
+  own default-off key to `run_settings.DEFAULTS`.
 - **Between comparisons:** `bench-forever.sh` wraps its body in a function because `git checkout`
-  rewrites the script while bash is still reading it. It deploys main to the live checkout and applies
-  `bench/adopted.json` to the live run: a run's `settings.json` stores every key once any switch was
-  flipped, so a new default does not reach the live run by itself.
+  rewrites the script while bash is still reading it. A resumed comparison runs from its recorded
+  commit (bench-forever checks it out; a moved HEAD makes it `incomplete`). It deploys main to the
+  live checkout and applies `bench/adopted.json` to the live run: a run's `settings.json` stores every
+  key once any switch was flipped, so a new default does not reach the live run by itself.
 
 ### Turns and presses
 

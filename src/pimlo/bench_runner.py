@@ -14,6 +14,7 @@ the live bot only when the bot was playing, and resumes only a pause it made its
 paths (the judge, game data, model profiles, this file) is refused, unless it came in the same commit as the manifest.
 """
 
+import ast
 import fcntl
 import hashlib
 import http.client
@@ -155,12 +156,54 @@ def _protected_refusal(job: dict, repo: Path) -> str | None:
         commit = added_in(repo, f"bench/jobs/{job['id']}.json")
         if commit == added_in(repo, "bench/manifest.json"):
             return None  # trusted: the job came with the manifest
-        names = [n for n in _git(repo, "diff", "--no-renames", "--name-only", f"{commit}^1", commit).split()
-                 if n.startswith(PROTECTED)]
+        out = _git(repo, "diff", "-z", "--no-renames", "--name-only", f"{commit}^1", commit)
+        names = [n for n in out.split("\0") if n and n.startswith(PROTECTED)]
     except RuntimeError as e:
         return f"cannot check the commit that added {job['id']}: {e}"
     if names:
         return f"commit {commit[:10]} that added {job['id']} changes protected paths: {', '.join(names)}"
+    return defaults_refusal(job, repo, commit)
+
+
+def _defaults_of(repo: Path, rev: str) -> dict:
+    """The literal DEFAULTS dict in src/pimlo/run_settings.py at rev. Raises when it cannot be read."""
+    tree = ast.parse(_git(repo, "show", f"{rev}:src/pimlo/run_settings.py"))
+    for node in tree.body:
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "DEFAULTS":
+            value = node.value
+        elif isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "DEFAULTS" for t in node.targets):
+            value = node.value
+        else:
+            continue
+        if value is None:
+            continue
+        defaults = ast.literal_eval(value)
+        if not isinstance(defaults, dict):
+            raise ValueError("DEFAULTS is not a dict")
+        return defaults
+    raise ValueError("no DEFAULTS assignment")
+
+
+def defaults_refusal(job: dict, repo: Path, commit: str) -> str | None:
+    """A candidate may add only its own key to run_settings.DEFAULTS, and only with that default off."""
+    setting = job["setting"]
+    try:
+        old = _defaults_of(repo, f"{commit}^1")
+        new = _defaults_of(repo, commit)
+    except (RuntimeError, SyntaxError, TypeError, ValueError) as e:
+        return f"cannot read DEFAULTS in src/pimlo/run_settings.py: {e}"
+    removed = [k for k in old if k not in new]
+    if removed:
+        return f"{job['id']} removes {', '.join(removed)} from run_settings.DEFAULTS"
+    changed = [k for k in old if repr(new[k]) != repr(old[k])]
+    if changed:
+        return f"{job['id']} changes the default of {', '.join(changed)}"
+    added = [k for k in new if k not in old]
+    extra = [k for k in added if k != setting]
+    if extra:
+        return f"{job['id']} adds run settings besides its own: {', '.join(extra)}"
+    if setting in added and new[setting] is not False:
+        return f"{setting} must default to False, not {new[setting]!r}"
     return None
 
 
@@ -241,14 +284,23 @@ def start_trial(bdir: Path, job: dict, manifest: dict, arm: str, pair: int, stag
     return proc
 
 
+def _signal_group(pid: int, sig: int) -> bool:
+    """Signal the process group led by pid (trials start their own session). False when no such group is left."""
+    try:
+        os.killpg(pid, sig)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
+
+
 def stop_proc(proc: subprocess.Popen) -> None:
     try:
         if proc.poll() is None:
-            proc.terminate()
+            _signal_group(proc.pid, signal.SIGTERM)
             try:
                 proc.wait(KILL_GRACE_S)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                _signal_group(proc.pid, signal.SIGKILL)
                 proc.wait()
     except (OSError, subprocess.SubprocessError):
         pass
@@ -337,18 +389,13 @@ def kill_leftovers(bdir: Path, job_id: str) -> None:
         command = _live_command(pid)
         if command is None or str(pidfile.parent) not in command:
             continue
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
+        if not _signal_group(pid, signal.SIGTERM):
             continue
         deadline = time.monotonic() + KILL_GRACE_S
         while _live_command(pid) is not None and time.monotonic() < deadline:
             time.sleep(KILL_POLL_S)
         if _live_command(pid) is not None:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            _signal_group(pid, signal.SIGKILL)
 
 
 # 4. Models
@@ -393,15 +440,21 @@ def live_post(path: str, body: dict) -> bool:
 
 def pause_live(bdir: Path) -> None:
     st = live_status()
-    if st and not st.get("paused") and not st.get("stopping") and live_post("/command", {"name": "pause"}):
-        run = st.get("run")
-        _write_json(bdir / "paused-live", {"run": run.get("id") if isinstance(run, dict) else None, "t": time.time()})
-        deadline = time.monotonic() + PAUSE_WAIT_S
-        while time.monotonic() < deadline:
-            live = live_status()
-            if not isinstance(live, dict) or not live.get("turn_in_flight"):
-                return
-            time.sleep(POLL_S)
+    if not (st and not st.get("paused") and not st.get("stopping")):
+        return
+    run = st.get("run")
+    marker = bdir / "paused-live"
+    # the marker goes first: a kill between the pause and the marker would leave the live bot paused with no marker
+    _write_json(marker, {"run": run.get("id") if isinstance(run, dict) else None, "t": time.time()})
+    if not live_post("/command", {"name": "pause"}):
+        marker.unlink(missing_ok=True)
+        return
+    deadline = time.monotonic() + PAUSE_WAIT_S
+    while time.monotonic() < deadline:
+        live = live_status()
+        if not isinstance(live, dict) or not live.get("turn_in_flight"):
+            return
+        time.sleep(POLL_S)
 
 
 def resume_live(bdir: Path) -> None:
@@ -428,8 +481,13 @@ def deploy_live(checkout: Path = LIVE_CHECKOUT, label: str = LIVE_LABEL) -> str:
         return "up to date"
     if _run(["git", "merge-base", "--is-ancestor", "HEAD", "origin/main"], checkout).returncode != 0:
         return "skip: local main is not a fast-forward of origin/main"
+    live = live_status()
+    if not (isinstance(live, dict) and live.get("paused") and not live.get("turn_in_flight")):
+        return "skip: live bot is not paused and idle"
     if _run(["git", "pull", "--ff-only", "-q"], checkout).returncode != 0:
         return "skip: git pull failed"
+    if _run(["uv", "sync", "--frozen", "-q"], checkout, timeout=600).returncode != 0:
+        return "skip: uv sync failed"
     sha = _out(["git", "rev-parse", "--short", "HEAD"], checkout) or "?"
     old = (live_status() or {}).get("started_t")
     if _run(["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{label}"]).returncode != 0:
@@ -459,6 +517,23 @@ def apply_adopted(repo: Path = REPO) -> list[str]:
 
 # 6. The comparison
 
+def pinned_commit(bdir: Path | None = None) -> str | None:
+    """The commit the oldest unfinished comparison that has trials started from; bench-forever checks it out."""
+    bdir = bench_dir() if bdir is None else bdir
+    for path in sorted((bdir / "results").glob("*/result.json"), key=lambda p: p.parent.name):
+        result = _read_json(path)
+        if isinstance(result, dict) and result.get("verdict") is None and result.get("trials"):
+            return result.get("commit")
+    return None
+
+
+def _head(repo: Path) -> str | None:
+    try:
+        return _git(repo, "rev-parse", "HEAD").strip()
+    except RuntimeError:
+        return None
+
+
 def _done_arms(trials: list[dict]) -> dict[int, set[str]]:
     done: dict[int, set[str]] = {}
     for t in trials:
@@ -469,11 +544,7 @@ def _done_arms(trials: list[dict]) -> dict[int, set[str]]:
 
 def _new_result(job: dict, manifest: dict, repo: Path) -> dict:
     setting = job["setting"]
-    try:
-        commit = _git(repo, "rev-parse", "HEAD").strip()
-    except RuntimeError:
-        commit = None
-    return {"version": 1, "id": job["id"], "job": f"bench/jobs/{job['id']}.json", "commit": commit,
+    return {"version": 1, "id": job["id"], "job": f"bench/jobs/{job['id']}.json", "commit": _head(repo),
             "started": time.time(), "finished": None, "setting": setting, "hypothesis": job.get("hypothesis"),
             "variant": {setting: True} if setting else {}, "baseline": {}, "models": manifest["models"],
             "turns": manifest["turns"], "existing_aid": setting in benchmark.EXISTING_AIDS, "trials": [],
@@ -498,6 +569,10 @@ def run_job(bdir: Path, job: dict, manifest: dict, repo: Path = REPO) -> dict:
     reason = refusal(job, manifest, bdir, repo)
     if reason:
         return _finish(bdir, result, "refused", [reason])
+    head = _head(repo)
+    old = result.get("commit")
+    if result.get("trials") and old is not None and head is not None and old != head:
+        return _finish(bdir, result, "incomplete", [f"code moved from {old[:10]} to {head[:10]} between attempts"])
     kill_leftovers(bdir, job["id"])
     result["trials"] = [t for t in result["trials"] if t.get("done")]
     write_result(bdir, result)
@@ -538,8 +613,17 @@ def _raise_exit(signum, frame) -> None:
 def _serve_job(bdir: Path, job: dict, repo: Path) -> int:
     _write_json(bdir / "runner.json", {"pid": os.getpid(), "job": job["id"], "started": time.time()})
     try:
+        manifest = load_manifest(repo)
+        reason = models_ready(manifest)
+        if reason:
+            print(f"{job['id']}: waiting: {reason}")
+            held = read_result(bdir, job["id"])
+            if held is not None:
+                held["note"] = reason
+                write_result(bdir, held)
+            return 4
         pause_live(bdir)
-        result = run_job(bdir, job, load_manifest(repo), repo)
+        result = run_job(bdir, job, manifest, repo)
         if result["verdict"] is None:
             print(f"{job['id']}: stopped unfinished: {result['note']}")
             return 4
@@ -629,7 +713,7 @@ def status(as_json: bool = False, bdir: Path | None = None, repo: Path = REPO) -
     bdir = bench_dir() if bdir is None else Path(bdir)
     out = {"bench_dir": str(bdir), "running": _running_status(bdir),
            "pending": [job["id"] for job in pending_jobs(repo, bdir)], "finished": _finished(bdir),
-           "live_paused_by_bench": (bdir / "paused-live").exists()}
+           "live_paused_by_bench": (bdir / "paused-live").exists(), "pin": pinned_commit(bdir)}
     if as_json:
         print(json.dumps(out, indent=2))
         return

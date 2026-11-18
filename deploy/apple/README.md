@@ -102,7 +102,8 @@ What it does to the live service:
 
 - During a comparison it pauses the live bot (marker `paused-live`) and resumes only a pause it made.
 - Between comparisons it deploys `origin/main` to `~/code/pimlo` when that checkout is clean, on
-  `main` and behind, then restarts the agent with `launchctl kickstart -k`.
+  `main` and behind, and only while the live bot is paused and idle. It runs `uv sync --frozen`, then
+  restarts the agent with `launchctl kickstart -k`.
 - It applies every setting in `bench/adopted.json` to the live run.
 
 It never loads or unloads models on aspen. If the manifest's model has no loaded instance, the

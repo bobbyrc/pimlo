@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -21,6 +22,7 @@ from pimlo import benchmark, model_profiles, runs
 from pimlo.config import Settings
 from pimlo.run_settings import DEFAULTS
 
+RUN_SETTINGS_BASE = 'DEFAULTS: dict[str, bool] = {"memory_diffs": True, "movement_summary": False}\n'
 STATE_TEXT = b"STATE-A"
 STATE_SHA = hashlib.sha256(STATE_TEXT).hexdigest()
 HELD_TEXT = b"STATE-B"
@@ -38,6 +40,11 @@ arm = json.loads((run / "bench.json").read_text())["arm"]
 # outside the trial folder: start_trial wipes the folder (and its data dir) before each retry
 marker = Path(os.environ["FAKE_MARKER"])
 if mode == "sleep":
+    time.sleep(60)
+if mode == "spawn":
+    import subprocess
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    (run / "child.pid").write_text(str(child.pid))
     time.sleep(60)
 if mode == "flaky" and arm == "variant" and not marker.exists():
     marker.parent.mkdir(parents=True, exist_ok=True)
@@ -224,7 +231,7 @@ def test_protected_paths_in_git_history(world):
     # commit 1: manifest, job a and progress.py: trusted because the job came with the manifest
     commit(repo, "1", {"bench/manifest.json": manifest_text,
                        "bench/jobs/a.json": json.dumps({"setting": "movement_summary", "hypothesis": "h"}),
-                       "src/pimlo/progress.py": "a"})
+                       "src/pimlo/progress.py": "a", "src/pimlo/run_settings.py": RUN_SETTINGS_BASE})
     # commit 2: job b plus an edit to a protected file: refused
     commit(repo, "2", {"bench/jobs/b.json": json.dumps({"setting": "movement_summary", "hypothesis": "h"}),
                        "src/pimlo/progress.py": "b"})
@@ -339,7 +346,8 @@ def test_run_pair_deadline_stops_trials(world, monkeypatch):
 def test_kill_leftovers_stops_only_verified_pid(world):
     folder = br.trial_dir(world["bdir"], "j", "variant", 0)
     folder.mkdir(parents=True)
-    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(folder)])
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(folder)],
+                            start_new_session=True)
     (folder / "trial.pid").write_text(str(proc.pid))
     try:
         br.kill_leftovers(world["bdir"], "j")
@@ -435,7 +443,8 @@ BASE_ANSWERS = {
     "git status --porcelain": (0, ""), "git rev-parse --abbrev-ref HEAD": (0, "main"),
     "git fetch -q origin": (0, ""), "git rev-list --count HEAD..origin/main": (0, "2"),
     "git merge-base --is-ancestor": (0, ""), "git pull --ff-only -q": (0, ""),
-    "git rev-parse --short HEAD": (0, "abc1234"), "launchctl kickstart": (0, ""),
+    "git rev-parse --short HEAD": (0, "abc1234"), "uv sync --frozen -q": (0, ""),
+    "launchctl kickstart": (0, ""),
 }
 
 
@@ -458,7 +467,8 @@ def test_deploy_live_deploys_and_kickstarts(monkeypatch, tmp_path):
     run, calls = fake_git(BASE_ANSWERS)
     monkeypatch.setattr(br, "_run", run)
     monkeypatch.setattr(br, "live_status", lambda: {
-        "stopping": False, "started_t": 2.0 if any(c[0] == "launchctl" for c in calls) else 1.0})
+        "paused": True, "turn_in_flight": False, "stopping": False,
+        "started_t": 2.0 if any(c[0] == "launchctl" for c in calls) else 1.0})
     monkeypatch.setattr(br, "DEPLOY_WAIT_S", 1)
     assert br.deploy_live(tmp_path, "com.test.label") == "deployed abc1234"
     assert ["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/com.test.label"] in calls
@@ -467,7 +477,8 @@ def test_deploy_live_deploys_and_kickstarts(monkeypatch, tmp_path):
 def test_deploy_live_times_out_when_started_t_never_changes(monkeypatch, tmp_path):
     run, calls = fake_git(BASE_ANSWERS)
     monkeypatch.setattr(br, "_run", run)
-    monkeypatch.setattr(br, "live_status", lambda: {"stopping": False, "started_t": 1.0})
+    monkeypatch.setattr(br, "live_status", lambda: {"paused": True, "turn_in_flight": False,
+                                                    "stopping": False, "started_t": 1.0})
     monkeypatch.setattr(br, "DEPLOY_WAIT_S", 0.1)
     monkeypatch.setattr(br, "POLL_S", 0.01)
     assert br.deploy_live(tmp_path, "lbl") == \
@@ -607,3 +618,239 @@ def test_prune_old_keeps_result_drops_trials(world):
     br.prune_old(bdir)
     assert (bdir / "results" / "old" / "result.json").exists()
     assert not (bdir / "results" / "old" / "runs").exists()
+
+
+# 9. Review fixes
+
+def job_text(setting):
+    return json.dumps({"setting": setting, "hypothesis": "h"})
+
+
+def test_protected_names_with_unusual_characters_are_refused(world):
+    repo, bdir = world["repo"], world["bdir"]
+    git(repo, "init", "-q", "-b", "main")
+    commit(repo, "1", {"bench/manifest.json": (repo / "bench" / "manifest.json").read_text(),
+                       "src/pimlo/run_settings.py": RUN_SETTINGS_BASE})
+    commit(repo, "2", {"bench/jobs/b.json": job_text("movement_summary"), "src/pimlo/games/é.py": "x"})
+    commit(repo, "3", {"bench/jobs/c.json": job_text("movement_summary"), "src/pimlo/games/a b.py": "x"})
+    reason = br.refusal(load(repo, "b"), manifest_for(), bdir, repo)
+    assert reason and "src/pimlo/games/é.py" in reason
+    reason = br.refusal(load(repo, "c"), manifest_for(), bdir, repo)
+    assert reason and "src/pimlo/games/a b.py" in reason
+
+
+BASE_PLUS_NEW = RUN_SETTINGS_BASE.replace("}", ', "new_aid": False}')
+
+
+def defaults_repo(world, base, new):
+    """Commit 1 holds the manifest and base run_settings (None: no file); commit 2 holds new. Returns commit 2."""
+    repo = world["repo"]
+    git(repo, "init", "-q", "-b", "main")
+    files = {"bench/manifest.json": (repo / "bench" / "manifest.json").read_text()}
+    if base is not None:
+        files["src/pimlo/run_settings.py"] = base
+    commit(repo, "1", files)
+    commit(repo, "2", {"src/pimlo/run_settings.py": new})
+    return git(repo, "rev-parse", "HEAD").strip()
+
+
+def test_defaults_refusal_allows_only_its_own_default_off_key(world):
+    head = defaults_repo(world, RUN_SETTINGS_BASE, BASE_PLUS_NEW)
+    assert br.defaults_refusal({"id": "j", "setting": "new_aid"}, world["repo"], head) is None
+
+
+@pytest.mark.parametrize("new, text", [
+    (BASE_PLUS_NEW.replace('"new_aid": False', '"new_aid": True'), "new_aid must default to False"),
+    (BASE_PLUS_NEW.replace('"movement_summary": False', '"movement_summary": True'),
+     "changes the default of movement_summary"),
+    (BASE_PLUS_NEW.replace('"movement_summary": False, ', ''), "removes movement_summary"),
+    (BASE_PLUS_NEW.replace('"new_aid": False', '"new_aid": False, "other": False'), "other"),
+    ("X = 1\n", "cannot read DEFAULTS"),
+])
+def test_defaults_refusal_refuses_other_changes(world, new, text):
+    head = defaults_repo(world, RUN_SETTINGS_BASE, new)
+    reason = br.defaults_refusal({"id": "j", "setting": "new_aid"}, world["repo"], head)
+    assert reason and text in reason
+
+
+def test_defaults_refusal_missing_file_is_refused(world):
+    head = defaults_repo(world, None, BASE_PLUS_NEW)
+    reason = br.defaults_refusal({"id": "j", "setting": "new_aid"}, world["repo"], head)
+    assert reason and "cannot read DEFAULTS" in reason
+
+
+def test_refusal_applies_defaults_check_to_a_job_commit(world):
+    repo = world["repo"]
+    git(repo, "init", "-q", "-b", "main")
+    commit(repo, "1", {"bench/manifest.json": (repo / "bench" / "manifest.json").read_text(),
+                       "src/pimlo/run_settings.py": RUN_SETTINGS_BASE})
+    commit(repo, "2", {"bench/jobs/j.json": job_text("movement_summary"),
+                       "src/pimlo/run_settings.py": RUN_SETTINGS_BASE.replace("True", "False")})
+    reason = br.refusal(load(repo, "j"), manifest_for(), world["bdir"], repo)
+    assert reason and "changes the default of memory_diffs" in reason
+
+
+def test_pinned_commit_picks_oldest_unfinished_result_with_trials(world, capsys):
+    bdir, repo = world["bdir"], world["repo"]
+    assert br.pinned_commit(bdir) is None
+    br.write_result(bdir, {"id": "b", "verdict": None, "commit": "bbb", "trials": [{"done": True}]})
+    br.write_result(bdir, {"id": "a", "verdict": None, "commit": "aaa", "trials": [{"done": True}]})
+    br.write_result(bdir, {"id": "0", "verdict": None, "commit": "zero", "trials": []})
+    br.write_result(bdir, {"id": "c", "verdict": "win", "commit": "ccc", "trials": [{"done": True}]})
+    assert br.pinned_commit(bdir) == "aaa"
+    br.status(as_json=True, bdir=bdir, repo=repo)
+    assert json.loads(capsys.readouterr().out)["pin"] == "aaa"
+
+
+def test_run_job_resumed_from_moved_commit_is_incomplete(world, monkeypatch):
+    repo, bdir = world["repo"], world["bdir"]
+    git(repo, "init", "-q", "-b", "main")
+    commit(repo, "1", {"README.md": "x"})
+    head = git(repo, "rev-parse", "HEAD").strip()
+    write_job(repo, "aa", None)
+    br.write_result(bdir, {"id": "aa", "verdict": None, "commit": "1234567890" + "a" * 30,
+                           "trials": [{"arm": "variant", "pair": 0, "done": True}]})
+    monkeypatch.setattr(br, "run_pair", lambda *a, **k: pytest.fail("no trials expected"))
+    result = br.run_job(bdir, load(repo, "aa"), manifest_for(), repo)
+    assert result["verdict"] == "incomplete"
+    assert result["reasons"] == [f"code moved from 1234567890 to {head[:10]} between attempts"]
+
+
+def test_pause_writes_marker_before_pause_post(world, monkeypatch):
+    bdir = world["bdir"]
+    marker = bdir / "paused-live"
+    seen = []
+    monkeypatch.setattr(br, "live_status", lambda: {"paused": False, "stopping": False, "run": {"id": "r1"},
+                                                    "turn_in_flight": False})
+
+    def post(path, body):
+        if body == {"name": "pause"}:
+            seen.append(marker.exists())
+        return True
+    monkeypatch.setattr(br, "live_post", post)
+    br.pause_live(bdir)
+    assert seen == [True]
+
+    marker.unlink()
+    monkeypatch.setattr(br, "live_post", lambda path, body: False)
+    br.pause_live(bdir)
+    assert not marker.exists()
+
+
+def test_deploy_live_skips_unless_paused_and_idle(monkeypatch, tmp_path):
+    monkeypatch.setattr(br, "DEPLOY_WAIT_S", 0.1)
+    for status in ({"paused": False, "turn_in_flight": False}, {"paused": True, "turn_in_flight": True}):
+        run, calls = fake_git(BASE_ANSWERS)
+        monkeypatch.setattr(br, "_run", run)
+        monkeypatch.setattr(br, "live_status", lambda status=status: {**status, "stopping": False, "started_t": 1.0})
+        assert br.deploy_live(tmp_path, "lbl") == "skip: live bot is not paused and idle"
+        assert not any(c[:3] == ["git", "pull", "--ff-only"] for c in calls)
+        assert not any(c[0] == "launchctl" for c in calls)
+
+
+def test_deploy_live_pulls_syncs_then_restarts(monkeypatch, tmp_path):
+    run, calls = fake_git(BASE_ANSWERS)
+    monkeypatch.setattr(br, "_run", run)
+    monkeypatch.setattr(br, "live_status", lambda: {
+        "paused": True, "turn_in_flight": False, "stopping": False,
+        "started_t": 2.0 if any(c[0] == "launchctl" for c in calls) else 1.0})
+    monkeypatch.setattr(br, "DEPLOY_WAIT_S", 1)
+    assert br.deploy_live(tmp_path, "com.test.label") == "deployed abc1234"
+    pull = next(i for i, c in enumerate(calls) if c[:3] == ["git", "pull", "--ff-only"])
+    sync = next(i for i, c in enumerate(calls) if c[:3] == ["uv", "sync", "--frozen"])
+    kick = next(i for i, c in enumerate(calls) if c[0] == "launchctl")
+    assert pull < sync < kick
+    assert calls[sync] == ["uv", "sync", "--frozen", "-q"]
+
+
+def test_deploy_live_skips_restart_when_uv_sync_fails(monkeypatch, tmp_path):
+    run, calls = fake_git({**BASE_ANSWERS, "uv sync --frozen -q": (1, "")})
+    monkeypatch.setattr(br, "_run", run)
+    monkeypatch.setattr(br, "DEPLOY_WAIT_S", 0.1)
+    monkeypatch.setattr(br, "live_status", lambda: {"paused": True, "turn_in_flight": False,
+                                                    "stopping": False, "started_t": 1.0})
+    assert br.deploy_live(tmp_path, "lbl") == "skip: uv sync failed"
+    assert not any(c[0] == "launchctl" for c in calls)
+
+
+def _wait_child(folder, timeout=20):
+    path = folder / "child.pid"
+    deadline = time.monotonic() + timeout
+    while not path.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return int(path.read_text())
+
+
+def _gone(pid, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _kill_pids(*pids):
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
+def _start_spawning_trial(world, monkeypatch):
+    fake_scores(monkeypatch)
+    use_fake_bot(world["tmp"], monkeypatch, "spawn")
+    write_job(world["repo"], "j", "movement_summary")
+    manifest = manifest_for()
+    proc = br.start_trial(world["bdir"], load(world["repo"], "j"), manifest, "variant", 0, "tuning",
+                          manifest["states"][0])
+    return proc, br.trial_dir(world["bdir"], "j", "variant", 0)
+
+
+def test_stop_proc_stops_the_trial_process_group(world, monkeypatch):
+    proc, folder = _start_spawning_trial(world, monkeypatch)
+    child = None
+    try:
+        child = _wait_child(folder)
+        br.stop_proc(proc)
+        assert _gone(child), "the trial's child process survived stop_proc"
+        assert proc.poll() is not None
+    finally:
+        _kill_pids(*[p for p in (proc.pid, child) if p])
+        proc.wait(timeout=20)
+
+
+def test_kill_leftovers_stops_the_trial_process_group(world, monkeypatch):
+    proc, folder = _start_spawning_trial(world, monkeypatch)
+    child = None
+    try:
+        child = _wait_child(folder)
+        br.kill_leftovers(world["bdir"], "j")
+        assert _gone(child), "the trial's child process survived kill_leftovers"
+        assert proc.wait(timeout=20) != 0
+    finally:
+        _kill_pids(*[p for p in (proc.pid, child) if p])
+        proc.wait(timeout=20)
+
+
+def test_serve_job_waits_without_pausing_when_models_not_loaded(world, monkeypatch):
+    repo, bdir = world["repo"], world["bdir"]
+    write_job(repo, "aa", None)
+    job = load(repo, "aa")
+    posts = []
+    monkeypatch.setattr(br, "models_ready", lambda manifest: "models not loaded: esc-m")
+    monkeypatch.setattr(br, "live_status", lambda: {"paused": False, "stopping": False, "run": {"id": "r1"},
+                                                    "turn_in_flight": False})
+    monkeypatch.setattr(br, "live_post", lambda path, body: posts.append((path, body)) or True)
+    monkeypatch.setattr(br, "run_job", lambda *a, **k: pytest.fail("no run expected"))
+    assert br._serve_job(bdir, job, repo) == 4
+    assert not any(body == {"name": "pause"} for _, body in posts)
+    assert br.read_result(bdir, "aa") is None  # no result is created just to hold the note
+
+    br.write_result(bdir, {"id": "aa", "verdict": None, "trials": [], "note": None})
+    assert br._serve_job(bdir, job, repo) == 4
+    assert br.read_result(bdir, "aa")["note"] == "models not loaded: esc-m"
+    assert not any(body == {"name": "pause"} for _, body in posts)
