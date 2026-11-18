@@ -520,6 +520,7 @@ def run_job(bdir: Path, job: dict, manifest: dict, repo: Path = REPO) -> dict:
         result["note"] = None
         trials = run_pair(bdir, job, manifest, pair, stage, state)
         result["trials"] = [t for t in result["trials"] if t["pair"] != pair] + trials
+        _judge(result, aa)
         write_result(bdir, result)
         failed = [t["arm"] for t in trials if not t["done"]]
         if failed:

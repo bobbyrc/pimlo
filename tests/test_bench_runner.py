@@ -528,6 +528,29 @@ def test_run_job_models_not_ready_then_resumes(world, monkeypatch):
     assert second["verdict"] == "inconclusive" and second["note"] is None
 
 
+def test_run_job_result_json_reflects_completed_pair(world, monkeypatch):
+    # the real judge: one complete tuning pair is "1 of 6 tuning pairs"
+    fake_scores(monkeypatch)
+    use_fake_bot(world["tmp"], monkeypatch, "ok")
+    write_job(world["repo"], "aa", None)
+    job = load(world["repo"], "aa")
+    seen_on_disk = []
+    answers = [None]
+
+    def models_ready(manifest):
+        # the second call happens right after pair 0 was written: result.json must already be current
+        if answers:
+            return answers.pop(0)
+        seen_on_disk.append(br.read_result(world["bdir"], "aa")["reasons"])
+        return "models not loaded: esc-m"
+    monkeypatch.setattr(br, "models_ready", models_ready)
+
+    result = br.run_job(world["bdir"], job, manifest_for(), world["repo"])
+    assert seen_on_disk == [["1 of 6 tuning pairs"]]
+    assert br.read_result(world["bdir"], "aa")["reasons"] == ["1 of 6 tuning pairs"]
+    assert result["verdict"] is None and result["note"] == "models not loaded: esc-m"
+
+
 # 7. serve and status
 
 def test_serve_returns_3_without_jobs(world, monkeypatch):
