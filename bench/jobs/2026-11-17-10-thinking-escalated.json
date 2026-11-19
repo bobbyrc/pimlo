@@ -1,0 +1,4 @@
+{
+  "setting": "thinking_escalated",
+  "hypothesis": "Letting the model reason before replying on escalated turns gives it room to plan presses on the turns where it is stuck, so it finds more new screens."
+}

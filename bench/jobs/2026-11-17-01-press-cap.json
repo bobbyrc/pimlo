@@ -1,0 +1,4 @@
+{
+  "setting": "press_cap",
+  "hypothesis": "Capping a turn at 3 presses makes each reply easier to check against the next screen, so the model finds more new screens."
+}

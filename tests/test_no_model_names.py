@@ -26,6 +26,8 @@ KNOWN = {
     ("admin_static/app.js", "bonsai"): _ADMIN,
     ("admin_static/app.js", "qwen"): _ADMIN,
     ("admin_static/app.js", "ternary-bonsai-2-9b"): _ADMIN,
+    ("bench_runner.py", "bonsai"): _KEY,
+    ("bench_runner.py", "laya"): _LAYA,
     ("bot.py", "bonsai"): _KEY,
     ("bot.py", "laya"): _LAYA,
     ("fast_brain.py", "laya"): _LAYA,

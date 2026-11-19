@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  User LaunchAgent for the self-improvement bench runner (docs/proposals/self-improvement-loop.md).
+  Runs bench-forever.sh from the checkout ~/code/pimlo-bench (origin/main). Starts at login and
+  restarts if it exits. Stop it with: launchctl bootout gui/501/com.bcraig.pimlo.bench
+  Stopping mid-comparison kills the trial bots by PID and resumes the live bot.
+  No PIMLO_HISTORY_DIR: trial folders keep their own history, and a launchd process touching
+  /Volumes/Data would raise a TCC consent prompt. PIMLO_PLANNER_URL is aspen's Tailscale address,
+  for the same Local Network privacy reason as the live agent.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.bcraig.pimlo.bench</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/Users/you/code/pimlo-bench/deploy/apple/bench-forever.sh</string>
+  </array>
+  <key>WorkingDirectory</key><string>/Users/you/code/pimlo-bench</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HOME</key><string>/Users/you</string>
+    <key>PIMLO_PLANNER_URL</key><string>http://100.64.0.1:1234</string>
+  </dict>
+  <key>StandardOutPath</key><string>/Users/you/.local/share/pimlo/bench/launchd.log</string>
+  <key>StandardErrorPath</key><string>/Users/you/.local/share/pimlo/bench/launchd.log</string>
+  <key>ProcessType</key><string>Background</string>
+  <key>ExitTimeOut</key><integer>60</integer>
+</dict>
+</plist>

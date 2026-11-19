@@ -1,0 +1,4 @@
+{
+  "setting": "show_removed",
+  "hypothesis": "Listing the last five notebook entries that were removed shows the model what it has already dropped, so it finds more new screens."
+}

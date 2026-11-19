@@ -1,0 +1,4 @@
+{
+  "setting": "movement_summary",
+  "hypothesis": "Telling the model how far the view scrolled over recent turns helps it tell moving from stuck, so it finds more new screens."
+}

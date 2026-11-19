@@ -52,6 +52,12 @@ disagree, the spec wins and this file should be fixed.
    goal was set, measured from frames by phase correlation; approved 2026-11-10 under the owner's
    overnight mandate, run setting `movement_summary`, default off, for owner review). Anything else
    that helps the bot needs the owner's approval.
+   **Standing mandate (owner, 2026-11-17):** a new generic aid that beats the defaults on the
+   benchmark (verdict `win`, `docs/proposals/self-improvement-loop.md`) may be switched on by default
+   without asking first; each one is appended here, dated, "on by default under the owner's standing
+   mandate, 2026-11-17", with its bench result, for the owner's later review. Rules 1-5 and 7-10 stay
+   binding: a change that would need one of them relaxed is written up in `docs/proposals/` for the
+   owner instead of built. Loop wins so far: none.
    **Owner review required (built default off):** the button-labels brief sentence
    (`button_labels_note`, 2026-11-10), per-press outcomes in the recent turns (`press_outcomes`,
    2026-11-11; its A/B showed no visible effect on play), the list of recently removed notebook
@@ -196,6 +202,8 @@ Per-run switches in `runs/<id>/settings.json`; `run_settings.DEFAULTS` is the au
 (twenty-four). The admin's Experiment page writes them (`POST /settings`) and every turn reads them, so
 a flip applies from the next turn (except `emulator_service`,
 read once at start: a flip applies on the next restart).
+The self-improvement loop flips a default only on a benchmark win (rule 6's standing mandate) and
+lists it in `bench/adopted.json`, which the bench runner applies to the live run.
 Saved values win over defaults; unknown keys (deleted switches
 such as `forced_explore`, `rules_reminder`, `contradiction_marks`, `affordance_untried_first`,
 `facts_money`, `facts_badges`, `facts_party`, `facts_battle`) are dropped on load. A new switch needs
@@ -373,6 +381,36 @@ its default.
   `list_games`, `load_game`, `unload_game`, `press`, `screenshot`, `audio_chunk`, `read_memory`,
   `status`, and `reset` only with `--allow-reset`. No tool writes memory, loads or saves states or
   rewinds; the server picks the battery file. pimlo itself never calls reset (D3: no reset for now).
+
+### Bench runner
+
+- **What it is:** `src/pimlo/bench_runner.py`, started by the LaunchAgent `com.bcraig.pimlo.bench` on
+  apple from its own checkout `~/code/pimlo-bench` at `origin/main`. `benchmark serve --one` runs the
+  oldest pending job (one comparison, with its verdict) and exits; `deploy/apple/bench-forever.sh`
+  loops it.
+- **Trials:** a comparison runs a variant bot and a baseline bot at once, pair by pair, each
+  `pimlo.bot --turns 300 --no-laya` from a state in `bench/manifest.json`, in a fresh data dir of its
+  own, inside the trial folder (`runs/<arm>-<pair>/data`). No live prompt overrides, spend or history reach them. A trial that fails or
+  runs past 60 minutes is killed by PID and rerun once; a second failure makes the comparison
+  `incomplete`.
+- **Live bot:** paused during a comparison (marker `paused-live`) because aspen's 16384-token context
+  holds two bot turns at once. The runner resumes only a pause it made itself.
+- **Models:** the runner never loads or unloads a model. If the manifest's model has no loaded
+  instance, the comparison stops unfinished (exit 4, `note` in `result.json`); the next start resumes
+  it and finished trials are kept. Models not loaded means no live pause, and the runner retries every
+  30 minutes.
+- **Verdict and guards:** `benchmark.py` computes the verdict by a pre-registered rule. Do not edit it
+  to rescue a candidate. A candidate job whose commit touches a protected path is refused:
+  `src/pimlo/games/`, `src/pimlo/model_profiles/`, `tests/test_no_game_knowledge.py`, `AGENTS.md`,
+  `src/pimlo/screens.py`, `src/pimlo/progress.py`, `src/pimlo/benchmark.py`,
+  `src/pimlo/bench_runner.py`, `bench/manifest.json`, `bench/adopted.json`. Exempt: A/A jobs (setting
+  null) and jobs added in the same commit as `bench/manifest.json`. A candidate job may only add its
+  own default-off key to `run_settings.DEFAULTS`, and a candidate job whose bot.py diff touches how screens are recorded (`screen_new`, `screens.visit`, `fingerprint(`, `self.screens`) is refused, and a trial whose screen_new count disagrees with its `screens.json` (written by protected `screens.py`) fails the "screens" guard.
+- **Between comparisons:** `bench-forever.sh` wraps its body in a function because `git checkout`
+  rewrites the script while bash is still reading it. A resumed comparison runs from its recorded
+  commit (bench-forever checks it out; a moved HEAD makes it `incomplete`). It deploys main to the
+  live checkout and applies `bench/adopted.json` to the live run: a run's `settings.json` stores every
+  key once any switch was flipped, so a new default does not reach the live run by itself.
 
 ### Turns and presses
 
@@ -565,3 +603,4 @@ its default.
 | Remote models, cost, daily cap | `src/pimlo/planner_client.py`, `src/pimlo/spend.py`, `<data_dir>/spend.json`, `docs/measurements/2026-11-frontier-fixes.md` |
 | Learning-loop directions tested offline (credit, now slot, scored predictions) | `docs/measurements/2026-11-learning-loop.md`, `docs/measurements/2026-11-learning-aids.md` |
 | Emulator service, core table, MCP server | `src/pimlo/libretro/`, `src/pimlo/emulator_service.py`, `emulator.CORES`, `src/pimlo/mcp_emulator.py`, `docs/measurements/2026-11-emulator-service.md` |
+| Self-improvement loop: bench, comparisons, what was tried | `docs/proposals/self-improvement-loop.md`, `docs/measurements/loop-log.md`, `src/pimlo/bench_runner.py`, `python -m pimlo.benchmark status`, apple `~/.local/share/pimlo/bench/` |

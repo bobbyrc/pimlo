@@ -112,6 +112,7 @@ class Bot:
         self._stop = threading.Event()
         self._cmd_lock = threading.Lock()  # a command is either queued before the stop, and applied, or refused
         self._started = False
+        self._turns_logged = 0  # finished turns, for run's max_turns
         # turn state
         self._turn_future: Future | None = None
         self._turn_escalated = False
@@ -183,7 +184,7 @@ class Bot:
             "spend": self.spend.snapshot(),
         }
 
-    def run(self, duration_s: float | None) -> None:
+    def run(self, duration_s: float | None, max_turns: int | None = None) -> None:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         died = False
         self._event("start", resumed=bool(self._snapshots()), fast=self.fast_loop is not None)
@@ -202,6 +203,8 @@ class Bot:
                 obs = self.loop.latest()
                 t = obs.frame_no / self.platform.fps
                 if duration_s is not None and t >= duration_s:
+                    break
+                if max_turns is not None and self._turns_logged >= max_turns:
                     break
                 self._tick(obs, t)
                 if t - last_snapshot_t >= self.snapshot_every_s:
@@ -248,6 +251,8 @@ class Bot:
                 self._event("history_failed", error=err)
         with open(path, "a") as f:
             f.write(json.dumps({"t": time.time(), "kind": kind, **fields}, default=str) + "\n")
+        if kind == "turn":
+            self._turns_logged += 1
         self.progress.on_event(kind, fields)
 
     def _event_quiet(self, kind: str, **fields) -> None:
@@ -861,6 +866,7 @@ def build_parts(s, no_laya: bool, integration_dir: Path | None = None, run_dir: 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="pimlo.bot")
     ap.add_argument("--minutes", type=float, default=None, help="game minutes to play (default: forever)")
+    ap.add_argument("--turns", type=int, default=None, help="finished turns to play, then stop (default: no limit)")
     ap.add_argument("--fast", action="store_true", help="run faster than real time")
     ap.add_argument("--no-laya", action="store_true", help="no fast loop; slow brain only")
     ap.add_argument("--run-dir", type=Path, default=None)
@@ -877,7 +883,7 @@ def main(argv: list[str] | None = None) -> None:
               progress_probe=probe, spend=Spend(s.data_dir / "spend.json", run_dir.name))
     signal.signal(signal.SIGTERM, signal.default_int_handler)  # like Ctrl-C: run's finally cleans up
     try:
-        bot.run(args.minutes * 60 if args.minutes else None)
+        bot.run(args.minutes * 60 if args.minutes else None, max_turns=args.turns)
     except GameLoopError as e:
         print(f"fatal: {e}", file=sys.stderr)
         sys.exit(1)

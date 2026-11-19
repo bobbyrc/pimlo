@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "turns": 300,
+  "models": {
+    "slow": "ornith-1.5-35b-a3b",
+    "escalation": "ornith-1.5-35b-a3b"
+  },
+  "states": [
+    {
+      "id": "red-start",
+      "role": "tuning",
+      "game": "PokemonRed-GameBoy",
+      "sha256": "e98b9925fe8cc98a63f0a49e8a9c9fc8cb39558c32e11220030045004ad70690",
+      "source": "the integration's start.state, gunzipped (the in-game start, as short_bench.py uses)"
+    },
+    {
+      "id": "red-town",
+      "role": "tuning",
+      "game": "PokemonRed-GameBoy",
+      "sha256": "76f90eac253b052e7e0c57f12248acdf9cb6a9670204f993465d89d5a2004edc",
+      "source": "apple runs/gemma-2h-bench-20261110-102152/snapshot-1794331036.state (outdoors)"
+    },
+    {
+      "id": "red-lab",
+      "role": "held_out",
+      "game": "PokemonRed-GameBoy",
+      "sha256": "366a9ae1d1b1d882a0b3e30990b657f6bcebb64564062dee3901074f8d2605e9",
+      "source": "apple runs/pure-ornith-2h-bench-20261110-201030/snapshot-1794376559.state (inside a building)"
+    },
+    {
+      "id": "ps2-a",
+      "role": "held_out",
+      "game": "PhantasyStarIi-Genesis-v0",
+      "sha256": "37df8bcdc3475690b77454c983ad13769b843653c7ba6f5c1a230486192f0c0b",
+      "source": "apple runs/ps2-ornith-qwen-2h-bench-20261111-010348/snapshot-1794388129.state (in a town)"
+    }
+  ]
+}
