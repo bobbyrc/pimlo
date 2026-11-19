@@ -325,23 +325,67 @@ def test_turn_input_carries_idle_memory(tmp_path):
 
 
 class GatedCountingEmu(CountingEmu):
-    """CountingEmu that runs no frame while its gate is cleared, so the frame the bot reads for its idle
-    memory is at most one frame before the frame its first press runs on."""
+    """CountingEmu whose frames the test paces by what the bot has seen, never by wall-clock time.
+
+    The emulator is unthrottled in these tests, so left alone the number of frames between two events depends on
+    how fast the other threads run. attach() ties it to the bot instead: it never runs more than AHEAD frames
+    past the newest frame the bot has fetched, and when the first turn starts it is parked two frames after that
+    turn's screen. Every gap the test compares is then bounded (2..AHEAD frames), whatever the machine's speed.
+    """
+
+    AHEAD = 40  # past the 30 frames the bot waits to settle, well under the 128 the mod-256 compare allows
 
     def __init__(self):
         super().__init__()
-        self.gate = threading.Event()
-        self.gate.set()
+        self.cond = threading.Condition()
+        self.limit = self.AHEAD
+        self.seen = -1  # newest frame_no the bot fetched
+        self.pinned = self.released = False
 
     def step(self, pressed=frozenset()):
-        self.gate.wait()
+        with self.cond:
+            self.cond.wait_for(lambda: self.n < self.limit)
         super().step(pressed)
+
+    def attach(self, bot):
+        latest, start_turn = bot.loop.latest, bot._start_turn
+
+        def watched():
+            obs = latest()
+            with self.cond:
+                self.seen = max(self.seen, obs.frame_no)
+                if not (self.pinned or self.released):
+                    self.limit = max(self.limit, self.seen + self.AHEAD)
+                    self.cond.notify_all()
+            return obs
+
+        def pinned_start(obs, t):
+            with self.cond:
+                if not (self.pinned or self.released):  # the first turn only
+                    self.pinned = True
+                    self.limit = obs.frame_no + 2
+                    self.cond.notify_all()
+            return start_turn(obs, t)
+
+        bot.loop.latest, bot._start_turn = watched, pinned_start
+
+    def parked_and_seen(self):
+        """Parked at its limit, and the bot has fetched the frame it is parked on."""
+        with self.cond:
+            return self.pinned and self.n >= self.limit and self.seen >= self.n
+
+    def release(self):
+        with self.cond:
+            self.released = True
+            self.limit = float("inf")
+            self.cond.notify_all()
 
 
 class HeldReplyBrain(RecordingBrain):
     """Hands its presses over during its first turn and keeps that turn open until the bot has written
-    turn_early, so the idle pair is recorded before the second turn starts. The emulator is frozen from the
-    hand-over until the presses are queued, so the bot's memory read cannot run ahead of the press."""
+    turn_early, so the idle pair is recorded before the second turn starts. The emulator stays parked from the
+    turn's start until the presses are queued, and the presses are handed over only once the bot has fetched the
+    parked frame, so the bot's memory read can neither run ahead of the press nor lag behind the park."""
 
     def __init__(self, presses, emu, run_dir):
         super().__init__(presses)
@@ -352,16 +396,14 @@ class HeldReplyBrain(RecordingBrain):
         self.calls.append(escalate)
         first = len(self.inputs) == 1
         if first:
-            start = self.emu.n
-            wait_until(lambda: self.emu.n >= start + 2, timeout=30, what="the emulator to run two frames")
-            self.emu.gate.clear()
+            wait_until(self.emu.parked_and_seen, timeout=30, what="the emulator to park and the bot to see it")
         try:
             inp.on_presses(list(self.presses), "t")
             wait_until(lambda: turn_early_written(self.run_dir), timeout=30,
                        what="the bot to start the early presses")
         finally:
             if first:
-                self.emu.gate.set()
+                self.emu.release()
         return SlowDecision("t", list(self.presses), [], [], [], "m", 0.0, None, None)
 
 
@@ -374,11 +416,12 @@ def test_idle_memory_pairs_turn_start_with_a_later_memory(tmp_path):
     emu = GatedCountingEmu()
     brain = HeldReplyBrain([A], emu, tmp_path)  # its presses start early, through _start_early_presses
     bot = Bot(emu, brain, None, tmp_path, realtime=False)
+    emu.attach(bot)
     t = run_bg(bot)
     try:
         wait_until(lambda: len(getattr(brain, "inputs", [])) >= 2, timeout=30, what="the second turn to start")
     finally:
-        emu.gate.set()
+        emu.release()
         bot.stop()
         t.join(5)
     assert len(brain.inputs[1].idle_memory) == 1

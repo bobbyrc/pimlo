@@ -152,20 +152,66 @@ def test_bot_stall_exits_with_code_3(tmp_path, monkeypatch):
 
 
 def test_advancing_frame_seq_does_not_exit(tmp_path, monkeypatch):
+    # Virtual time: each wait() is one check interval. The frame counter advances on every check, so the
+    # watcher must never see a stall, however slowly the machine runs the loop.
     monkeypatch.setattr(service, "BOT_CHECK_S", 0.02)
     monkeypatch.setattr(service, "BOT_STALL_GRACE_S", 0.05)
     monkeypatch.setattr(service, "BOT_STALL_AFTER_S", 0.05)
     codes = []
     monkeypatch.setattr(service, "_EXIT", codes.append)
-    stop = threading.Event()
-    t = threading.Thread(target=service._watch_bot, args=(tmp_path, time.monotonic(), stop), daemon=True)
-    t.start()
-    for i in range(30):
-        (tmp_path / "frame.bin").write_bytes(struct.pack("<Q", i) + bytes(8))
-        time.sleep(0.01)
-    stop.set()
-    t.join(5)
-    assert codes == [] and not t.is_alive()
+
+    class Clock:
+        now = 100.0
+
+        def monotonic(self):
+            return self.now
+
+    clock = Clock()
+    monkeypatch.setattr(service, "time", clock)
+
+    class Ticks:
+        """A stop event whose wait() runs one virtual interval: the bot writes a frame, then time moves on."""
+
+        def __init__(self, n):
+            self.left, self.i = n, 0
+
+        def wait(self, timeout):
+            if self.left == 0:
+                return True
+            self.left -= 1
+            self.i += 1
+            (tmp_path / "frame.bin").write_bytes(struct.pack("<Q", self.i) + bytes(8))
+            clock.now += timeout
+            return False
+
+    service._watch_bot(tmp_path, clock.now - 1.0, Ticks(30))
+    assert codes == []
+
+
+def test_a_frozen_frame_seq_exits(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "BOT_CHECK_S", 0.02)
+    monkeypatch.setattr(service, "BOT_STALL_GRACE_S", 0.05)
+    monkeypatch.setattr(service, "BOT_STALL_AFTER_S", 0.05)
+    codes = []
+    monkeypatch.setattr(service, "_EXIT", codes.append)
+
+    class Clock:
+        now = 100.0
+
+        def monotonic(self):
+            return self.now
+
+    clock = Clock()
+    monkeypatch.setattr(service, "time", clock)
+
+    class Frozen:
+        def wait(self, timeout):
+            clock.now += timeout
+            return False
+
+    (tmp_path / "frame.bin").write_bytes(struct.pack("<Q", 1) + bytes(8))
+    service._watch_bot(tmp_path, clock.now - 1.0, Frozen())
+    assert codes == [3]
 
 
 CHILD_IGNORES_TERM_FOR_1S = textwrap.dedent("""

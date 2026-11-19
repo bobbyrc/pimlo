@@ -1,4 +1,5 @@
 import threading
+import types
 import time
 
 import numpy as np
@@ -83,13 +84,30 @@ def test_clear_queue_drops_pending_frames():
     g.stop()
 
 
-def test_realtime_paces_to_fps():
-    g = GameLoop(FakeEmu(), realtime=True)
+def test_realtime_paces_to_fps(monkeypatch):
+    # Virtual clock: the loop's perf_counter/sleep are replaced, so pacing is
+    # measured in simulated seconds and does not depend on machine speed.
+    now = [0.0]
+    emu = FakeEmu()
+    at_one_second = []
+    done = threading.Event()
+
+    def fake_sleep(d):
+        now[0] += d
+        if now[0] >= 1.0 and not at_one_second:
+            at_one_second.append(len(emu.steps))
+            done.set()
+        if done.is_set():
+            real_sleep(0.001)  # idle until stop(); frames after the mark are ignored
+
+    real_sleep = time.sleep
+    fake_time = types.SimpleNamespace(perf_counter=lambda: now[0], sleep=fake_sleep)
+    monkeypatch.setattr("pimlo.runtime.time", fake_time)
+    g = GameLoop(emu, realtime=True)
     g.start()
-    time.sleep(1.0)
+    assert done.wait(10)
     g.stop()
-    print("frames in 1s:", g.latest().frame_no)
-    assert 54 <= g.latest().frame_no <= 66
+    assert 59 <= at_one_second[0] <= 61
 
 
 def test_snapshot_served_between_frames():

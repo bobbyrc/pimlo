@@ -215,13 +215,35 @@ def test_game_audio_run_is_audible_and_locked_to_video(tmp_path):
     assert abs(audio_s - video_s) < 0.25
 
 
+class _VirtualTime:
+    """Stands in for the `time` module inside streamer: monotonic() only moves when sleep() or a test advances
+    it, so a run's frame count depends on the schedule it keeps, not on how busy the machine is."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, s):
+        self.now += max(s, 0.0)
+
+    def advance(self, s):
+        self.now += s
+
+    time = staticmethod(time.time)  # wall time only feeds the overlay's labels
+
+
 @needs_ffmpeg
 def test_slow_frames_do_not_slow_the_stream(tmp_path, monkeypatch):
-    # ffmpeg stamps frames by count, so a 3 s run must deliver ~90 frames or viewers see slow motion
+    # ffmpeg stamps frames by count, so a 3 s run must deliver ~90 frames or viewers see slow motion.
+    # The loop's clock is virtual: a slow frame costs 45 ms of it, a sleep moves it by exactly the sleep.
     run = tmp_path / "run"
     run.mkdir()
     out = tmp_path / "out.flv"
     (run / "events.jsonl").write_text(json.dumps({"t": time.time(), "kind": "start"}) + "\n")
+    clock = _VirtualTime()
+    monkeypatch.setattr(streamer, "time", clock)
     real_compose = streamer.compose
     calls = 0
 
@@ -229,7 +251,7 @@ def test_slow_frames_do_not_slow_the_stream(tmp_path, monkeypatch):
         nonlocal calls
         calls += 1
         if calls % 5 == 0:
-            time.sleep(0.045)  # one frame in five overruns its 33 ms slot
+            clock.advance(0.045)  # one frame in five overruns its 33 ms slot
         return real_compose(panels, frame)
 
     monkeypatch.setattr(streamer, "compose", slow_compose)
