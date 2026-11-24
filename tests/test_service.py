@@ -106,6 +106,29 @@ def test_monitor_restarts_stalled_streamer(tmp_path, monkeypatch):
     assert svc._proc.poll() is not None  # no streamer child left running
 
 
+def test_stream_off_stops_streamer_and_on_starts_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "STREAMER_CMD", lambda run_dir, encoder: [sys.executable, "-c", "import time; time.sleep(60)"])
+    svc = service.Service(None, Settings(), tmp_path, "libx264")
+
+    def wait(cond):
+        deadline = time.monotonic() + 10
+        while not cond() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert cond()
+
+    svc.start_monitor()
+    wait(lambda: svc._proc is not None and svc._proc.poll() is None)
+    first = svc._proc
+    svc.set_stream(False)
+    assert (tmp_path / "stream_off").exists() and not svc.stream_on()
+    wait(lambda: first.poll() is not None)
+    time.sleep(0.7)
+    assert svc._proc is first and svc.stream_restarts == 0  # stays off, not counted as a crash
+    svc.set_stream(True)
+    wait(lambda: svc._proc is not first and svc._proc.poll() is None)
+    svc.stop_stream()
+
+
 def test_list_models_empty_on_error(monkeypatch):
     monkeypatch.setattr(service, "remote_models", lambda: [])
     svc = service.Service(None, Settings(planner_url="http://127.0.0.1:1"), None, "libx264")

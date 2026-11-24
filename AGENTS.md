@@ -192,7 +192,9 @@ reply, stuck, paused, resumed_play, command`; every other kind is logged only.
   `upgrade_sample`, and the collector rewrites a v1 progress.json as v2 on startup.
 - **Admin `/status`:** frame_no, paused, stopping, turn_in_flight, fails, slow_model,
   escalation_model, fast_enabled, started_t, screens_seen, operator_pending, spend (day, today_usd,
-  run_usd, cap_usd), plus run, stream_alive, stream_restarts and settings from the service.
+  run_usd, cap_usd), plus run, stream_alive, stream_on, stream_restarts and settings from the service.
+  `stream_on` is false while the run has the marker `runs/<id>/stream_off` (admin menu "Go off air",
+  commands `stream_off`/`stream_on`): the streamer child is stopped and not respawned, play goes on.
   `stopping` is true once the bot has stopped (shutdown or run switch); `POST /command` then gets
   HTTP 503.
 

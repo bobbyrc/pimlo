@@ -337,16 +337,20 @@
     fe.textContent = plural(fails, "failed turn", "failed turns");
 
     const alive = !!st.stream_alive;
-    paint($("pill-stream"), alive ? "on" : "off", (el) => {
+    const wanted = st.stream_on !== false;
+    paint($("pill-stream"), alive ? "on" : wanted ? "off" : "offair", (el) => {
       clear(el);
       if (alive) {
         el.className = "pill";
         el.append(icon("cast", 13), document.createTextNode("On air"));
       } else {
         el.className = "pill off";
-        el.textContent = "Stream off";
+        el.textContent = wanted ? "Stream off" : "Off air";
       }
     });
+    const live = $("menu-live");
+    live.firstChild.textContent = wanted ? "Go off air" : "Go live";
+    live.lastChild.textContent = wanted ? "Stops the Twitch stream; pimlo keeps playing" : "Starts streaming to Twitch";
 
     const up = $("pill-uptime");
     up.className = "pill off";
@@ -2386,6 +2390,13 @@
     on($("menu-turn"), "click", () => {
       setMenu(false);
       return turnNow();
+    });
+    on($("menu-live"), "click", async () => {
+      setMenu(false);
+      const goLive = !!(status && status.stream_on === false);
+      const res = await command(goLive ? "stream_on" : "stream_off", {}, goLive ? "Go live" : "Go off air");
+      if (res.ok) toast(goLive ? "Going live" : "Going off air", "ok");
+      run("status", true);
     });
     on($("menu-restart"), "click", async () => {
       setMenu(false);

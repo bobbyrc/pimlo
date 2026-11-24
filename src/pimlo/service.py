@@ -158,7 +158,7 @@ class Service:
         p = self._proc
         run = self.run and {"id": self.run.id, "name": self.run.name, "game": self.run.game}
         return {**self.bot.status(), "run": run, "stream_alive": p is not None and p.poll() is None,
-                "stream_restarts": self.stream_restarts, "settings": run_settings.load(self.run_dir)}
+                "stream_on": self.stream_on(), "stream_restarts": self.stream_restarts, "settings": run_settings.load(self.run_dir)}
 
     def latest_frame(self):
         return self.bot.loop.latest().frame
@@ -167,6 +167,19 @@ class Service:
         p = self._proc
         if p is not None and p.poll() is None:
             p.terminate()  # the monitor respawns it
+
+    def stream_on(self) -> bool:
+        return not (self.run_dir / "stream_off").exists()
+
+    def set_stream(self, on: bool) -> None:
+        """Go live or off air on Twitch; the marker file survives restarts, like the pause marker."""
+        marker = self.run_dir / "stream_off"
+        if on:
+            marker.unlink(missing_ok=True)
+        else:
+            marker.touch()
+        if self.bot is not None:
+            self.bot._event_quiet("command", name="stream_on" if on else "stream_off", args={})
 
     def list_models(self) -> list[str]:
         base, key = self.settings.planner_url.rstrip("/"), self.settings.bonsai_server_api_key
@@ -262,6 +275,9 @@ class Service:
     def _monitor(self) -> None:
         delay = BACKOFF_START_S
         while not self._stopping.is_set():
+            if not self.stream_on():
+                self._stopping.wait(0.5)
+                continue
             started = time.monotonic()
             try:
                 proc = self._proc = subprocess.Popen(STREAMER_CMD(self.run_dir, self.encoder))
@@ -272,6 +288,9 @@ class Service:
                 continue
             next_check = time.monotonic() + STALL_CHECK_S
             while proc.poll() is None and not self._stopping.wait(0.2):
+                if not self.stream_on():
+                    _terminate(proc)
+                    break
                 if time.monotonic() >= next_check:
                     next_check = time.monotonic() + STALL_CHECK_S
                     if self._stalled(started):
@@ -279,6 +298,8 @@ class Service:
                         _terminate(proc)  # the exit path below respawns it
             if self._stopping.is_set():
                 return
+            if not self.stream_on():
+                continue  # switched off air: not a crash, no backoff
             self.stream_restarts += 1
             if time.monotonic() - started > BACKOFF_MAX_S:
                 delay = BACKOFF_START_S  # it ran a while: not a crash loop

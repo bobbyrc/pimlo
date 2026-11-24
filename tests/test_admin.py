@@ -49,6 +49,9 @@ class FakeController:
     def restart_stream(self):
         self.restarts += 1
 
+    def set_stream(self, on):
+        self.stream_calls = [*getattr(self, "stream_calls", []), on]
+
     def list_models(self):
         return self.models
 
@@ -253,6 +256,15 @@ def test_restart_stream_calls_controller(make_server, run_dir):
     body = json.dumps({"name": "restart_stream"}).encode()
     assert request(base + "/command", data=body)[0] == 200
     assert ctl.restarts == 1
+    assert ctl.commands == []
+
+
+def test_stream_on_and_off_call_controller(make_server, run_dir):
+    ctl = FakeController(run_dir)
+    base = make_server(ctl)
+    for name in ("stream_off", "stream_on"):
+        assert request(base + "/command", data=json.dumps({"name": name}).encode())[0] == 200
+    assert ctl.stream_calls == [False, True]
     assert ctl.commands == []
 
 
