@@ -36,6 +36,7 @@ class Controller(Protocol):
     def status(self) -> dict: ...
     def latest_frame(self) -> np.ndarray | None: ...
     def restart_stream(self) -> None: ...
+    def set_stream(self, on: bool) -> None: ...
     def list_models(self) -> list[str]: ...
     def model_state(self) -> dict: ...
     def list_runs(self) -> list[dict]: ...
@@ -52,7 +53,7 @@ class Controller(Protocol):
     run_dir: Path
 
 
-# Command name -> the only args it accepts. "restart_stream" is handled separately.
+# Command name -> the only args it accepts. The stream commands are handled separately.
 COMMAND_ARGS: dict[str, frozenset[str]] = {
     "pause": frozenset(),
     "resume": frozenset(),
@@ -61,6 +62,8 @@ COMMAND_ARGS: dict[str, frozenset[str]] = {
     "set_models": frozenset({"slow", "escalation"}),
     "say": frozenset({"text"}),
     "restart_stream": frozenset(),
+    "stream_on": frozenset(),
+    "stream_off": frozenset(),
 }
 COMMAND_ALIASES = {"look_now": "turn_now"}  # old names still accepted from scripts
 
@@ -483,6 +486,8 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             if name == "restart_stream":
                 ctl.restart_stream()
+            elif name in ("stream_on", "stream_off"):
+                ctl.set_stream(name == "stream_on")
             else:
                 ctl.command(name, **args)
         except Unavailable as e:
