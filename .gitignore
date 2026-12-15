@@ -5,5 +5,5 @@ __pycache__/
 *.gb
 *.gbc
 *.state
-!src/pimlo/games/*/integration/**/*.state
 data/
+*.state.gz

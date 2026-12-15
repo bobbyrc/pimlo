@@ -12,7 +12,7 @@ class Settings:
     game: str = "PokemonRed-GameBoy"
     data_dir: Path = DEFAULT_DATA_DIR
     rom_path: Path = DEFAULT_DATA_DIR / "roms/pokemon_red.gb"
-    planner_url: str = "http://aspen.local.example.com:1234"
+    planner_url: str = "http://localhost:1234"
     slow_model: str = "ternary-bonsai-2-9b"
     escalation_model: str = "google/gemma-4-26b-a4b-qat"  # set by the owner (AGENTS.md rule 7)
     planner_timeout_s: float = 180.0
