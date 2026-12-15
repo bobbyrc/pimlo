@@ -11,6 +11,9 @@ agent, not a daemon, so it needs no sudo.
 
 Install:
 
+The plists hold placeholder paths (`/Users/you`) and addresses (`100.64.0.1`, `*.example.com`):
+put in your own before installing.
+
     cp deploy/apple/com.bcraig.pimlo.agent.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.bcraig.pimlo.agent.plist
 
 Restart onto new code after `git pull`:

@@ -14,6 +14,8 @@ def emu_at_start(tmp_path):
     s = load_settings()
     if not s.rom_path.exists():
         pytest.skip(f"ROM not found at {s.rom_path}")
+    if not (INTEGRATION_DIR / "start.state").exists():
+        pytest.skip("start.state: save states are not in the repository; put them back locally to run this")
     emu = RetroEmulator(s.game, INTEGRATION_DIR, s.rom_path, tmp_path / "work")
     emu.restore(gzip.decompress((INTEGRATION_DIR / "start.state").read_bytes()))  # test-only save state
     yield emu

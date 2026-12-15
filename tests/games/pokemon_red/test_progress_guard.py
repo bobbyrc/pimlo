@@ -233,6 +233,8 @@ def test_rom_power_on_then_saved_games(tmp_path):
     settings = load_settings()
     if not settings.rom_path.exists():
         pytest.skip(f"ROM not found at {settings.rom_path}")
+    if not all(p.exists() for p in (INTEGRATION_DIR / "start.state", STATES / "oaks-lab-starter.state.gz")):
+        pytest.skip("save states are not in the repository; put them back locally to run this")
     emu = emulator.RetroEmulator(
         settings.game, INTEGRATION_DIR, settings.rom_path, tmp_path / "work"
     )

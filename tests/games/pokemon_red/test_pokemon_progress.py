@@ -469,6 +469,8 @@ def _memory_at(state_blob: bytes, tmp_path: Path) -> dict[int, int]:
 
 
 def _gz(path: Path) -> bytes:
+    if not path.exists():
+        pytest.skip(f"{path.name}: save states are not in the repository; put them back locally to run this")
     return gzip.decompress(path.read_bytes())
 
 

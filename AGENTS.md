@@ -316,8 +316,10 @@ its default.
   Reset logs `command_failed`. `env.reset()` is not one: with pimlo's `State.NONE` env it zeroes the
   buttons and steps one frame, neither restarting the console nor changing the save bank; only an env
   started from a save state restores that state, with the save RAM it held
-  (`docs/measurements/2026-11-emulator-service.md`, rows 3-4). The bundled `start.state` is
-  gzip-compressed.
+  (`docs/measurements/2026-11-emulator-service.md`, rows 3-4). `start.state` is
+  gzip-compressed. **Save states are never committed** (the repo is public, owner 2026-12-15): the
+  integration's `start.state` and `tests/games/*/states/*.state.gz` are gitignored local files, and the
+  tests that need them skip without them. Likewise commit no real hostnames, IPs or home paths.
 - **Generated integrations** (`runs.make_integrations`, via `runs.list_games`): a ROM no integration
   matches by SHA-1 gets a data-only folder `<data_dir>/integrations/<Name>-<System>-v0/` (`rom.sha`,
   `data.json` `{"info": {}}`, `metadata.json` `{}`, `scenario.json` `{"reward": {}, "done": {}}`; no
